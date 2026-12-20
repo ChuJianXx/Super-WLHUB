@@ -380,15 +380,15 @@ export const PROFILE_COLORS = [
   "#EE7DA5",
 ];
 export const LIGHT_COLORS = [
-  "#FF3B30",
-  "#FF8A2A",
-  "#FFE14D",
-  "#7CF05A",
+  "#FF0000",
+  "#FF8000",
+  "#FFEA00",
+  "#6FFF00",
   "#00FFB7",
-  "#28B8FF",
-  "#5B8CFF",
-  "#B56CFF",
-  "#FF5CB8",
+  "#0077FF",
+  "#2F00FF",
+  "#FF00D0",
+  "#151515",
   "#FFFFFF",
 ];
 export const PROFILE_ICONS: { key: ProfileIconKey; label: string }[] = [

@@ -21,17 +21,17 @@ fn cmd_live_state(state: HubState<'_>) -> LiveState {
 }
 
 #[tauri::command]
-fn cmd_refresh_device(state: HubState<'_>) -> Result<LiveState, String> {
+async fn cmd_refresh_device(state: HubState<'_>) -> Result<LiveState, String> {
     state.refresh_device()
 }
 
 #[tauri::command]
-fn cmd_set_demo_mode(state: HubState<'_>, enabled: bool) -> Result<LiveState, String> {
+async fn cmd_set_demo_mode(state: HubState<'_>, enabled: bool) -> Result<LiveState, String> {
     state.set_demo_mode(enabled)
 }
 
 #[tauri::command]
-fn cmd_switch_profile(
+async fn cmd_switch_profile(
     state: HubState<'_>,
     profile: u8,
     device_id: Option<String>,
@@ -40,7 +40,7 @@ fn cmd_switch_profile(
 }
 
 #[tauri::command]
-fn cmd_apply_profile(
+async fn cmd_apply_profile(
     state: HubState<'_>,
     profile: ProfileSettings,
     device_id: Option<String>,
@@ -49,7 +49,7 @@ fn cmd_apply_profile(
 }
 
 #[tauri::command]
-fn cmd_rename_profile(
+async fn cmd_rename_profile(
     state: HubState<'_>,
     device_id: Option<String>,
     profile: u8,
@@ -59,7 +59,7 @@ fn cmd_rename_profile(
 }
 
 #[tauri::command]
-fn cmd_reset_profile(
+async fn cmd_reset_profile(
     state: HubState<'_>,
     device_id: Option<String>,
     profile: u8,
@@ -68,12 +68,12 @@ fn cmd_reset_profile(
 }
 
 #[tauri::command]
-fn cmd_read_macros(state: HubState<'_>, device_id: Option<String>) -> Result<Vec<MacroSlot>, String> {
+async fn cmd_read_macros(state: HubState<'_>, device_id: Option<String>) -> Result<Vec<MacroSlot>, String> {
     state.read_macros(device_id.as_deref())
 }
 
 #[tauri::command]
-fn cmd_write_macro(
+async fn cmd_write_macro(
     state: HubState<'_>,
     device_id: Option<String>,
     slot: u8,
@@ -84,7 +84,7 @@ fn cmd_write_macro(
 }
 
 #[tauri::command]
-fn cmd_delete_macro(
+async fn cmd_delete_macro(
     state: HubState<'_>,
     device_id: Option<String>,
     slot: u8,

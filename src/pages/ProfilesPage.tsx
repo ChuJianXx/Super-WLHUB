@@ -14,7 +14,6 @@ import {
   Plus,
   Radio,
   RotateCcw,
-  Save,
   SlidersHorizontal,
   Sparkles,
   Target,
@@ -22,7 +21,7 @@ import {
   Waves,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, errorMessage } from "../lib/api";
 import { formatPolling } from "../lib/format";
 import type {
@@ -152,12 +151,14 @@ export function ProfilesPage({
   onLive,
   onRefreshAll,
   onNavigate,
+  registerSaveFlush,
 }: {
   live: LiveState;
   profileMeta: ProfileMeta[];
   onLive: (live: LiveState) => void;
   onRefreshAll: () => Promise<void>;
   onNavigate: (page: PageKey) => void;
+  registerSaveFlush?: (flush: (() => Promise<boolean>) | null) => void;
 }) {
   const { notify } = useToast();
   const device = live.device;
@@ -166,10 +167,19 @@ export function ProfilesPage({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
-  const [pendingSelect, setPendingSelect] = useState<number | null>(null);
-  const [reverting, setReverting] = useState(false);
   const [boardName, setBoardName] = useState("");
   const [resetOpen, setResetOpen] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "pending" | "saving" | "saved" | "error">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const draftRef = useRef<ProfileSettings | null>(null);
+  const boardNameRef = useRef("");
+  const dirtyRef = useRef(false);
+  const revisionRef = useRef(0);
+  const saveTimerRef = useRef<number | null>(null);
+  const inflightRef = useRef<Promise<boolean> | null>(null);
+  const flushRef = useRef<() => Promise<boolean>>(async () => true);
+  const performSaveRef = useRef<() => Promise<boolean>>(async () => true);
 
   const sourceProfile = useMemo(
     () => device?.profiles.find((profile) => profile.id === selected) ?? null,
@@ -178,14 +188,23 @@ export function ProfilesPage({
 
   useEffect(() => {
     if (!sourceProfile) {
+      draftRef.current = null;
       setDraft(null);
       return;
     }
-    if (!dirty) setDraft(clone(sourceProfile));
+    if (!dirtyRef.current) {
+      const next = clone(sourceProfile);
+      draftRef.current = next;
+      setDraft(next);
+    }
   }, [sourceProfile, dirty]);
 
   useEffect(() => {
-    if (sourceProfile && !dirty) setBoardName(sourceProfile.deviceName ?? "");
+    if (sourceProfile && !dirtyRef.current) {
+      const nextName = sourceProfile.deviceName ?? "";
+      boardNameRef.current = nextName;
+      setBoardName(nextName);
+    }
   }, [sourceProfile?.id, sourceProfile?.deviceName, dirty]);
 
   // Keep the selected slot valid when connecting/disconnecting or changing modes.
@@ -195,6 +214,60 @@ export function ProfilesPage({
       if (!exists) setSelected(device.activeProfile);
     }
   }, [device, dirty, selected]);
+
+  const scheduleSave = (delay = 360) => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void flushRef.current();
+    }, delay);
+  };
+
+  const markDirty = () => {
+    revisionRef.current += 1;
+    dirtyRef.current = true;
+    setDirty(true);
+    setSaveState("pending");
+    setSaveError(null);
+    scheduleSave();
+  };
+
+  const flushSave = async (): Promise<boolean> => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (inflightRef.current) {
+      const currentOk = await inflightRef.current;
+      if (!currentOk) return false;
+      return dirtyRef.current ? flushSave() : true;
+    }
+    if (!dirtyRef.current) return true;
+    const task = performSaveRef.current();
+    inflightRef.current = task;
+    let ok = false;
+    try {
+      ok = await task;
+    } finally {
+      if (inflightRef.current === task) inflightRef.current = null;
+    }
+    if (!ok) return false;
+    return dirtyRef.current ? flushSave() : true;
+  };
+  flushRef.current = flushSave;
+
+  useEffect(() => {
+    if (!registerSaveFlush) return;
+    registerSaveFlush(() => flushRef.current());
+    return () => {
+      registerSaveFlush(null);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (dirtyRef.current) void flushRef.current();
+    };
+  }, [registerSaveFlush]);
 
   if (!device || !sourceProfile) {
     return (
@@ -234,59 +307,52 @@ export function ProfilesPage({
   const catalogOnlyEffects = Boolean(selectedInfo?.demo && supportedEffects.some((mode) => mode === 1 || mode === 2));
   const lightModeOptions = [...[1, 2, 4, 5, 6].filter((mode) => supportedEffects.includes(mode)), 0].map((mode) => ({ value: mode, label: lightModeLabel(mode) }));
   const lightModeValid = working.lighting.mode === 0 || supportedEffects.includes(working.lighting.mode);
-  const boardNameChanged = Boolean(sourceProfile && boardName.trim() !== (sourceProfile.deviceName ?? ""));
-  const hasUnsaved = dirty || boardNameChanged;
+  const commitDraft = (next: ProfileSettings | null) => {
+    if (!next) return;
+    draftRef.current = next;
+    setDraft(next);
+    markDirty();
+  };
 
   const patch = (changes: Partial<ProfileSettings>) => {
-    setDraft((current) => (current ? { ...current, ...changes } : current));
-    setDirty(true);
+    const current = draftRef.current;
+    if (current) commitDraft({ ...current, ...changes });
   };
 
   const patchLighting = (changes: Partial<WheelLighting>) => {
-    setDraft((current) =>
-      current
-        ? {
-            ...current,
-            lighting: normalizeLighting({ ...current.lighting, ...changes }),
-          }
-        : current,
-    );
-    setDirty(true);
+    const current = draftRef.current;
+    if (current) {
+      commitDraft({ ...current, lighting: normalizeLighting({ ...current.lighting, ...changes }) });
+    }
   };
 
   const updateStage = (index: number, part: Partial<DpiStage>) => {
-    setDraft((current) => {
-      if (!current) return current;
-      const stages = current.dpiStages.map((stage, stageIndex) => {
+    const current = draftRef.current;
+    if (!current) return;
+    const stages = current.dpiStages.map((stage, stageIndex) => {
         if (stageIndex !== index) return stage;
         const next = { ...stage, ...part };
         if (!current.independentXy && part.x !== undefined) next.y = part.x;
         return next;
-      });
-      return { ...current, dpiStages: stages };
     });
-    setDirty(true);
+    commitDraft({ ...current, dpiStages: stages });
   };
 
   const updateStageColor = (index: number, value: string) => {
-    setDraft((current) => {
-      if (!current) return current;
-      const colors = current.dpiStageColors?.length === 6 ? [...current.dpiStageColors] : [...DPI_STAGE_COLORS];
-      colors[index] = normalizeHex(value);
-      return { ...current, dpiStageColors: colors };
-    });
-    setDirty(true);
+    const current = draftRef.current;
+    if (!current) return;
+    const colors = current.dpiStageColors?.length === 6 ? [...current.dpiStageColors] : [...DPI_STAGE_COLORS];
+    colors[index] = normalizeHex(value);
+    commitDraft({ ...current, dpiStageColors: colors });
   };
 
   const changeIndependentXy = (enabled: boolean) => {
-    setDraft((current) => {
-      if (!current) return current;
-      const stages = enabled
-        ? current.dpiStages
-        : current.dpiStages.map((stage) => ({ ...stage, y: stage.x }));
-      return { ...current, independentXy: enabled, dpiStages: stages };
-    });
-    setDirty(true);
+    const current = draftRef.current;
+    if (!current) return;
+    const stages = enabled
+      ? current.dpiStages
+      : current.dpiStages.map((stage) => ({ ...stage, y: stage.x }));
+    commitDraft({ ...current, independentXy: enabled, dpiStages: stages });
   };
 
   const addStage = () => {
@@ -303,45 +369,32 @@ export function ProfilesPage({
     });
   };
 
-  const selectProfile = (slot: number) => {
+  const selectProfile = async (slot: number) => {
     if (slot === selected) return;
-    if (dirty) {
-      setPendingSelect(slot);
+    if (!(await flushSave())) {
+      notify(saveError ?? "自动保存失败，请先重试", "error");
       return;
     }
     setSelected(slot);
     setDirty(false);
     const nextSource = device.profiles.find((profile) => profile.id === slot);
     if (nextSource) {
-      setDraft(clone(nextSource));
+      const next = clone(nextSource);
+      draftRef.current = next;
+      setDraft(next);
+      boardNameRef.current = next.deviceName ?? "";
       setBoardName(nextSource.deviceName ?? "");
     }
   };
 
-  const discardChanges = () => {
-    if (!sourceProfile) return;
-    setDraft(clone(sourceProfile));
-    setBoardName(sourceProfile.deviceName ?? "");
-    setDirty(false);
-    notify("已还原为设备当前读取值", "info");
-  };
-
-  const revertAndSelect = () => {
-    if (pendingSelect === null) return;
-    const slot = pendingSelect;
-    setPendingSelect(null);
-    setDirty(false);
-    setSelected(slot);
-    const nextSource = device.profiles.find((profile) => profile.id === slot);
-    setDraft(nextSource ? clone(nextSource) : null);
-    if (nextSource) setBoardName(nextSource.deviceName ?? "");
-    setReverting(false);
-  };
-
-  const save = async () => {
+  performSaveRef.current = async () => {
+    const working = draftRef.current;
+    if (!working) return true;
     if (!lightModeValid) {
-      notify("当前滚轮灯效模式未验证，已阻止写入", "error");
-      return;
+      const message = "当前滚轮灯效模式未验证，已阻止写入";
+      setSaveState("error");
+      setSaveError(message);
+      return false;
     }
     const normalizedLighting = normalizeLighting(working.lighting);
     const stages = working.dpiStages.map((stage) => ({
@@ -362,80 +415,121 @@ export function ProfilesPage({
     };
     const error = validateDraft(next, supportedEffects);
     if (error) {
-      notify(error, "error");
-      return;
+      setSaveState("error");
+      setSaveError(error);
+      return false;
     }
+    const desiredName = boardNameRef.current.trim();
+    if (!desiredName) {
+      const message = "板载配置名称不能为空";
+      setSaveState("error");
+      setSaveError(message);
+      return false;
+    }
+    const revision = revisionRef.current;
+    const deviceId = live.selectedDeviceId;
     setSaving(true);
+    setSaveState("saving");
+    setSaveError(null);
     try {
-      if (boardNameChanged) {
-        if (!boardName.trim()) {
-          notify("板载配置名称不能为空", "error");
-          return;
-        }
-        const renamed = await api.renameProfile(next.id, boardName.trim(), live.selectedDeviceId);
+      if (desiredName !== (sourceProfile.deviceName ?? "")) {
+        const renamed = await api.renameProfile(next.id, desiredName, deviceId);
         onLive(renamed);
       }
-      const nextLive = await api.applyProfile(next, live.selectedDeviceId);
+      const nextLive = await api.applyProfile(next, deviceId);
       onLive(nextLive);
-      const updated = nextLive.device?.profiles.find((profile) => profile.id === next.id);
-      if (updated) {
-        setDraft(clone(updated));
-        setBoardName(updated.deviceName ?? "");
+      if (revisionRef.current === revision) {
+        const updated = nextLive.device?.profiles.find((profile) => profile.id === next.id);
+        if (updated) {
+          const saved = clone(updated);
+          draftRef.current = saved;
+          setDraft(saved);
+          boardNameRef.current = updated.deviceName ?? desiredName;
+          setBoardName(boardNameRef.current);
+        }
+        dirtyRef.current = false;
+        setDirty(false);
+        setSaveState("saved");
+        setLastSavedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      } else {
+        // Newer edits arrived while the HID write was in flight. Keep them
+        // dirty; the serialized flush loop will save the newer snapshot next.
+        setSaveState("pending");
       }
-      setDirty(false);
-      notify(`配置 ${next.id}「${meta.alias}」已保存并通过回读校验`);
-      await onRefreshAll();
+      return true;
     } catch (failure) {
-      notify(errorMessage(failure), "error");
-      await onRefreshAll();
+      const message = errorMessage(failure);
+      setSaveState("error");
+      setSaveError(message);
+      notify(message, "error");
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const resetProfile = async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (inflightRef.current) await inflightRef.current;
     setSaving(true);
+    setSaveState("saving");
+    setSaveError(null);
     try {
       const nextLive = await api.resetProfile(selected, live.selectedDeviceId);
       onLive(nextLive);
       const updated = nextLive.device?.profiles.find((profile) => profile.id === selected);
       if (updated) {
-        setDraft(clone(updated));
-        setBoardName(updated.deviceName ?? "");
+        const resetDraft = clone(updated);
+        draftRef.current = resetDraft;
+        setDraft(resetDraft);
+        boardNameRef.current = updated.deviceName ?? "";
+        setBoardName(boardNameRef.current);
       }
+      dirtyRef.current = false;
       setDirty(false);
       setResetOpen(false);
+      setSaveState("saved");
+      setLastSavedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }));
       notify(`板载配置 ${selected} 已恢复默认并通过回读校验`);
-      await onRefreshAll();
     } catch (failure) {
-      notify(errorMessage(failure), "error");
-      await onRefreshAll();
+      const message = errorMessage(failure);
+      setSaveState("error");
+      setSaveError(message);
+      notify(message, "error");
     } finally {
       setSaving(false);
     }
   };
 
   const dpiPresets = [400, 800, 1600, 3200, 6400];
+  const saveStatusLabel =
+    saving || saveState === "saving"
+      ? "正在写入设备并回读校验…"
+      : saveState === "pending"
+        ? "已修改，正在自动保存…"
+        : saveState === "error"
+          ? `自动保存失败：${saveError ?? "请重试"}`
+          : saveState === "saved"
+            ? `已自动保存${lastSavedAt ? ` · ${lastSavedAt}` : ""}`
+            : "修改后自动保存并回读";
 
   return (
     <div className="page page-profiles">
       <PageHeader
         eyebrow="PROFILE STUDIO"
         title="配置中心"
-        subtitle="精细调整每个板载配置，保存前自动备份，写入后逐项回读验证。"
+        subtitle="所有改动都会自动写入设备并逐项回读；无需点击保存按钮，离开页面前会完成最后一次保存。"
         actions={
           <>
+            <span className={`profile-save-status state-${saving ? "saving" : saveState}`} role="status" aria-live="polite">
+              {saveState === "saved" && !saving ? <Check size={14} /> : <Clock3 size={14} />}
+              {saveStatusLabel}
+            </span>
             <Button variant="secondary" icon={<Palette size={16} />} onClick={() => setMetaOpen(true)}>
               名称与外观
-            </Button>
-            <Button
-              variant="primary"
-              icon={<Save size={16} />}
-              onClick={() => void save()}
-              loading={saving}
-              disabled={!hasUnsaved}
-            >
-              保存并应用到设备
             </Button>
           </>
         }
@@ -454,7 +548,7 @@ export function ProfilesPage({
                 type="button"
                 className={`profile-tab ${isSelected ? "is-selected" : ""}`}
                 style={{ ["--tab-color" as string]: item.color }}
-                onClick={() => selectProfile(item.slot)}
+                onClick={() => void selectProfile(item.slot)}
               >
                 <span className="profile-tab-bar" style={{ background: item.color }} />
                 <span className="profile-tab-icon" style={{ background: withAlpha(item.color, 0.14), color: item.color }}>
@@ -498,7 +592,8 @@ export function ProfilesPage({
                   <h2>{meta.alias}</h2>
                   <span className="soft-chip">板载配置 {selected}</span>
                   {selected === device.activeProfile && <span className="active-chip"><CircleDot size={12} /> 当前使用中</span>}
-                  {hasUnsaved && <span className="dirty-chip">有未保存修改</span>}
+                  {saveState === "saved" && !saving && <span className="saved-chip"><Check size={12} /> 已自动保存</span>}
+                  {saveState === "error" && <span className="dirty-chip">自动保存失败</span>}
                 </div>
                 <div className="board-name-row">
                   <span>板载名称</span>
@@ -508,7 +603,11 @@ export function ProfilesPage({
                     value={boardName}
                     maxLength={24}
                     placeholder={sourceProfile.deviceName || `配置 ${selected}`}
-                    onChange={(event) => setBoardName(event.target.value)}
+                    onChange={(event) => {
+                      boardNameRef.current = event.target.value;
+                      setBoardName(event.target.value);
+                      markDirty();
+                    }}
                   />
                   <small>保存在设备上；本地别名请用“名称与外观”</small>
                 </div>
@@ -520,15 +619,14 @@ export function ProfilesPage({
               </div>
             </div>
             <div className="editor-toolbar-actions">
-              <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={discardChanges} disabled={!hasUnsaved || saving}>
-                还原修改
-              </Button>
               <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={() => setResetOpen(true)} disabled={saving}>
                 恢复默认
               </Button>
-              <Button variant="primary" size="sm" icon={<Save size={15} />} onClick={() => void save()} loading={saving} disabled={!hasUnsaved}>
-                保存到设备
-              </Button>
+              {saveState === "error" && (
+                <Button variant="primary" size="sm" icon={<RotateCcw size={15} />} onClick={() => void flushSave()} loading={saving}>
+                  重试保存
+                </Button>
+              )}
             </div>
           </div>
 
@@ -889,7 +987,7 @@ export function ProfilesPage({
                             style={{ background: color }}
                             onClick={() => patchLighting({ color })}
                           >
-                            {selectedColor && <Check size={13} color={color === "#FFFFFF" || color === "#FFE14D" || color === "#7CF05A" ? "#10201c" : "#ffffff"} />}
+                            {selectedColor && <Check size={13} color={color === "#FFFFFF" || color === "#FFEA00" || color === "#6FFF00" ? "#10201c" : "#ffffff"} />}
                           </button>
                         );
                       })}
@@ -977,20 +1075,6 @@ export function ProfilesPage({
         initialSlot={selected}
         onClose={() => setMetaOpen(false)}
         onSaved={() => void onRefreshAll()}
-      />
-      <ConfirmDialog
-        open={pendingSelect !== null}
-        title="切换正在编辑的配置"
-        message={
-          pendingSelect !== null
-            ? `配置 ${selected} 还有未保存的修改。切换到配置 ${pendingSelect} 会丢弃这些修改，是否继续？`
-            : ""
-        }
-        confirmLabel="丢弃并切换"
-        danger
-        busy={reverting}
-        onClose={() => setPendingSelect(null)}
-        onConfirm={revertAndSelect}
       />
       <ConfirmDialog
         open={resetOpen}

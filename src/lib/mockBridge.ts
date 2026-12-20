@@ -586,9 +586,10 @@ function sameProfile(a: ProfileSettings, b: ProfileSettings) {
   );
 }
 
+let backupSequence = 0;
 function backup(dev: MockDevice, reason: string) {
   const entry: MockBackup = {
-    id: `backup-${Date.now()}`,
+    id: `backup-${Date.now()}-${++backupSequence}`,
     createdAt: nowIso(),
     reason,
     deviceId: dev.id,
@@ -695,7 +696,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.22.1-mock",
+    appVersion: "0.22.2-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1052,7 +1053,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.22.1-mock",
+      appVersion: "0.22.2-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],

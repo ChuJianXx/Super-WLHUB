@@ -2827,6 +2827,53 @@ img {
   white-space: nowrap;
 }
 
+.saved-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--mint) 12%, transparent);
+  color: var(--mint-ink);
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.profile-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.profile-save-status.state-pending,
+.profile-save-status.state-saving {
+  border-color: color-mix(in srgb, #D97706 28%, var(--line));
+  color: #B45309;
+  background: color-mix(in srgb, #F59E0B 9%, var(--surface));
+}
+
+.profile-save-status.state-saved {
+  border-color: color-mix(in srgb, var(--mint) 34%, var(--line));
+  color: var(--mint-ink);
+  background: color-mix(in srgb, var(--mint) 8%, var(--surface));
+}
+
+.profile-save-status.state-error {
+  border-color: color-mix(in srgb, #DC2626 34%, var(--line));
+  color: #B91C1C;
+  background: color-mix(in srgb, #EF4444 8%, var(--surface));
+}
+
 .editor-toolbar-actions {
   display: flex;
   align-items: center;

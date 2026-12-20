@@ -1,5 +1,5 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import { AppHeader, TitleBar, ToastProvider, useToast } from "./components/ui";
 import { api, errorMessage } from "./lib/api";
 import { ActivityPage } from "./pages/ActivityPage";
@@ -40,11 +40,29 @@ function HubApp() {
   const lastActivityId = useRef<string>("__init__");
   const pollBusy = useRef(false);
   const liveRef = useRef<LiveState | null>(null);
+  const liveSignatureRef = useRef("");
+  const profileSaveFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   liveRef.current = live;
+
+  const registerProfileSaveFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+    profileSaveFlushRef.current = flush;
+  }, []);
+
+  const navigate = useCallback(async (next: PageKey) => {
+    if (next === page) return;
+    if (page === "profiles" && next !== "profiles") {
+      const flush = profileSaveFlushRef.current;
+      if (flush && !(await flush())) {
+        notify("当前配置尚未成功保存，请处理错误后重试", "error");
+        return;
+      }
+    }
+    startTransition(() => setPage(next));
+  }, [notify, page]);
 
   const applyBootstrap = useCallback((data: BootstrapState) => {
     setBootstrap(data);
-    setLive({
+    const liveData: LiveState = {
       device: data.device,
       runtime: data.runtime,
       activity: data.activity.slice(0, 40),
@@ -55,7 +73,9 @@ function HubApp() {
       selectedDeviceId: data.selectedDeviceId,
       scenes: data.scenes,
       localProfiles: data.localProfiles,
-    });
+    };
+    liveSignatureRef.current = JSON.stringify(liveData);
+    setLive(liveData);
     setScenes(data.scenes);
     setLocalProfiles(data.localProfiles);
     setProfileMeta(data.profileMeta);
@@ -90,6 +110,7 @@ function HubApp() {
   }, [applyBootstrap, notify, refreshing]);
 
   const applyLive = useCallback((next: LiveState) => {
+    liveSignatureRef.current = JSON.stringify(next);
     setLive(next);
     applyTheme(next.settings.theme);
   }, []);
@@ -135,8 +156,12 @@ function HubApp() {
       try {
         const next = await api.liveState();
         if (cancelled) return;
-        setLive(next);
-        applyTheme(next.settings.theme);
+        const signature = JSON.stringify(next);
+        if (signature !== liveSignatureRef.current) {
+          liveSignatureRef.current = signature;
+          setLive(next);
+          applyTheme(next.settings.theme);
+        }
         const latestId = next.activity[0]?.id ?? "";
         if (latestId !== lastActivityId.current) {
           lastActivityId.current = latestId;
@@ -221,13 +246,13 @@ function HubApp() {
       <div className="app-shell">
         <AppHeader
           page={page}
-          onNavigate={setPage}
+          onNavigate={(next) => void navigate(next)}
           live={live}
           onRefresh={() => void refreshDevice()}
           refreshing={refreshing}
           onToggleTheme={() => void toggleTheme()}
         />
-        <main className="app-main" key={page}>
+        <main className="app-main">
           {live.devices.length > 1 && (
             <div className="device-switcher" aria-label="选择当前设备">
               <span className="device-switcher-label">当前设备</span>
@@ -259,7 +284,7 @@ function HubApp() {
               activity={activity}
               backupsCount={backups.length}
               onLive={applyLive}
-              onNavigate={setPage}
+              onNavigate={(next) => void navigate(next)}
               onRefreshAll={refreshDevice}
               refreshing={refreshing}
             />
@@ -280,7 +305,8 @@ function HubApp() {
               profileMeta={profileMeta}
               onLive={applyLive}
               onRefreshAll={reloadData}
-              onNavigate={setPage}
+              onNavigate={(next) => void navigate(next)}
+              registerSaveFlush={registerProfileSaveFlush}
             />
           )}
           {page === "activity" && (

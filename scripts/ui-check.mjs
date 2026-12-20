@@ -244,6 +244,7 @@ await step("profile-editor", async () => {
   check("DPI 六个阶段输入框", (await page.locator(".dpi-stage").count()) === 6);
   check("板载配置名从设备读取", (await page.locator('input[aria-label="板载配置名称"]').inputValue()) === "配置 1", await page.locator('input[aria-label="板载配置名称"]').inputValue());
   check("六个 DPI 阶段色表控件", (await page.locator('input[type="color"][aria-label*="阶段指示灯色"]').count()) === 6);
+  check("滚轮红色快捷预设使用官方纯红而非偏粉旧色值", (await page.locator(".light-color").first().getAttribute("title")) === "#FF0000", String(await page.locator(".light-color").first().getAttribute("title")));
   await shot("08-profiles-initial.png");
   await page.locator('input[aria-label="板载配置名称"]').fill("竞技主配置");
   await page.locator('input[type="color"][aria-label="第 1 阶段指示灯色"]').evaluate((element, value) => {
@@ -256,7 +257,7 @@ await step("profile-editor", async () => {
   await page.locator(".polling-segmented .segment", { hasText: "8K" }).click();
   await page.locator(".toggle-tile", { hasText: "直线修正" }).locator(".switch").click();
   await page.locator(".lighting-row .segment", { hasText: "呼吸" }).click();
-  await page.locator('.light-color[title="#FF5CB8"]').click();
+  await page.locator('.light-color[title="#FF00D0"]').click();
   check("按键映射面板显示五个物理按键", (await page.locator(".button-map-row").count()) === 5);
   check("默认后退侧键映射为鼠标后退", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "mouseButton" && (await page.locator('[aria-label="按键 4 鼠标功能"]').inputValue()) === "4");
   await page.locator('[aria-label="按键 4 功能类型"]').selectOption("keyboard");
@@ -269,12 +270,11 @@ await step("profile-editor", async () => {
   check("按键映射改为键盘 Ctrl+C", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "keyboard" && (await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()) && (await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()) === "6");
   check("前进侧键绑定宏 I 槽位 2 循环 3 次", (await page.locator('[aria-label="按键 5 功能类型"]').inputValue()) === "macro" && (await page.locator('[aria-label="按键 5 宏绑定模式"]').inputValue()) === "1" && (await page.locator('[aria-label="按键 5 宏槽位"]').inputValue()) === "2" && (await page.locator('[aria-label="按键 5 宏循环次数"]').inputValue()) === "3");
   await page.waitForTimeout(220);
-  check("修改后出现未保存标记", (await page.locator(".dirty-chip").count()) === 1);
+  check("配置页已移除手动保存按钮", (await page.locator(".page-actions .btn", { hasText: "保存并应用" }).count()) === 0 && (await page.locator(".editor-toolbar-actions .btn", { hasText: "保存到设备" }).count()) === 0);
+  check("修改后无需点击保存即进入自动保存队列", ((await page.locator(".profile-save-status").innerText()).includes("自动保存") || (await page.locator(".profile-save-status").innerText()).includes("写入设备并回读")) && (await page.locator(".profile-save-status.state-saved").count()) === 0, await page.locator(".profile-save-status").innerText());
   await shot("07-profiles-edited.png");
-  await page.locator(".page-actions .btn", { hasText: "保存并应用" }).click();
-  await page.waitForTimeout(1100);
-  check("保存后未保存标记消失", (await page.locator(".dirty-chip").count()) === 0);
-  check("保存成功提示出现", (await page.locator(".toast").allInnerTexts()).join(" ").includes("已保存"), (await page.locator(".toast").allInnerTexts()).join(" | "));
+  const autoSaved = await waitFor(async () => (await page.locator(".profile-save-status.state-saved").count()) === 1, 50, 100);
+  check("停止输入后自动写入设备并回读成功", autoSaved && (await page.locator(".profile-save-status").innerText()).includes("已自动保存"), await page.locator(".profile-save-status").innerText());
   check("板载名称保存后保留在设备快照", (await page.locator('input[aria-label="板载配置名称"]').inputValue()) === "竞技主配置", await page.locator('input[aria-label="板载配置名称"]').inputValue());
   check("DPI 阶段颜色保存后回读", (await page.locator('input[type="color"][aria-label="第 1 阶段指示灯色"]').inputValue()) === "#112233", await page.locator('input[type="color"][aria-label="第 1 阶段指示灯色"]').inputValue());
   check("按键映射保存后回读为键盘 Ctrl+C", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "keyboard" && (await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()) && (await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()) === "6", `kind=${await page.locator('[aria-label="按键 4 功能类型"]').inputValue()} ctrl=${await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()} key=${await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()}`);
@@ -285,6 +285,14 @@ await step("profile-editor", async () => {
   await page.locator(".button-map-card").scrollIntoViewIfNeeded();
   await page.waitForTimeout(220);
   await shot("18-button-mapping.png");
+  // A pending debounce must be flushed before leaving the page.
+  await page.locator(".polling-segmented .segment", { hasText: "4K" }).click();
+  await page.locator(".nav-item", { hasText: "设备" }).click();
+  await page.waitForSelector(".page-device");
+  await page.locator(".nav-item", { hasText: "配置" }).click();
+  await page.waitForSelector(".page-profiles");
+  await page.waitForTimeout(180);
+  check("修改后立即离开配置页会先冲刷保存并在返回后保留", (await page.locator(".polling-segmented .segment.is-active").innerText()).includes("4K"), await page.locator(".polling-segmented .segment.is-active").innerText());
   await page.locator(".editor-toolbar-actions .btn", { hasText: "恢复默认" }).click();
   await page.waitForSelector(".modal-card");
   await page.locator(".modal-foot .btn", { hasText: "恢复默认" }).click();
@@ -410,9 +418,8 @@ await step("profile-editor", async () => {
   await page.waitForTimeout(220);
   await page.locator(".lighting-card, .edit-card", { hasText: "滚轮灯效" }).first().scrollIntoViewIfNeeded().catch(() => {});
   await shot("24-ying-wave-effects.png");
-  await page.locator(".page-actions .btn", { hasText: "保存并应用" }).click();
-  await page.waitForTimeout(1100);
-  check("影 YING 波浪效果保存并可回读", (await page.locator(".lighting-row .segment.is-active").innerText()).includes("波浪") && ((await page.locator(".toast").allInnerTexts()).join(" ").includes("已保存")), (await page.locator(".toast").allInnerTexts()).join(" | "));
+  const yingWaveSaved = await waitFor(async () => (await page.locator(".profile-save-status.state-saved").count()) === 1, 50, 100);
+  check("影 YING 波浪效果无需手动保存即可回读", yingWaveSaved && (await page.locator(".lighting-row .segment.is-active").innerText()).includes("波浪"), await page.locator(".profile-save-status").innerText());
   await switchPill("幻 HUAN 8K").click();
   await page.waitForTimeout(900);
   const huanLightModes = (await page.locator(".lighting-row .segment").allInnerTexts()).map((text) => text.trim());
