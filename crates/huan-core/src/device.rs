@@ -13,6 +13,8 @@ use crate::receiver_image::build_type1_program_packets;
 use crate::{PID_RECEIVER, PID_WIRED, VENDOR_ID};
 use encoding_rs::{GBK, UTF_16LE};
 use hidapi::{HidApi, HidDevice};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 use thiserror::Error;
@@ -35,6 +37,8 @@ pub enum DeviceError {
     Verification(String),
     #[error("设备返回了不兼容的数据：{0}")]
     InvalidData(String),
+    #[error("后台只读刷新已让路给交互写入")]
+    Interrupted,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +55,7 @@ pub struct HuanHid {
     device_pid: u16,
     receiver_firmware: Option<String>,
     receiver_available: bool,
+    cancel: Option<Arc<AtomicBool>>,
     pub interface_description: String,
 }
 
@@ -64,8 +69,27 @@ impl HuanHid {
             device_pid: 0,
             receiver_firmware: None,
             receiver_available: false,
+            cancel: None,
             interface_description,
         }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
+
+    /// Read-only snapshot that cooperatively yields between HID exchanges when
+    /// an interactive save raises the cancellation flag.
+    pub fn read_snapshot_interruptible(
+        &mut self,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<DeviceSnapshot, DeviceError> {
+        self.cancel = Some(cancel);
+        let result = self.read_snapshot();
+        self.cancel = None;
+        result
     }
 
     /// Open the best available HUAN link. Wired USB is preferred when both the
@@ -620,6 +644,9 @@ impl HuanHid {
         attempts: usize,
         declared_len: Option<u8>,
     ) -> Result<Vec<u8>, DeviceError> {
+        if self.is_cancelled() {
+            return Err(DeviceError::Interrupted);
+        }
         let mut packet = build_request(group, cmd, data)?;
         packet[2] = report_type;
         if let Some(len) = declared_len {
@@ -636,6 +663,9 @@ impl HuanHid {
             } else {
                 COMMON_DELAY
             });
+            if self.is_cancelled() {
+                return Err(DeviceError::Interrupted);
+            }
             for _ in 0..4 {
                 let mut rx = [0u8; HID_BUFFER_LEN];
                 let read = self.device.get_feature_report(&mut rx)?;
@@ -750,6 +780,15 @@ impl HuanHid {
     /// Official protocol `SetDPIStageColors`: group 2 command 0x01, data =
     /// [profile, r,g,b × 6].
     pub fn write_dpi_colors(&mut self, profile: u8, colors: &[String]) -> Result<(), DeviceError> {
+        self.write_dpi_colors_core(profile, colors, true)
+    }
+
+    fn write_dpi_colors_core(
+        &mut self,
+        profile: u8,
+        colors: &[String],
+        settle: bool,
+    ) -> Result<(), DeviceError> {
         validate_profile_id(profile)?;
         if colors.len() != MAX_DPI_STAGES {
             return Err(DeviceError::InvalidData(format!(
@@ -764,7 +803,9 @@ impl HuanHid {
         }
         self.exchange(2, 0x01, &data)
             .map_err(|err| annotate_write_error("DPI 阶段指示灯色", err))?;
-        sleep(Duration::from_millis(100));
+        if settle {
+            sleep(Duration::from_millis(100));
+        }
         Ok(())
     }
 
@@ -780,10 +821,21 @@ impl HuanHid {
     }
 
     pub fn write_dpi_indicator(&mut self, profile: u8, enabled: bool) -> Result<(), DeviceError> {
+        self.write_dpi_indicator_core(profile, enabled, true)
+    }
+
+    fn write_dpi_indicator_core(
+        &mut self,
+        profile: u8,
+        enabled: bool,
+        settle: bool,
+    ) -> Result<(), DeviceError> {
         validate_profile_id(profile)?;
         self.exchange(2, 0x04, &[profile, bool_byte(enabled)])
             .map_err(|err| annotate_write_error("DPI 指示灯", err))?;
-        sleep(Duration::from_millis(80));
+        if settle {
+            sleep(Duration::from_millis(80));
+        }
         Ok(())
     }
 
@@ -1181,6 +1233,48 @@ impl HuanHid {
         current: &ProfileSettings,
         target: &ProfileSettings,
     ) -> Result<(), DeviceError> {
+        self.write_profile_diff_core(current, target, true)
+    }
+
+    /// Low-latency path for interactive autosave: write only changed fields,
+    /// skip the fixed 180 ms settle delay, then immediately read back only the
+    /// fields that changed. Buttons use a slower multi-command protocol and
+    /// are deliberately excluded here.
+    pub fn write_profile_diff_fast_verified(
+        &mut self,
+        current: &ProfileSettings,
+        target: &ProfileSettings,
+    ) -> Result<ProfileSettings, DeviceError> {
+        if !target.buttons.is_empty() && current.buttons != target.buttons {
+            return Err(DeviceError::InvalidData(
+                "按键映射使用完整校验路径，不进入快速写入".into(),
+            ));
+        }
+        self.write_profile_diff_core(current, target, false)?;
+        self.read_changed_fields_fast(current, target)
+    }
+
+    /// Low-level benchmark/diagnostic entry point: write changed fields with
+    /// ACK only. Application autosave uses `write_profile_diff_fast_verified`.
+    pub fn write_profile_diff_fast_ack(
+        &mut self,
+        current: &ProfileSettings,
+        target: &ProfileSettings,
+    ) -> Result<(), DeviceError> {
+        if !target.buttons.is_empty() && current.buttons != target.buttons {
+            return Err(DeviceError::InvalidData(
+                "按键映射使用完整校验路径，不进入快速写入".into(),
+            ));
+        }
+        self.write_profile_diff_core(current, target, false)
+    }
+
+    fn write_profile_diff_core(
+        &mut self,
+        current: &ProfileSettings,
+        target: &ProfileSettings,
+        settle: bool,
+    ) -> Result<(), DeviceError> {
         let id = target.id;
         validate_profile_id(id)?;
 
@@ -1268,10 +1362,10 @@ impl HuanHid {
                 .map_err(|err| annotate_write_error("滚轮亮度", err))?;
         }
         if current.dpi_stage_colors != target.dpi_stage_colors {
-            self.write_dpi_colors(id, &target.dpi_stage_colors)?;
+            self.write_dpi_colors_core(id, &target.dpi_stage_colors, settle)?;
         }
         if current.dpi_indicator != target.dpi_indicator {
-            self.write_dpi_indicator(id, target.dpi_indicator)?;
+            self.write_dpi_indicator_core(id, target.dpi_indicator, settle)?;
         }
         // Empty target.buttons means a legacy backup/local profile captured
         // before button support; leave hardware mappings untouched.
@@ -1288,8 +1382,133 @@ impl HuanHid {
                 }
             }
         }
-        sleep(Duration::from_millis(180));
+        if settle {
+            sleep(Duration::from_millis(180));
+        }
         Ok(())
+    }
+
+    /// Read only values touched by the interactive patch, starting from the
+    /// cached profile for unchanged fields. This avoids the full snapshot
+    /// handshake (name, five buttons, macros metadata) on every slider/color
+    /// change while still validating exactly what was written.
+    fn read_changed_fields_fast(
+        &mut self,
+        current: &ProfileSettings,
+        target: &ProfileSettings,
+    ) -> Result<ProfileSettings, DeviceError> {
+        let id = target.id;
+        let mut actual = current.clone();
+        let dpi_changed = current.dpi_stage_count != target.dpi_stage_count
+            || current.independent_xy != target.independent_xy
+            || !current.active_dpi_stages_equal(target);
+        if current.independent_xy != target.independent_xy {
+            let data = self.exchange(1, 0x8D, &[id, 0])?;
+            actual.independent_xy = data.get(1).copied().unwrap_or(0) != 0;
+        }
+        if dpi_changed {
+            let data = self.exchange(1, 0x81, &[id, MAX_DPI_STAGES as u8])?;
+            let (count, stages) = parse_dpi_stages(&data)?;
+            actual.dpi_stage_count = count;
+            actual.dpi_stages = stages;
+        }
+        if current.active_dpi_stage != target.active_dpi_stage {
+            let data = self.exchange(1, 0x82, &[id])?;
+            if let Some(value) = data.get(1).copied() {
+                if (1..=MAX_DPI_STAGES as u8).contains(&value) {
+                    actual.active_dpi_stage = value.min(actual.dpi_stage_count.max(1));
+                }
+            }
+        }
+        if dpi_changed || current.active_dpi_stage != target.active_dpi_stage {
+            if !actual.independent_xy {
+                for stage in &mut actual.dpi_stages {
+                    stage.y = stage.x;
+                }
+            }
+            let index = (actual.active_dpi_stage.saturating_sub(1) as usize)
+                .min(MAX_DPI_STAGES - 1);
+            if !actual.special_dpi_active {
+                actual.active_dpi_x = actual.dpi_stages[index].x;
+                actual.active_dpi_y = actual.dpi_stages[index].y;
+            }
+        }
+        if current.polling_rate != target.polling_rate {
+            let data = self.exchange(1, 0x80, &[id, 0])?;
+            actual.polling_rate = data
+                .get(1)
+                .copied()
+                .and_then(decode_polling_rate)
+                .ok_or_else(|| DeviceError::InvalidData("快速回读回报率失败".into()))?;
+        }
+        if (current.lod_mm - target.lod_mm).abs() >= 0.005 {
+            let data = self.exchange(1, 0x88, &[id, 0])?;
+            actual.lod_mm = data
+                .get(1)
+                .copied()
+                .and_then(decode_lod)
+                .ok_or_else(|| DeviceError::InvalidData("快速回读静默高度失败".into()))?;
+        }
+        if current.debounce_ms != target.debounce_ms {
+            let data = self.exchange(0, 0x88, &[id])?;
+            actual.debounce_ms = data
+                .get(1)
+                .copied()
+                .ok_or_else(|| DeviceError::InvalidData("快速回读按键消抖失败".into()))?;
+        }
+        if current.sleep_seconds != target.sleep_seconds {
+            let data = self.exchange(0, 0x87, &[id, 0, 0])?;
+            if data.len() < 3 {
+                return Err(DeviceError::InvalidData("快速回读休眠时间响应过短".into()));
+            }
+            actual.sleep_seconds = u16::from_be_bytes([data[1], data[2]]);
+        }
+        if current.angle_tune_deg != target.angle_tune_deg {
+            let data = self.exchange(1, 0x94, &[id, 0])?;
+            actual.angle_tune_deg = data
+                .get(1)
+                .copied()
+                .map(decode_angle_tune)
+                .ok_or_else(|| DeviceError::InvalidData("快速回读角度调整失败".into()))?;
+        }
+        let bool_reads: [(&mut bool, bool, u8, u8); 6] = [
+            (&mut actual.angle_snap, current.angle_snap != target.angle_snap, 1, 0x84),
+            (&mut actual.motion_sync, current.motion_sync != target.motion_sync, 1, 0x89),
+            (&mut actual.button_combine, current.button_combine != target.button_combine, 3, 0x81),
+            (&mut actual.hyper_mode, current.hyper_mode != target.hyper_mode, 1, 0x8B),
+            (&mut actual.ripple_control, current.ripple_control != target.ripple_control, 1, 0x8A),
+            (&mut actual.tracking_mode, current.tracking_mode != target.tracking_mode, 1, 0x93),
+        ];
+        for (slot, changed, group, cmd) in bool_reads {
+            if changed {
+                let data = self.exchange(group, cmd, &[id, 0])?;
+                *slot = data.get(1).copied().unwrap_or(0) != 0;
+            }
+        }
+        if current.lighting.raw_effect != target.lighting.raw_effect {
+            let data = self.exchange_sized(2, 0x80, &[id, 0], 26)?;
+            if data.len() < 26 {
+                return Err(DeviceError::InvalidData("快速回读滚轮灯效响应过短".into()));
+            }
+            let brightness = actual.lighting.brightness;
+            actual.lighting = wheel_from_raw(data[2..26].to_vec(), brightness);
+        }
+        if current.lighting.brightness != target.lighting.brightness {
+            let data = self.exchange_sized(2, 0x82, &[id, 1], 3)?;
+            actual.lighting.brightness = data
+                .get(2)
+                .copied()
+                .ok_or_else(|| DeviceError::InvalidData("快速回读滚轮亮度响应过短".into()))?;
+        }
+        if current.dpi_stage_colors != target.dpi_stage_colors {
+            actual.dpi_stage_colors = self.read_dpi_colors(id)?;
+        }
+        if current.dpi_indicator != target.dpi_indicator {
+            actual.dpi_indicator = self
+                .read_dpi_indicator(id)?
+                .unwrap_or(current.dpi_indicator);
+        }
+        Ok(actual)
     }
 
     pub fn read_profile_only(&mut self, id: u8) -> Result<(ProfileSettings, Vec<String>), DeviceError> {

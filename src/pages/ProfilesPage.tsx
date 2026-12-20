@@ -215,7 +215,7 @@ export function ProfilesPage({
     }
   }, [device, dirty, selected]);
 
-  const scheduleSave = (delay = 360) => {
+  const scheduleSave = (delay = 60) => {
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
@@ -223,13 +223,13 @@ export function ProfilesPage({
     }, delay);
   };
 
-  const markDirty = () => {
+  const markDirty = (delay = 60) => {
     revisionRef.current += 1;
     dirtyRef.current = true;
     setDirty(true);
     setSaveState("pending");
     setSaveError(null);
-    scheduleSave();
+    scheduleSave(delay);
   };
 
   const flushSave = async (): Promise<boolean> => {
@@ -307,26 +307,30 @@ export function ProfilesPage({
   const catalogOnlyEffects = Boolean(selectedInfo?.demo && supportedEffects.some((mode) => mode === 1 || mode === 2));
   const lightModeOptions = [...[1, 2, 4, 5, 6].filter((mode) => supportedEffects.includes(mode)), 0].map((mode) => ({ value: mode, label: lightModeLabel(mode) }));
   const lightModeValid = working.lighting.mode === 0 || supportedEffects.includes(working.lighting.mode);
-  const commitDraft = (next: ProfileSettings | null) => {
+  const commitDraft = (next: ProfileSettings | null, delay = 60) => {
     if (!next) return;
     draftRef.current = next;
     setDraft(next);
-    markDirty();
+    markDirty(delay);
   };
 
-  const patch = (changes: Partial<ProfileSettings>) => {
+  const patch = (changes: Partial<ProfileSettings>, delay = 60) => {
     const current = draftRef.current;
-    if (current) commitDraft({ ...current, ...changes });
+    if (current) commitDraft({ ...current, ...changes }, delay);
   };
 
   const patchLighting = (changes: Partial<WheelLighting>) => {
     const current = draftRef.current;
     if (current) {
-      commitDraft({ ...current, lighting: normalizeLighting({ ...current.lighting, ...changes }) });
+      const continuous = changes.brightness !== undefined || changes.speed !== undefined;
+      commitDraft(
+        { ...current, lighting: normalizeLighting({ ...current.lighting, ...changes }) },
+        continuous ? 80 : 0,
+      );
     }
   };
 
-  const updateStage = (index: number, part: Partial<DpiStage>) => {
+  const updateStage = (index: number, part: Partial<DpiStage>, delay = 60) => {
     const current = draftRef.current;
     if (!current) return;
     const stages = current.dpiStages.map((stage, stageIndex) => {
@@ -335,7 +339,7 @@ export function ProfilesPage({
         if (!current.independentXy && part.x !== undefined) next.y = part.x;
         return next;
     });
-    commitDraft({ ...current, dpiStages: stages });
+    commitDraft({ ...current, dpiStages: stages }, delay);
   };
 
   const updateStageColor = (index: number, value: string) => {
@@ -343,7 +347,7 @@ export function ProfilesPage({
     if (!current) return;
     const colors = current.dpiStageColors?.length === 6 ? [...current.dpiStageColors] : [...DPI_STAGE_COLORS];
     colors[index] = normalizeHex(value);
-    commitDraft({ ...current, dpiStageColors: colors });
+    commitDraft({ ...current, dpiStageColors: colors }, 0);
   };
 
   const changeIndependentXy = (enabled: boolean) => {
@@ -352,12 +356,12 @@ export function ProfilesPage({
     const stages = enabled
       ? current.dpiStages
       : current.dpiStages.map((stage) => ({ ...stage, y: stage.x }));
-    commitDraft({ ...current, independentXy: enabled, dpiStages: stages });
+    commitDraft({ ...current, independentXy: enabled, dpiStages: stages }, 0);
   };
 
   const addStage = () => {
     if (stageCount >= 6) return;
-    patch({ dpiStageCount: stageCount + 1 });
+    patch({ dpiStageCount: stageCount + 1 }, 0);
   };
 
   const removeStage = () => {
@@ -366,7 +370,7 @@ export function ProfilesPage({
     patch({
       dpiStageCount: nextCount,
       activeDpiStage: Math.min(working.activeDpiStage, nextCount),
-    });
+    }, 0);
   };
 
   const selectProfile = async (slot: number) => {
@@ -606,7 +610,7 @@ export function ProfilesPage({
                     onChange={(event) => {
                       boardNameRef.current = event.target.value;
                       setBoardName(event.target.value);
-                      markDirty();
+                      markDirty(280);
                     }}
                   />
                   <small>保存在设备上；本地别名请用“名称与外观”</small>
@@ -662,7 +666,7 @@ export function ProfilesPage({
                     <button
                       type="button"
                       className="stage-marker"
-                      onClick={() => enabled && patch({ activeDpiStage: index + 1 })}
+                      onClick={() => enabled && patch({ activeDpiStage: index + 1 }, 0)}
                       disabled={!enabled}
                       title={enabled ? `设为当前 DPI 阶段` : "此阶段未启用"}
                     >
@@ -680,7 +684,7 @@ export function ProfilesPage({
                           disabled={!enabled}
                           value={stage.x}
                           aria-label={`第 ${index + 1} 阶段 DPI`}
-                          onChange={(event) => updateStage(index, { x: Number(event.target.value) })}
+                          onChange={(event) => updateStage(index, { x: Number(event.target.value) }, 280)}
                         />
                         <small>DPI</small>
                       </label>
@@ -695,7 +699,7 @@ export function ProfilesPage({
                             disabled={!enabled}
                             value={stage.y}
                             aria-label={`第 ${index + 1} 阶段 Y 轴 DPI`}
-                            onChange={(event) => updateStage(index, { y: Number(event.target.value) })}
+                            onChange={(event) => updateStage(index, { y: Number(event.target.value) }, 280)}
                           />
                           <small>DPI</small>
                         </label>
@@ -711,7 +715,7 @@ export function ProfilesPage({
                 <button
                   type="button"
                   className="stage-marker"
-                  onClick={() => stageCount >= 6 && patch({ activeDpiStage: 6 })}
+                  onClick={() => stageCount >= 6 && patch({ activeDpiStage: 6 }, 0)}
                   disabled={stageCount < 6}
                   title={stageCount >= 6 ? "设为当前 DPI 阶段" : "此阶段未启用"}
                 >
@@ -729,7 +733,7 @@ export function ProfilesPage({
                       disabled={stageCount < 6}
                       value={working.dpiStages[5]?.x ?? 24000}
                       aria-label="第 6 阶段 DPI"
-                      onChange={(event) => updateStage(5, { x: Number(event.target.value) })}
+                      onChange={(event) => updateStage(5, { x: Number(event.target.value) }, 280)}
                     />
                     <small>DPI</small>
                   </label>
@@ -744,7 +748,7 @@ export function ProfilesPage({
                         disabled={stageCount < 6}
                         value={working.dpiStages[5]?.y ?? 24000}
                         aria-label="第 6 阶段 Y 轴 DPI"
-                        onChange={(event) => updateStage(5, { y: Number(event.target.value) })}
+                        onChange={(event) => updateStage(5, { y: Number(event.target.value) }, 280)}
                       />
                       <small>DPI</small>
                     </label>
@@ -785,7 +789,7 @@ export function ProfilesPage({
               <div className="dpi-presets">
                 <span>快速填入当前阶段</span>
                 {dpiPresets.map((preset) => (
-                  <button key={preset} type="button" onClick={() => updateStage(activeStageIndex, { x: preset, y: preset })}>
+                  <button key={preset} type="button" onClick={() => updateStage(activeStageIndex, { x: preset, y: preset }, 0)}>
                     {preset}
                   </button>
                 ))}
@@ -807,7 +811,7 @@ export function ProfilesPage({
                   hint: "Hz",
                 }))}
                 value={working.pollingRate}
-                onChange={(rate) => patch({ pollingRate: rate })}
+                onChange={(rate) => patch({ pollingRate: rate }, 0)}
                 ariaLabel="回报率"
                 className="polling-segmented"
               />
@@ -834,7 +838,7 @@ export function ProfilesPage({
                 <Segmented
                   options={LOD_VALUES.map((value) => ({ value, label: `${value} mm` }))}
                   value={working.lodMm}
-                  onChange={(value) => patch({ lodMm: value })}
+                  onChange={(value) => patch({ lodMm: value }, 0)}
                   ariaLabel="静默高度"
                   stretch
                 />
@@ -845,7 +849,7 @@ export function ProfilesPage({
                 min={0}
                 max={15}
                 unit="ms"
-                onChange={(value) => patch({ debounceMs: value })}
+                  onChange={(value) => patch({ debounceMs: value }, 80)}
                 accent={meta.color}
               />
               <div className="field-block sleep-block">
@@ -857,7 +861,7 @@ export function ProfilesPage({
                   </div>
                   <Switch
                     checked={!sleepDisabled}
-                    onChange={(enabled) => patch({ sleepSeconds: enabled ? 300 : SLEEP_DISABLED })}
+                    onChange={(enabled) => patch({ sleepSeconds: enabled ? 300 : SLEEP_DISABLED }, 0)}
                     label="启用休眠计时"
                     size="sm"
                   />
@@ -869,7 +873,7 @@ export function ProfilesPage({
                     min={1}
                     max={30}
                     unit="min"
-                    onChange={(minutes) => patch({ sleepSeconds: minutes * 60 })}
+                    onChange={(minutes) => patch({ sleepSeconds: minutes * 60 }, 80)}
                     ends={["1 min", "30 min"]}
                     accent={meta.color}
                   />
@@ -889,7 +893,7 @@ export function ProfilesPage({
                   min={-30}
                   max={30}
                   unit="°"
-                  onChange={(value) => patch({ angleTuneDeg: value })}
+                  onChange={(value) => patch({ angleTuneDeg: value }, 80)}
                   ends={["-30°", "0°", "30°"]}
                   accent={meta.color}
                 />
@@ -902,42 +906,42 @@ export function ProfilesPage({
                 title="直线修正"
                 description="辅助修正手部抖动带来的斜向偏移"
                 checked={working.angleSnap}
-                onChange={(checked) => patch({ angleSnap: checked })}
+                  onChange={(checked) => patch({ angleSnap: checked }, 0)}
                 icon={<Target size={15} />}
               />
               <ToggleTile
                 title="移动同步"
                 description="稳定传感器回报节奏，减少帧间抖动"
                 checked={working.motionSync}
-                onChange={(checked) => patch({ motionSync: checked })}
+                  onChange={(checked) => patch({ motionSync: checked }, 0)}
                 icon={<Waves size={15} />}
               />
               <ToggleTile
                 title="按键组合"
                 description="允许使用组合键触发扩展功能"
                 checked={working.buttonCombine}
-                onChange={(checked) => patch({ buttonCombine: checked })}
+                  onChange={(checked) => patch({ buttonCombine: checked }, 0)}
                 icon={<MousePointer2 size={15} />}
               />
               <ToggleTile
                 title="高速模式"
                 description="启用 8K 高速传输通道"
                 checked={working.hyperMode}
-                onChange={(checked) => patch({ hyperMode: checked })}
+                  onChange={(checked) => patch({ hyperMode: checked }, 0)}
                 icon={<Gauge size={15} />}
               />
               <ToggleTile
                 title="波纹控制"
                 description="降低高速移动时可能出现的轨迹抖动"
                 checked={working.rippleControl}
-                onChange={(checked) => patch({ rippleControl: checked })}
+                  onChange={(checked) => patch({ rippleControl: checked }, 0)}
                 icon={<Waves size={15} />}
               />
               <ToggleTile
                 title="极速模式"
                 description="降低动态延迟，适合高刷新率竞技场景"
                 checked={working.trackingMode}
-                onChange={(checked) => patch({ trackingMode: checked })}
+                  onChange={(checked) => patch({ trackingMode: checked }, 0)}
                 icon={<Zap size={15} />}
               />
             </div>
@@ -1056,7 +1060,7 @@ export function ProfilesPage({
 
           <ButtonMapper
             buttons={working.buttons ?? []}
-            onChange={(buttons) => patch({ buttons })}
+            onChange={(buttons) => patch({ buttons }, 0)}
             disabled={saving}
           />
 

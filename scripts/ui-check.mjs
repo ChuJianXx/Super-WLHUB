@@ -269,9 +269,8 @@ await step("profile-editor", async () => {
   await page.locator('[aria-label="按键 5 宏循环次数"]').selectOption("3");
   check("按键映射改为键盘 Ctrl+C", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "keyboard" && (await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()) && (await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()) === "6");
   check("前进侧键绑定宏 I 槽位 2 循环 3 次", (await page.locator('[aria-label="按键 5 功能类型"]').inputValue()) === "macro" && (await page.locator('[aria-label="按键 5 宏绑定模式"]').inputValue()) === "1" && (await page.locator('[aria-label="按键 5 宏槽位"]').inputValue()) === "2" && (await page.locator('[aria-label="按键 5 宏循环次数"]').inputValue()) === "3");
-  await page.waitForTimeout(220);
   check("配置页已移除手动保存按钮", (await page.locator(".page-actions .btn", { hasText: "保存并应用" }).count()) === 0 && (await page.locator(".editor-toolbar-actions .btn", { hasText: "保存到设备" }).count()) === 0);
-  check("修改后无需点击保存即进入自动保存队列", ((await page.locator(".profile-save-status").innerText()).includes("自动保存") || (await page.locator(".profile-save-status").innerText()).includes("写入设备并回读")) && (await page.locator(".profile-save-status.state-saved").count()) === 0, await page.locator(".profile-save-status").innerText());
+  check("修改后无需点击保存即进入自动保存队列", ((await page.locator(".profile-save-status").innerText()).includes("自动保存") || (await page.locator(".profile-save-status").innerText()).includes("写入设备并回读")), await page.locator(".profile-save-status").innerText());
   await shot("07-profiles-edited.png");
   const autoSaved = await waitFor(async () => (await page.locator(".profile-save-status.state-saved").count()) === 1, 50, 100);
   check("停止输入后自动写入设备并回读成功", autoSaved && (await page.locator(".profile-save-status").innerText()).includes("已自动保存"), await page.locator(".profile-save-status").innerText());

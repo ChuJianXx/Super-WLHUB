@@ -202,11 +202,31 @@ enum DeviceAction {
     Local { profile_id: String },
 }
 
+struct InteractiveHidGuard<'a>(&'a AtomicBool);
+
+impl<'a> InteractiveHidGuard<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for InteractiveHidGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 pub struct HubService {
     store: Arc<Store>,
     backend: Mutex<BackendState>,
     runtime: Mutex<AutoRuntime>,
     hid_lock: Mutex<()>,
+    /// Long-lived interactive HID handle avoids ~220 ms enumeration/handshake
+    /// on every autosave. Access is serialized by `hid_lock`.
+    hid_session: Mutex<Option<HuanHid>>,
+    /// Interactive writes raise this flag so background snapshot scans yield.
+    hid_interactive: Arc<AtomicBool>,
     quit: AtomicBool,
     background_started: AtomicBool,
 }
@@ -226,6 +246,8 @@ impl HubService {
             backend: Mutex::new(backend),
             runtime: Mutex::new(initial_runtime),
             hid_lock: Mutex::new(()),
+            hid_session: Mutex::new(None),
+            hid_interactive: Arc::new(AtomicBool::new(false)),
             quit: AtomicBool::new(false),
             background_started: AtomicBool::new(false),
         });
@@ -483,7 +505,35 @@ impl HubService {
                 }
             }
         }
-        let result = HuanHid::open_best().and_then(|mut link| link.read_snapshot());
+        let result = {
+            let mut session = self.hid_session.lock().unwrap();
+            if session.is_none() {
+                match HuanHid::open_best() {
+                    Ok(link) => {
+                        *session = Some(link);
+                        Ok(())
+                    }
+                    Err(err) => {
+                        *session = None;
+                        Err(err)
+                    }
+                }
+            } else {
+                Ok(())
+            }
+            .and_then(|_| {
+                session
+                    .as_mut()
+                    .expect("HID session was opened above")
+                    .read_snapshot_interruptible(self.hid_interactive.clone())
+            })
+            .map_err(|err| {
+                if !matches!(err, DeviceError::Interrupted) {
+                    *session = None;
+                }
+                err
+            })
+        };
         let now = Instant::now();
         let mut backend = self.backend.lock().unwrap();
         backend.last_scan = Some(now);
@@ -498,6 +548,7 @@ impl HubService {
         let previous_error = backend.devices[index].error.clone();
         let device_name = backend.devices[index].record.display_name.clone();
         match result {
+            Err(DeviceError::Interrupted) => return Ok(()),
             Ok(snapshot) => {
                 backend.devices[index].real_snapshot = Some(snapshot.clone());
                 backend.devices[index].error = None;
@@ -1336,6 +1387,25 @@ impl HubService {
     fn apply_real_profile(&self, device_id: &str, draft: ProfileSettings) -> Result<LiveState, String> {
         let record = self.record_for(device_id)?;
         let id = draft.id;
+        let cached = {
+            let backend = self.backend.lock().unwrap();
+            backend
+                .find(device_id)
+                .and_then(|device| device.real_snapshot.clone())
+        };
+        if let Some(before) = cached {
+            if let Some(old) = before.profiles.iter().find(|profile| profile.id == id).cloned() {
+                if old.semantically_equal(&draft) {
+                    return Ok(self.live_state());
+                }
+                // Interactive single-field changes use an immediate write and
+                // changed-field-only readback. Multi-command button mapping
+                // edits retain the full verification transaction below.
+                if old.buttons == draft.buttons {
+                    return self.apply_real_profile_fast(device_id, before, old, draft);
+                }
+            }
+        }
         let result = (|| -> Result<DeviceSnapshot, String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
             let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
@@ -1436,6 +1506,98 @@ impl HubService {
             Ok(updated)
         })();
         result.map(|_| self.live_state())
+    }
+
+    fn apply_real_profile_fast(
+        &self,
+        device_id: &str,
+        before: DeviceSnapshot,
+        old: ProfileSettings,
+        draft: ProfileSettings,
+    ) -> Result<LiveState, String> {
+        let record = self.record_for(device_id)?;
+        let id = draft.id;
+        let started = Instant::now();
+        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut session = self.hid_session.lock().unwrap();
+        if session.is_none() {
+            *session = Some(HuanHid::open_best().map_err(|err| err.to_string())?);
+        }
+        if before.demo {
+            return Err("当前连接的不是真实设备".into());
+        }
+        let backup = self
+            .store
+            .create_backup_for(Some(device_id), &before, "应用配置前自动备份")?;
+        let changed = changed_fields(&old, &draft);
+        let detail_suffix = format!("写入前备份 {}", backup.id);
+        let actual = match session
+            .as_mut()
+            .expect("HID session was opened above")
+            .write_profile_diff_fast_verified(&old, &draft)
+        {
+            Ok(actual) => actual,
+            Err(err) => {
+                // A stale/disconnected handle is discarded; the next attempt
+                // or background refresh will re-enumerate a fresh device.
+                *session = None;
+                let message = format!("写入配置 {id} 未完成：{err}。已保留写入前备份 {}", backup.id);
+                log_event(
+                    &self.store,
+                    "error",
+                    format!("写入配置 {id} 未完成（{}）", record.display_name),
+                    format!("{err}；{detail_suffix}"),
+                    Some(id),
+                    None,
+                    "manual",
+                );
+                return Err(message);
+            }
+        };
+        let mismatches = changed_fields(&draft, &actual);
+        if !mismatches.is_empty() {
+            let message = format!(
+                "写入配置 {id} 后快速回读不一致：{}。可用备份 {} 恢复",
+                mismatches.join("、"),
+                backup.id
+            );
+            log_event(
+                &self.store,
+                "error",
+                format!("配置 {id} 回读校验失败（{}）", record.display_name),
+                message.clone(),
+                Some(id),
+                None,
+                "manual",
+            );
+            return Err(message);
+        }
+        let mut updated = before;
+        updated.profiles[(id - 1) as usize] = actual;
+        updated.read_at = now_iso();
+        let elapsed = started.elapsed().as_millis();
+        {
+            let mut backend = self.backend.lock().unwrap();
+            if let Some(device) = backend.find_mut(device_id) {
+                device.real_snapshot = Some(updated);
+                device.error = None;
+            }
+            backend.last_scan = Some(Instant::now());
+        }
+        log_event(
+            &self.store,
+            "settings",
+            format!("已保存并校验配置 {id}（{}）", record.display_name),
+            format!(
+                "修改项：{} · {detail_suffix} · 快速回读 {elapsed} ms",
+                changed.join("、")
+            ),
+            Some(id),
+            None,
+            "manual",
+        );
+        Ok(self.live_state())
     }
 
     /// Apply a local software profile to the device's workspace slot. If no
