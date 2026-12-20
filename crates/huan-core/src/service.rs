@@ -2330,6 +2330,9 @@ impl HubService {
     /// HUAN 8K RF pairing following the official UI sequence. Both the mouse
     /// (wired USB) and the 8K receiver must be present before any command is sent.
     pub fn pair_huan_receiver(&self, device_id: Option<&str>) -> Result<String, String> {
+        if std::env::var_os("HUAN_ENABLE_EXPERIMENTAL_PAIRING").is_none() {
+            return Err("RF 配对写入已暂停：v0.20.0 实测后接收器出现周期性断连，需接收器恢复默认。请使用官方 HUB 配对；只有设置 HUAN_ENABLE_EXPERIMENTAL_PAIRING=1 的底层实验程序才可继续调查。".into());
+        }
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         if record.model_key != "huan" {

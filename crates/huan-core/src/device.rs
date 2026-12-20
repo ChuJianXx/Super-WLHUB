@@ -110,6 +110,15 @@ impl HuanHid {
                         if info.product_id() == PID_WIRED {
                             wired = Some(link);
                         } else {
+                            // The receiver also stores its own firmware version. Query it
+                            // over report type 0 before storing the wireless mouse link.
+                            if let Ok(receiver_data) = link.exchange_with_type(0, 0x81, &[], 0, 1) {
+                                if let Ok(receiver_handshake) = parse_handshake(&receiver_data) {
+                                    if receiver_handshake.device_pid == PID_RECEIVER {
+                                        receiver_firmware = Some(receiver_handshake.firmware);
+                                    }
+                                }
+                            }
                             wireless = Some(link);
                         }
                         continue;

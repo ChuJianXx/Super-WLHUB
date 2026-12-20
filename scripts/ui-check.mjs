@@ -345,11 +345,8 @@ await step("settings", async () => {
   await page.locator('input[aria-label="选择用于替换主图的 PNG 文件"]').setInputFiles({ name: "main.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0]) });
   await page.waitForTimeout(900);
   check("接收器主图 PNG 替换返回备份路径与回读确认", (await page.locator(".receiver-image-list").innerText()).includes("pre-write-demo") && ((await page.locator(".toast").allInnerTexts()).join(" ").includes("主图已写入并整包回读一致")), (await page.locator(".receiver-image-list").innerText()).replace(/\n/g, " | "));
-  const pairButton = page.locator("button", { hasText: "RF 配对（双有线）" });
-  check("HUAN 8K 设置页提供双有线 RF 配对入口", (await pairButton.count()) === 1);
-  await pairButton.click();
-  await page.waitForTimeout(850);
-  check("HUAN RF 配对流程（演示）返回完成提示", ((await page.locator(".toast").allInnerTexts()).join(" ").includes("已按官方流程完成 RF 配对请求")), (await page.locator(".toast").allInnerTexts()).join(" | "));
+  const pairButton = page.locator("button", { hasText: "RF 配对（实验暂停）" });
+  check("HUAN 设置页已暂停实验性 RF 配对入口", (await pairButton.count()) === 1 && (await pairButton.isDisabled()));
   await lcdSwitch.click();
   await page.waitForTimeout(650);
   check("接收器 LCD 状态可关闭并回读且不影响麦克风", (await lcdSwitch.getAttribute("aria-checked")) === "false" && (await micSwitch.getAttribute("aria-checked")) === "true" && (await page.locator(".toast").allInnerTexts()).join(" ").includes("接收器 LCD 状态"), (await page.locator(".toast").allInnerTexts()).join(" | "));
