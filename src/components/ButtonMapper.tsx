@@ -27,9 +27,14 @@ export const KEY_OPTIONS: [number, string][] = [
   [0x33, "; / :"], [0x34, "' / \""], [0x35, "` / ~"], [0x36, ", / <"], [0x37, ". / >"], [0x38, "/ / ?"],
   [0x39, "Caps Lock"],
   ...Array.from({ length: 12 }, (_, index) => [0x3a + index, `F${1 + index}`] as [number, string]),
+  ...Array.from({ length: 12 }, (_, index) => [0x68 + index, `F${13 + index}`] as [number, string]),
   [0x46, "Print Screen"], [0x47, "Scroll Lock"], [0x48, "Pause"], [0x49, "Insert"], [0x4a, "Home"],
   [0x4b, "Page Up"], [0x4c, "Delete"], [0x4d, "End"], [0x4e, "Page Down"],
   [0x4f, "右方向键"], [0x50, "左方向键"], [0x51, "下方向键"], [0x52, "上方向键"],
+  [0x53, "Num Lock"], [0x54, "小键盘 /"], [0x55, "小键盘 *"], [0x56, "小键盘 -"], [0x57, "小键盘 +"],
+  [0x58, "小键盘 Enter"], [0x59, "小键盘 1"], [0x5a, "小键盘 2"], [0x5b, "小键盘 3"], [0x5c, "小键盘 4"],
+  [0x5d, "小键盘 5"], [0x5e, "小键盘 6"], [0x5f, "小键盘 7"], [0x60, "小键盘 8"], [0x61, "小键盘 9"],
+  [0x62, "小键盘 0"], [0x63, "小键盘 ."], [0x64, "ISO \\ / |"], [0x65, "菜单键"], [0x67, "小键盘 ="],
 ];
 
 const CONSUMER_OPTIONS: [number, string][] = [

@@ -5814,6 +5814,23 @@ body:has(.modal-overlay) .toast-stack {
 .macro-slot-tab.is-selected { border-color: var(--mint); background: color-mix(in srgb, var(--mint) 10%, var(--surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--mint) 10%, transparent); }
 .macro-slot-tab:disabled { opacity: 0.6; cursor: default; }
 .macro-editor-body { display: flex; flex-direction: column; gap: 10px; }
+.macro-recorder-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--mint) 28%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--mint) 6%, var(--surface)); }
+.macro-recorder-bar.is-recording { border-color: color-mix(in srgb, #EF4444 45%, var(--line)); background: color-mix(in srgb, #EF4444 7%, var(--surface)); }
+.macro-recorder-status { display: flex; align-items: flex-start; gap: 9px; flex: 1 1 280px; min-width: 0; }
+.macro-recorder-status > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.macro-recorder-status b { font-size: 12px; color: var(--text); }
+.macro-recorder-status small { font-size: 10px; line-height: 1.55; color: var(--text-3); }
+.macro-record-dot { flex: 0 0 auto; width: 9px; height: 9px; margin-top: 4px; border-radius: 999px; background: var(--mint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 16%, transparent); }
+.macro-recorder-bar.is-recording .macro-record-dot { background: #EF4444; box-shadow: 0 0 0 4px color-mix(in srgb, #EF4444 16%, transparent); animation: macro-record-pulse 1.15s ease-in-out infinite; }
+.macro-recorder-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 7px; }
+.macro-recorder-controls label { display: flex; flex-direction: column; gap: 3px; }
+.macro-recorder-controls label span { font-size: 10px; font-weight: 700; color: var(--text-3); }
+.macro-recorder-controls select, .macro-recorder-controls input { height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--text); font-size: 11px; font-weight: 600; outline: none; }
+.macro-recorder-controls input { width: 108px; }
+.macro-recorder-controls select:focus, .macro-recorder-controls input:focus { border-color: var(--mint); }
+.macro-recorder-warning { flex: 1 0 100%; }
+@keyframes macro-record-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }
+@media (prefers-reduced-motion: reduce) { .macro-recorder-bar.is-recording .macro-record-dot { animation: none; } }
 .macro-editor-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .macro-name-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; max-width: 420px; }
 .macro-name-field span, .macro-add-row label span { font-size: 10px; font-weight: 700; color: var(--text-3); }

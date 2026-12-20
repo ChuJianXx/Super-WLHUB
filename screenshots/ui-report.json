@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "checks": 93,
-  "passed": 93,
+  "checks": 102,
+  "passed": 102,
   "failedChecks": [],
   "details": [
     {
@@ -285,6 +285,51 @@
       "detail": ""
     },
     {
+      "name": "开始录制后显示录制状态并禁用其他编辑控件",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "宏录制捕获修饰键+键盘+五鼠标键+滚轮共31步",
+      "ok": true,
+      "detail": "rows=31 sample=修饰键按下 · 左 Ctrl\n操作码 9 · 掩码 1 | 按键按下\nA\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM\nN\nO\nP\nQ\nR\nS\nT\nU\nV\nW\nX\nY\nZ\n1\n2\n3\n4\n5\n6\n7\n8\n9\n0\nEnter\nEsc\nBackspace\nTab\nSpace\n- / _\n= / +\n[ / {\n] / }\n\\ / |\n; / :\n' / \"\n` / ~\n, / <\n. / >\n/ / ?\nCaps Lock\nF1\nF2\nF3\nF4\nF5\nF6\nF7\nF8\nF9\nF10\nF11\nF12\nF13\nF14\nF15\nF16\nF17\nF18\nF19\nF20\nF21\nF22\nF23\nF24\nPrint Screen\nScroll Lock\nPause\nInsert\nHome\nPage Up\nDelete\nEnd\nPage Down\n右方向键\n左方向键\n下方向键\n上方向键\nNum Lock\n小键盘 /\n小键盘 *\n小键盘 -\n小键盘 +\n小键盘 Enter\n小键盘 1\n小键盘 2\n小键盘 3\n小键盘 4\n小键盘 5\n小键盘 6\n小键盘 7\n小键盘 8\n小键盘 9\n小键盘 0\n小键盘 .\nISO \\ / |\n菜单键\n小键盘 = | 鼠标按下 · 左键\n操作码 1 · 累积按键掩码 | 鼠标按下 · 右键\n操作码 1 · 累积按键掩码 | 鼠标按下 · 中键\n操作码 1 · 累积按键掩码 | 滚轮下滚\n操作码 16 · 2 字节 | 滚轮上滚\n操作码 16 · 2 字节 | 鼠标按下 · 后退侧键\n操作码 1 · 累积按键掩码 | 鼠标按下 · 前进侧键\n操作码 1 · 累积按键掩码 | 鼠标松开 · 前进侧键\n操作码 1 · 累积按键掩码"
+    },
+    {
+      "name": "录制固定延迟策略生成15个25ms延时",
+      "ok": true,
+      "detail": "25,25,25,25,25,25,25,25,25,25,25,25,25,25,25"
+    },
+    {
+      "name": "停止录制按钮点击未写入额外鼠标事件且保存已可用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "录制的31步宏保存回读为62字节",
+      "ok": true,
+      "detail": "宏 1 | 录制宏1 · 62 字节"
+    },
+    {
+      "name": "取消录制恢复原草稿且不标记未保存",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "不记录延迟模式只生成B按下与松开两步",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "还原修改可丢弃临时无延迟录制草稿",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "录制验证宏可删除并回读为空",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "宏事件列表包含键盘/延时/滚轮/鼠标六步",
       "ok": true,
       "detail": "rows=6 step5=鼠标按下 · 左键\n操作码 1 · 累积按键掩码 step6=鼠标松开 · 左键\n操作码 1 · 累积按键掩码"
@@ -347,7 +392,7 @@
     {
       "name": "活动页显示多设备自动切换记录",
       "ok": true,
-      "detail": "25"
+      "detail": "27"
     },
     {
       "name": "活动页统计卡片",
@@ -362,7 +407,7 @@
     {
       "name": "本地配置/保存产生设备备份",
       "ok": true,
-      "detail": "8"
+      "detail": "10"
     },
     {
       "name": "HUAN 演示设备显示接收器 LCD 与麦克风状态",
@@ -472,5 +517,5 @@
   ],
   "consoleErrors": [],
   "screenshots": "D:\\DeepSeek\\逆向分析类\\huan-local-hub\\screenshots",
-  "checkedAt": "2026-12-20T16:42:24.679Z"
+  "checkedAt": "2026-12-20T17:02:01.138Z"
 }

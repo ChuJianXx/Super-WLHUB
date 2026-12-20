@@ -1,6 +1,7 @@
-import { Clock3, Keyboard, MousePointer2, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Circle, Clock3, Keyboard, MousePointer2, Plus, RotateCcw, Save, Square, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
+import { keyEventToMacro, mouseButtonToMacro, recordingDelay, type RecordDelayMode } from "../lib/macroRecorder";
 import type { MacroMouseButton, MacroSlot, MacroStep } from "../types";
 import { KEY_OPTIONS } from "./ButtonMapper";
 import { Button, ConfirmDialog, useToast } from "./ui";
@@ -75,15 +76,37 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordDelayMode, setRecordDelayMode] = useState<RecordDelayMode>("actual");
+  const [fixedRecordDelay, setFixedRecordDelay] = useState(200);
+  const [recordWarning, setRecordWarning] = useState<string | null>(null);
+  const recordingRef = useRef(false);
+  const stepsRef = useRef<MacroStep[]>([]);
+  const lastRecordedAtRef = useRef<number | null>(null);
+  const heldKeysRef = useRef(new Map<string, { kind: "key" | "modifier"; value: number }>());
+  const heldMouseRef = useRef<MacroMouseButton[]>([]);
+  const recordBackupRef = useRef<{ steps: MacroStep[]; name: string; dirty: boolean } | null>(null);
+  const recordDelayModeRef = useRef<RecordDelayMode>("actual");
+  const fixedRecordDelayRef = useRef(200);
+  recordDelayModeRef.current = recordDelayMode;
+  fixedRecordDelayRef.current = Math.min(60_000, Math.max(1, Math.round(Number.isFinite(fixedRecordDelay) ? fixedRecordDelay : 200)));
 
   const applySlot = (slot: MacroSlot | undefined) => {
+    const nextSteps = slot?.steps ?? [];
     setSelected(slot?.slot ?? 1);
     setName(slot?.name ?? "");
-    setSteps(slot?.steps ?? []);
+    setSteps(nextSteps);
+    stepsRef.current = nextSteps;
     setDirty(false);
   };
 
   const load = useCallback(async () => {
+    if (recordingRef.current) {
+      recordingRef.current = false;
+      setRecording(false);
+      recordBackupRef.current = null;
+      setRecordWarning(null);
+    }
     setLoading(true);
     try {
       const result = await api.readMacros(deviceId);
@@ -92,7 +115,9 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
       const slot = result.find((entry) => entry.slot === selected) ?? result[0];
       setSelected(slot?.slot ?? 1);
       setName(slot?.name ?? "");
-      setSteps(slot?.steps ?? []);
+      const nextSteps = slot?.steps ?? [];
+      setSteps(nextSteps);
+      stepsRef.current = nextSteps;
       setDirty(false);
     } catch (failure) {
       setError(errorMessage(failure));
@@ -108,14 +133,156 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
   const current = slots.find((entry) => entry.slot === selected);
   const size = estimateSize(steps);
   const stepError = dirty ? validateSteps(steps) : null;
-  const canSave = Boolean(current?.editable) && dirty && !saving && !stepError && name.trim().length > 0;
+  const canSave = Boolean(current?.editable) && dirty && !saving && !recording && !stepError && name.trim().length > 0;
 
   const selectSlot = (slot: MacroSlot) => {
-    if (saving) return;
+    if (saving || recording) return;
     applySlot(slot);
   };
 
+  const appendRecordedStep = (step: MacroStep, at: number) => {
+    if (!recordingRef.current) return;
+    let next = stepsRef.current.slice();
+    if (next.length > 0) {
+      const delay = recordingDelay(recordDelayModeRef.current, at - (lastRecordedAtRef.current ?? at), fixedRecordDelayRef.current);
+      if (delay) {
+        const withDelay = [...next, delay];
+        if (withDelay.length <= 128 && estimateSize(withDelay) <= 1024) next = withDelay;
+      }
+    }
+    const withEvent = [...next, step];
+    if (withEvent.length > 128 || estimateSize(withEvent) > 1024) {
+      setRecordWarning("录制内容已达到 128 个事件或 1024 字节上限；后续事件未写入，请停止录制并保存或删除部分步骤。");
+      return;
+    }
+    stepsRef.current = withEvent;
+    lastRecordedAtRef.current = at;
+    setSteps(withEvent);
+  };
+
+  const finishRecording = () => {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    const finalSteps = stepsRef.current.slice();
+    // If a key/button is released after Stop or outside the window, synthesize
+    // its up event so the saved macro always ends with all inputs released.
+    for (const held of Array.from(heldKeysRef.current.values()).reverse()) {
+      finalSteps.push(held.kind === "modifier" ? { kind: "modifierUp", modifier: held.value } : { kind: "keyUp", key: held.value });
+    }
+    for (const button of [...heldMouseRef.current].reverse()) finalSteps.push({ kind: "mouseUp", button });
+    heldKeysRef.current.clear();
+    heldMouseRef.current = [];
+    stepsRef.current = finalSteps;
+    setSteps(finalSteps);
+    setRecording(false);
+    setDirty(true);
+  };
+
+  const startRecording = () => {
+    if (!current?.editable || saving || recording || loading) return;
+    recordBackupRef.current = { steps: stepsRef.current.map((step) => ({ ...step })) as MacroStep[], name, dirty };
+    stepsRef.current = [];
+    heldKeysRef.current.clear();
+    heldMouseRef.current = [];
+    lastRecordedAtRef.current = null;
+    setSteps([]);
+    setRecordWarning(null);
+    setDirty(true);
+    if (!name.trim()) setName(`录制宏${selected}`);
+    recordingRef.current = true;
+    setRecording(true);
+    window.setTimeout(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    }, 0);
+  };
+
+  const cancelRecording = () => {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    heldKeysRef.current.clear();
+    heldMouseRef.current = [];
+    const backup = recordBackupRef.current;
+    if (backup) {
+      stepsRef.current = backup.steps;
+      setSteps(backup.steps);
+      setName(backup.name);
+      setDirty(backup.dirty);
+    }
+    recordBackupRef.current = null;
+    setRecordWarning(null);
+    setRecording(false);
+  };
+
+  useEffect(() => {
+    if (!recording) return;
+    const insideControl = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest("[data-macro-recorder-control]"));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (insideControl(event.target)) return;
+      const mapped = keyEventToMacro(event.code);
+      if (!mapped) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || heldKeysRef.current.has(event.code)) return;
+      heldKeysRef.current.set(event.code, mapped.kind === "modifier" ? { kind: "modifier", value: mapped.modifier } : { kind: "key", value: mapped.key });
+      if (mapped.kind === "modifier") appendRecordedStep({ kind: "modifierDown", modifier: mapped.modifier }, performance.now());
+      else appendRecordedStep({ kind: "keyDown", key: mapped.key }, performance.now());
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (insideControl(event.target)) return;
+      const held = heldKeysRef.current.get(event.code);
+      if (!held) return;
+      event.preventDefault();
+      event.stopPropagation();
+      heldKeysRef.current.delete(event.code);
+      if (held.kind === "modifier") appendRecordedStep({ kind: "modifierUp", modifier: held.value }, performance.now());
+      else appendRecordedStep({ kind: "keyUp", key: held.value }, performance.now());
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (insideControl(event.target)) return;
+      const button = mouseButtonToMacro(event.button);
+      if (!button) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (heldMouseRef.current.includes(button)) return;
+      heldMouseRef.current.push(button);
+      appendRecordedStep({ kind: "mouseDown", button }, performance.now());
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      if (insideControl(event.target)) return;
+      const button = mouseButtonToMacro(event.button);
+      if (!button) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const index = heldMouseRef.current.indexOf(button);
+      if (index < 0) return;
+      heldMouseRef.current.splice(index, 1);
+      appendRecordedStep({ kind: "mouseUp", button }, performance.now());
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (insideControl(event.target)) return;
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+      appendRecordedStep(event.deltaY > 0 ? { kind: "scrollDown" } : { kind: "scrollUp" }, performance.now());
+    };
+    const onContextMenu = (event: MouseEvent) => event.preventDefault();
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("mousedown", onMouseDown, true);
+    window.addEventListener("mouseup", onMouseUp, true);
+    window.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    window.addEventListener("contextmenu", onContextMenu, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+      window.removeEventListener("mouseup", onMouseUp, true);
+      window.removeEventListener("wheel", onWheel, true);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+    };
+  }, [recording]);
+
   const addTap = () => {
+    if (recording) return;
     setSteps((previous) => [...previous, { kind: "keyDown", key: newKey }, { kind: "keyUp", key: newKey }]);
     setDirty(true);
   };
@@ -156,6 +323,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
   };
 
   const save = async () => {
+    if (recording) { notify("请先停止录制再保存宏", "error"); return; }
     const invalid = validateSteps(steps);
     if (invalid) { notify(invalid, "error"); return; }
     if (!name.trim()) { notify("宏名称不能为空", "error"); return; }
@@ -197,7 +365,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
         <span className="edit-card-icon"><Keyboard size={19} /></span>
         <div>
           <h3>板载宏</h3>
-          <p>四个宏槽由整机共享，不随板载配置切换。当前版本支持键盘按下/松开与延时事件；写入前自动备份旧宏与三档配置，写入后逐字节回读。</p>
+          <p>四个宏槽由整机共享，不随板载配置切换。支持官方式窗口录制键盘、鼠标键与滚轮，也可手工编辑键码、修饰键、延时和鼠标累积掩码；写入前自动备份旧宏与三档配置，写入后逐字节回读。</p>
         </div>
         <span className="soft-chip button-count-chip">槽位大小上限 1024 字节</span>
       </div>
@@ -210,7 +378,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
             aria-selected={slot.slot === selected}
             className={`macro-slot-tab ${slot.slot === selected ? "is-selected" : ""}`}
             onClick={() => selectSlot(slot)}
-            disabled={saving}
+            disabled={saving || recording}
           >
             <b>宏 {slot.slot}</b>
             <small>{slot.size > 0 ? `${slot.name || "未命名"} · ${slot.size} 字节` : "空槽"}</small>
@@ -224,14 +392,50 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
       ) : current && !current.editable ? (
         <div className="macro-preserved">
           <div className="editor-note warning"><span>宏 {selected}「{current.name || "未命名"}」包含本版本尚未支持的原始事件类型（{current.size} 字节）。为避免丢失，界面只读保留，不覆盖此槽。</span></div>
-          <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} onClick={() => setDeleteOpen(true)} disabled={saving}>删除此宏</Button>
+          <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} onClick={() => setDeleteOpen(true)} disabled={saving || recording}>删除此宏</Button>
         </div>
       ) : (
         <div className="macro-editor-body">
+          <div className={`macro-recorder-bar ${recording ? "is-recording" : ""}`} data-macro-recorder-control>
+            <div className="macro-recorder-status">
+              <span className="macro-record-dot" />
+              <div>
+                <b>{recording ? `正在录制 · ${steps.length} 个事件` : "宏录制"}</b>
+                <small>{recording ? "请保持本窗口聚焦；键盘、鼠标键与滚轮会写入当前草稿，录制控制栏上的点击不会写入。" : "选择延迟策略后开始录制；停止后可删除步骤、编辑键码/延时，再保存到当前宏槽。"}</small>
+              </div>
+            </div>
+            <div className="macro-recorder-controls">
+              <label>
+                <span>延迟方式</span>
+                <select aria-label="录制延迟方式" value={recordDelayMode} onChange={(event) => { setRecordDelayMode(event.target.value as RecordDelayMode); setRecordWarning(null); }} disabled={recording || saving}>
+                  <option value="actual">记录实际间隔</option>
+                  <option value="fixed">固定延迟</option>
+                  <option value="none">不记录延迟</option>
+                </select>
+              </label>
+              {recordDelayMode === "fixed" && (
+                <label>
+                  <span>固定延迟 (ms)</span>
+                  <input aria-label="录制固定延迟" type="number" min={1} max={60000} value={fixedRecordDelay} onChange={(event) => setFixedRecordDelay(Number(event.target.value))} disabled={recording || saving} />
+                </label>
+              )}
+              <Button
+                variant={recording ? "danger" : "primary"}
+                size="sm"
+                icon={recording ? <Square size={13} fill="currentColor" /> : <Circle size={13} fill="currentColor" />}
+                onClick={recording ? finishRecording : startRecording}
+                disabled={saving || !current?.editable}
+              >
+                {recording ? "停止录制" : "开始录制"}
+              </Button>
+              {recording && <Button variant="ghost" size="sm" icon={<X size={14} />} onClick={cancelRecording}>取消录制</Button>}
+            </div>
+            {recordWarning && <p className="macro-error macro-recorder-warning">{recordWarning}</p>}
+          </div>
           <div className="macro-editor-top">
             <label className="macro-name-field">
               <span>宏名称</span>
-              <input aria-label="宏名称" value={name} maxLength={24} placeholder={`例如：办公快捷宏 ${selected}`} onChange={(event) => { setName(event.target.value); setDirty(true); }} disabled={saving} />
+              <input aria-label="宏名称" value={name} maxLength={24} placeholder={`例如：办公快捷宏 ${selected}`} onChange={(event) => { setName(event.target.value); setDirty(true); }} disabled={saving || recording} />
             </label>
             <div className="macro-size-chip"><b>{size}</b><span>/ 1024 字节</span></div>
           </div>
@@ -245,7 +449,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
                   {step.kind === "delay" ? (
                     <>
                       <b>延时</b>
-                      <input aria-label={`宏步骤 ${index + 1} 延时`} type="number" min={1} max={60000} value={step.ms} onChange={(event) => updateDelay(index, Number(event.target.value))} disabled={saving} />
+                      <input aria-label={`宏步骤 ${index + 1} 延时`} type="number" min={1} max={60000} value={step.ms} onChange={(event) => updateDelay(index, Number(event.target.value))} disabled={saving || recording} />
                       <span className="macro-step-unit">ms</span>
                     </>
                   ) : step.kind === "scrollUp" || step.kind === "scrollDown" ? (
@@ -266,13 +470,13 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
                   ) : (
                     <>
                       <b>{step.kind === "keyDown" ? "按键按下" : "按键松开"}</b>
-                      <select aria-label={`宏步骤 ${index + 1} 键码`} value={step.key} onChange={(event) => updateKey(index, Number(event.target.value))} disabled={saving}>
+                      <select aria-label={`宏步骤 ${index + 1} 键码`} value={step.key} onChange={(event) => updateKey(index, Number(event.target.value))} disabled={saving || recording}>
                         {!KEY_OPTIONS.some(([value]) => value === step.key) && <option value={step.key}>HID 0x{step.key.toString(16).padStart(2, "0").toUpperCase()}</option>}
                         {KEY_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </select>
                     </>
                   )}
-                  <button type="button" className="macro-remove-step" aria-label={`删除宏步骤 ${index + 1}`} onClick={() => removeStep(index)} disabled={saving}><Trash2 size={14} /></button>
+                  <button type="button" className="macro-remove-step" aria-label={`删除宏步骤 ${index + 1}`} onClick={() => removeStep(index)} disabled={saving || recording}><Trash2 size={14} /></button>
                 </div>
               ))}
             </div>
@@ -281,30 +485,30 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
           <div className="macro-add-row">
             <label>
               <span>选择按键</span>
-              <select aria-label="要添加的宏按键" value={newKey} onChange={(event) => setNewKey(Number(event.target.value))} disabled={saving}>
+              <select aria-label="要添加的宏按键" value={newKey} onChange={(event) => setNewKey(Number(event.target.value))} disabled={saving || recording}>
                 {KEY_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
-            <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={addTap} disabled={saving}>添加按键（按下 + 松开）</Button>
-            <Button variant="secondary" size="sm" icon={<Clock3 size={14} />} onClick={addDelay} disabled={saving}>添加延时 200 ms</Button>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addScroll(true)} disabled={saving}>添加滚轮上滚</Button>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addScroll(false)} disabled={saving}>添加滚轮下滚</Button>
+            <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={addTap} disabled={saving || recording}>添加按键（按下 + 松开）</Button>
+            <Button variant="secondary" size="sm" icon={<Clock3 size={14} />} onClick={addDelay} disabled={saving || recording}>添加延时 200 ms</Button>
+            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addScroll(true)} disabled={saving || recording}>添加滚轮上滚</Button>
+            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addScroll(false)} disabled={saving || recording}>添加滚轮下滚</Button>
             <label>
               <span>选择鼠标键</span>
-              <select aria-label="要添加的宏鼠标键" value={newMouseButton} onChange={(event) => setNewMouseButton(event.target.value as MacroMouseButton)} disabled={saving}>
+              <select aria-label="要添加的宏鼠标键" value={newMouseButton} onChange={(event) => setNewMouseButton(event.target.value as MacroMouseButton)} disabled={saving || recording}>
                 {(Object.keys(MOUSE_MACRO_LABELS) as MacroMouseButton[]).map((button) => <option key={button} value={button}>{MOUSE_MACRO_LABELS[button]}</option>)}
               </select>
             </label>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(true)} disabled={saving}>添加鼠标按下</Button>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(false)} disabled={saving}>添加鼠标松开</Button>
+            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(true)} disabled={saving || recording}>添加鼠标按下</Button>
+            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(false)} disabled={saving || recording}>添加鼠标松开</Button>
             <label>
               <span>选择修饰键</span>
-              <select aria-label="要添加的宏修饰键" value={newModifier} onChange={(event) => setNewModifier(Number(event.target.value))} disabled={saving}>
+              <select aria-label="要添加的宏修饰键" value={newModifier} onChange={(event) => setNewModifier(Number(event.target.value))} disabled={saving || recording}>
                 {MODIFIER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
-            <Button variant="secondary" size="sm" icon={<Keyboard size={14} />} onClick={() => addModifier(true)} disabled={saving}>按下修饰键</Button>
-            <Button variant="secondary" size="sm" icon={<Keyboard size={14} />} onClick={() => addModifier(false)} disabled={saving}>松开修饰键</Button>
+            <Button variant="secondary" size="sm" icon={<Keyboard size={14} />} onClick={() => addModifier(true)} disabled={saving || recording}>按下修饰键</Button>
+            <Button variant="secondary" size="sm" icon={<Keyboard size={14} />} onClick={() => addModifier(false)} disabled={saving || recording}>松开修饰键</Button>
           </div>
           <div className="macro-actions">
             <Button variant="ghost" size="sm" icon={<RotateCcw size={14} />} onClick={() => applySlot(current)} disabled={!dirty || saving}>还原修改</Button>
