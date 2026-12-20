@@ -45,6 +45,7 @@ struct BackendDevice {
     /// Connected snapshot for a real channel. Mock devices keep their state in `mock`.
     real_snapshot: Option<DeviceSnapshot>,
     error: Option<String>,
+    sleeping: bool,
     manual_suppressed_process: Option<String>,
     software_session: Option<SoftwareSession>,
     /// Original onboard selection captured before the first automatic override.
@@ -107,6 +108,7 @@ impl BackendState {
                 mock,
                 real_snapshot: None,
                 error: None,
+                sleeping: false,
                 manual_suppressed_process: None,
                 software_session,
                 auto_origin_profile,
@@ -191,6 +193,7 @@ struct DeviceInput {
     record: DeviceRecord,
     snapshot: Option<DeviceSnapshot>,
     error: Option<String>,
+    sleeping: bool,
     suppressed: Option<String>,
     software_profile: Option<(String, u8)>,
     auto_origin_profile: Option<u8>,
@@ -289,6 +292,7 @@ impl HubService {
         record: &DeviceRecord,
         snapshot: Option<&DeviceSnapshot>,
         error: &Option<String>,
+        sleeping: bool,
         software_profile: Option<&(String, u8)>,
     ) -> DeviceInfo {
         let model = catalog::find_by_key(&record.model_key)
@@ -304,6 +308,7 @@ impl HubService {
             ui_folder: model.ui_folder.clone(),
             capabilities: model.capabilities.clone(),
             connected: snapshot.map(|s| s.connected).unwrap_or(false),
+            sleeping,
             connection_label: snapshot
                 .map(|s| s.connection_label.clone())
                 .unwrap_or_else(|| "未连接".into()),
@@ -339,6 +344,7 @@ impl HubService {
                     &item.record,
                     snapshot.as_ref(),
                     &item.error,
+                    item.sleeping,
                     software.as_ref(),
                 ));
                 snapshots.insert(item.record.id.clone(), snapshot);
@@ -472,8 +478,7 @@ impl HubService {
             if let Some(last) = backend.last_scan {
                 let connected = backend
                     .find(DEFAULT_REAL_DEVICE_ID)
-                    .and_then(|d| d.real_snapshot.as_ref())
-                    .is_some();
+                    .is_some_and(|d| d.real_snapshot.is_some() && !d.sleeping);
                 let interval = if connected {
                     REAL_CONNECTED_SCAN_INTERVAL
                 } else {
@@ -493,8 +498,7 @@ impl HubService {
             if let Some(last) = backend.last_scan {
                 let connected = backend
                     .find(DEFAULT_REAL_DEVICE_ID)
-                    .and_then(|d| d.real_snapshot.as_ref())
-                    .is_some();
+                    .is_some_and(|d| d.real_snapshot.is_some() && !d.sleeping);
                 let interval = if connected {
                     REAL_CONNECTED_SCAN_INTERVAL
                 } else {
@@ -534,6 +538,16 @@ impl HubService {
                 err
             })
         };
+        // A retained HID handle may report a generic protocol timeout once the
+        // wireless mouse sleeps. Re-enumerate to distinguish "receiver is still
+        // present but mouse is asleep" from an actually removed device.
+        let result = match result {
+            Err(DeviceError::Interrupted) => Err(DeviceError::Interrupted),
+            Err(_) => HuanHid::open_best().and_then(|mut link| {
+                link.read_snapshot_interruptible(self.hid_interactive.clone())
+            }),
+            ok => ok,
+        };
         let now = Instant::now();
         let mut backend = self.backend.lock().unwrap();
         backend.last_scan = Some(now);
@@ -546,13 +560,18 @@ impl HubService {
         };
         let previous_snapshot = backend.devices[index].real_snapshot.clone();
         let previous_error = backend.devices[index].error.clone();
+        let was_sleeping = backend.devices[index].sleeping;
         let device_name = backend.devices[index].record.display_name.clone();
         match result {
             Err(DeviceError::Interrupted) => return Ok(()),
             Ok(snapshot) => {
                 backend.devices[index].real_snapshot = Some(snapshot.clone());
                 backend.devices[index].error = None;
+                backend.devices[index].sleeping = false;
                 drop(backend);
+                if previous_snapshot.is_none() || previous_error.is_some() {
+                    let _ = self.store.save_connection_backup(DEFAULT_REAL_DEVICE_ID, &snapshot);
+                }
                 let mode_changed = previous_snapshot
                     .as_ref()
                     .map(|old| {
@@ -591,10 +610,30 @@ impl HubService {
             }
             Err(err) => {
                 let message = err.to_string();
-                backend.devices[index].real_snapshot = None;
-                backend.devices[index].error = Some(message.clone());
+                let went_to_sleep =
+                    previous_snapshot.is_some() && is_sleep_error(&message);
+                if went_to_sleep {
+                    backend.devices[index].sleeping = true;
+                    backend.devices[index].error = Some("设备睡眠中，移动鼠标即可唤醒".into());
+                } else {
+                    backend.devices[index].real_snapshot = None;
+                    backend.devices[index].sleeping = false;
+                    backend.devices[index].error = Some(message.clone());
+                }
                 drop(backend);
-                if previous_snapshot.is_some()
+                if went_to_sleep {
+                    if !was_sleeping {
+                        log_event(
+                            &self.store,
+                            "device",
+                            format!("{device_name} 进入睡眠"),
+                            "已保留最后读取状态，移动鼠标唤醒后自动刷新",
+                            previous_snapshot.as_ref().map(|s| s.active_profile),
+                            None,
+                            "system",
+                        );
+                    }
+                } else if previous_snapshot.is_some()
                     || previous_error.as_deref() != Some(message.as_str())
                 {
                     log_event(
@@ -3082,6 +3121,14 @@ fn sync_autostart(settings: &AppSettings) -> Result<(), String> {
     autostart::sync(settings.start_on_login, settings.start_minimized)
 }
 
+/// Receiver enumeration reports this pair of hints when the dongle is present
+/// but its paired mouse is asleep or powered off. Only a previously-read
+/// snapshot may be retained as "sleeping"; a cold start still shows pairing.
+fn is_sleep_error(message: &str) -> bool {
+    message.contains("未检测到已配对的 HUAN 鼠标")
+        || message.contains("请确认鼠标已开机")
+}
+
 fn log_event(
     store: &Store,
     kind: &str,
@@ -3209,6 +3256,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                     record: device.record.clone(),
                     snapshot: device.snapshot(),
                     error: device.error.clone(),
+                    sleeping: device.sleeping,
                     suppressed: device.manual_suppressed_process.clone(),
                     software_profile: device
                         .software_session
@@ -3265,6 +3313,19 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 state.candidate_since = None;
                 state.candidate_iso = None;
             };
+
+            if input.sleeping {
+                reset_candidate(state);
+                state.view.state = "sleeping".into();
+                state.view.message = "设备睡眠中，移动鼠标即可唤醒".into();
+                state.view.target = None;
+                state.view.target_label = "保持原选择".into();
+                state.view.matched_rule_id = None;
+                state.view.candidate_since = None;
+                state.view.connected = true;
+                state.view.error = None;
+                continue;
+            }
 
             let Some(app_ref) = app.as_ref() else {
                 reset_candidate(state);
@@ -3773,7 +3834,7 @@ fn refresh_view_basics(view: &mut DeviceRuntimeView, input: &DeviceInput) {
     view.device_id = input.record.id.clone();
     view.display_name = input.record.display_name.clone();
     view.model_key = input.record.model_key.clone();
-    view.connected = input.snapshot.is_some();
+    view.connected = input.snapshot.is_some() && !input.sleeping;
     view.error = input.error.clone();
     if let Some(snapshot) = &input.snapshot {
         view.active_profile = snapshot.active_profile;
@@ -4765,6 +4826,16 @@ mod tests {
             .unwrap_err()
             .contains("不支持灯效模式"));
         service.shutdown();
+    }
+
+    #[test]
+    fn receiver_sleep_hint_is_distinct_from_a_missing_transport() {
+        assert!(super::is_sleep_error(
+            "检测到 HUAN 8K 接收器（固件 0.1.1.4），但未检测到已配对的 HUAN 鼠标。请确认鼠标已开机并切换到 2.4GHz，或改用数据线直连"
+        ));
+        assert!(!super::is_sleep_error(
+            "未检测到万灵幻 HUAN 8K 设备（36A7:A864 有线或已配对的 36A7:A863 接收器）"
+        ));
     }
 
     trait SanityExt {

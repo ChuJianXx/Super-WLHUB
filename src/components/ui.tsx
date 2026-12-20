@@ -430,8 +430,8 @@ export function TitleBar({ statusText, statusTone }: { statusText: string; statu
     <div className="titlebar" data-tauri-drag-region onDoubleClick={() => void api.windowToggleMaximize()}>
       <div className="titlebar-brand" data-tauri-drag-region>
         <img src="/brand/app-icon.png" alt="" className="titlebar-icon" draggable={false} />
-        <span data-tauri-drag-region>HUAN HUB Local</span>
-          <small data-tauri-drag-region>万灵 · 本地配置中心</small>
+        <span data-tauri-drag-region className="super-title-name">Super WLHUB</span>
+        <small data-tauri-drag-region>LOCAL</small>
       </div>
       <div className="titlebar-status" data-tauri-drag-region>
         <StatusDot tone={statusTone} pulse={statusTone === "mint"} />
@@ -477,14 +477,15 @@ export function AppHeader({
 }) {
   const connected = Boolean(live?.connected);
   const demo = Boolean(live?.settings.demoMode);
+  const selectedInfo = live?.devices.find((item) => item.id === live.selectedDeviceId);
+  const sleeping = Boolean(selectedInfo?.sleeping);
   const theme = (live?.settings.theme ?? "light") as Theme;
-  const statusText = demo ? "演示设备" : connected ? (live?.device?.connection === "receiver" ? "接收器在线" : "有线在线") : "等待设备";
-  const tone = demo ? "amber" : connected ? "mint" : "muted";
+  const statusText = demo ? "演示设备" : sleeping ? "设备睡眠中" : connected ? (live?.device?.connection === "receiver" ? "接收器在线" : "有线在线") : "等待设备";
+  const tone = demo || sleeping ? "amber" : connected ? "mint" : "muted";
   return (
     <header className="app-header">
       <button type="button" className="brand-lockup" onClick={() => onNavigate("device")} title="返回设备">
-        <img className="brand-logo logo-for-light" src="/brand/wlmouse-light.png" alt="WLMOUSE" draggable={false} />
-        <img className="brand-logo logo-for-dark" src="/brand/wlmouse-dark.png" alt="WLMOUSE" draggable={false} />
+        <span className="super-brandmark" aria-label="Super WLHUB"><em>Super</em><b>WLHUB</b></span>
         <span className="brand-divider" />
         <span className="brand-local">LOCAL</span>
       </button>
@@ -502,7 +503,7 @@ export function AppHeader({
       </nav>
       <div className="header-tools">
         <div className={`connection-pill connection-${tone}`}>
-          <StatusDot tone={tone} pulse={connected || demo} />
+          <StatusDot tone={tone} pulse={(connected && !sleeping) || demo} />
           <span>{statusText}</span>
         </div>
         <IconButton title="重新读取设备状态" onClick={onRefresh} disabled={refreshing}>

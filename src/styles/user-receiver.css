@@ -1,0 +1,11 @@
+.receiver-user-card { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.receiver-user-card header { display: flex; align-items: center; gap: 10px; }
+.receiver-user-icon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; color: var(--mint-ink); background: color-mix(in srgb, var(--mint) 13%, var(--surface)); }
+.receiver-user-card h3 { margin: 0; font-size: 13px; color: var(--text); }
+.receiver-user-card p { margin: 2px 0 0; font-size: 10px; color: var(--text-3); }
+.receiver-user-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.receiver-user-rows > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-soft); }
+.receiver-user-rows span { display: flex; flex-direction: column; gap: 2px; }
+.receiver-user-rows b { font-size: 11px; color: var(--text); }
+.receiver-user-rows small { font-size: 9px; color: var(--text-3); }
+@media (max-width: 560px) { .receiver-user-rows { grid-template-columns: 1fr; } }

@@ -331,11 +331,11 @@ fn show_main_window(app: &AppHandle) {
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
     let toggle_item = MenuItem::with_id(app, "toggle_auto", "暂停 / 恢复自动切换", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出 HUAN HUB Local", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 Super WLHUB", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show_item, &toggle_item, &separator, &quit_item])?;
     let mut builder = TrayIconBuilder::with_id("huan-hub-tray")
-        .tooltip("HUAN HUB Local · 本地万灵鼠标配置中心")
+        .tooltip("Super WLHUB")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -374,10 +374,16 @@ pub fn run() {
     let service = match HubService::open(default_data_dir(), false) {
         Ok(service) => service,
         Err(err) => {
-            eprintln!("HUAN HUB Local failed to initialize: {err}");
+            eprintln!("Super WLHUB failed to initialize: {err}");
             std::process::exit(1);
         }
     };
+    // Public builds expose only real-device mode. Older development snapshots
+    // may have persisted the retired demo flag; clear it on startup without
+    // exposing any toggle in the release UI.
+    if service.live_state().settings.demo_mode {
+        let _ = service.set_demo_mode(false);
+    }
     let service_for_setup = service.clone();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -463,7 +469,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to build HUAN HUB Local application");
+        .expect("failed to build Super WLHUB application");
 
     app.run(|app_handle, event| {
         if let RunEvent::ExitRequested { .. } = event {

@@ -596,7 +596,10 @@ function backup(dev: MockDevice, reason: string) {
     snapshot: clone(dev.snapshot),
   };
   state.backups.unshift(entry);
-  state.backups = state.backups.slice(0, 40);
+  const macro = reason.includes("宏");
+  const siblings = state.backups.filter((item) => item.deviceId === dev.id && item.reason.includes("宏") === macro);
+  const retained = new Set(siblings.slice(0, macro ? 40 : 3).map((item) => item.id));
+  state.backups = state.backups.filter((item) => item.deviceId !== dev.id || item.reason.includes("宏") !== macro || retained.has(item.id));
   return entry;
 }
 
@@ -613,6 +616,7 @@ function infoFor(dev: MockDevice): DeviceInfo {
     uiFolder: dev.modelKey === "huan" ? "WLX_HUAN" : dev.modelKey === "ying" ? "WL_YING" : "WLX_EID",
     capabilities: caps,
     connected: true,
+    sleeping: false,
     connectionLabel: "本地演示设备",
     firmware: dev.snapshot.firmware,
     batteryPercent: dev.snapshot.batteryPercent,
@@ -696,7 +700,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.22.3-mock",
+    appVersion: "0.23.0-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1053,7 +1057,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.22.3-mock",
+      appVersion: "0.23.0-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],

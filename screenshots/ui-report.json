@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "checks": 108,
-  "passed": 108,
+  "checks": 116,
+  "passed": 116,
   "failedChecks": [],
   "details": [
     {
@@ -25,6 +25,61 @@
       "detail": "当前设备 幻 HUAN 8K HUAN 配置 1 影 YING YING 配置 1 花•兽 X BEAST X 配置 1"
     },
     {
+      "name": "窗口与界面使用 Super WLHUB 品牌",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "我的设备不再展示最近动态和本地保障营销模块",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "鼠标大图没有叠加三档配置选项",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "鼠标图案可切换为曜黑外观并持久化",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "鼠标图案可切回原厂粉白外观",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "配置小图标提供自定义入口",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "配置页取消重复大标题并将档位置于顶部",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "三个档位横向对齐并位于编辑区上方",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "点击左侧档位同步切换并回读当前使用配置",
+      "ok": true,
+      "detail": "配置 2\n使用中\n1600 DPI·1K Hz"
+    },
+    {
+      "name": "按键映射改为鼠标图与五个延伸控件",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "按键映射在左、DPI与回报率在右且同一行",
+      "ok": true,
+      "detail": "{\"mapBox\":{\"x\":49,\"y\":392.796875,\"width\":685.359375,\"height\":401},\"dpiBox\":{\"x\":746.359375,\"y\":392.796875,\"width\":632.640625,\"height\":401}}"
+    },
+    {
       "name": "自动切换页显示三台设备运行卡",
       "ok": true,
       "detail": "3"
@@ -45,24 +100,54 @@
       "detail": ""
     },
     {
+      "name": "自动切换提供可选开关的快速弹窗与四个停靠位置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "快速开关弹窗停靠左下并保存位置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "快速弹窗包含逐条场景开关",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "快速弹窗可关闭单条场景",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "快速弹窗位置可切换到右上",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "快速开关弹窗可关闭",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "切换防抖可在界面调整",
       "ok": true,
-      "detail": "MASTER SWITCH 自动切换 守护中 · 防抖 200 ms 应用稳定后切换 200 ms 350 ms 500 ms 600 ms 800 ms 1000 ms 1500 ms 2000 ms 自动目标只在目标应用前台时生效。手动切换只作用于当前设备，并成为该设备新的原选择配置；离开目标后仍保持手动选择。"
+      "detail": "自动切换 已开启 · 防抖 200 ms 切换防抖 200 ms 350 ms 500 ms 600 ms 800 ms 1000 ms 1500 ms 2000 ms 退出目标应用后恢复原选择；手动选择成为新的原选择。"
     },
     {
       "name": "同一应用三台设备切到各自目标",
       "ok": true,
-      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Work.exe 匹配 幻 HUAN 8K → 配置 2，当前已生效 目标 配置 2 当前配置 板载 2 命中场景 demo-work 在线 最近：配置 2 · 自动 || YING 影 YING 影 · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Work.exe 匹配 影 YING → 配置 3，当前已生效 目标 配置 3 当前配置 板载 3 命中场景 demo-work 在线 最近：配置 3 · 自动 || BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Work.exe 对 花•兽 X 使用本地配置“办公低延迟”，当前已生效 目标 本地配置 · 办公低延迟 当前配置 本地 · 办公低延迟 命中场景 demo-work 在线 最近：配置 1 · 自动"
+      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Work.exe 匹配 幻 HUAN 8K → 配置 2，当前已生效 目标 配置 2 当前配置 板载 2 命中场景 demo-work 在线 最近：配置 2 · 自动 || YING 影 YING 影 · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Work.exe 匹配 影 YING → 配置 3，当前已生效 目标 配置 3 当前配置 板载 3 命中场景 demo-work 在线 最近：配置 3 · 自动 || BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Work.exe 对 花•兽 X 使用本地配置“办公低延迟”，当前已生效 目标 本地配置 · 办公低延迟 当前配置 本地 · 办公低延迟 命中场景 demo-work 在线 最近：配置 1 · 自动"
     },
     {
       "name": "幻使用板载配置 2 并记录自动切换",
       "ok": true,
-      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Work.exe 匹配 幻 HUAN 8K → 配置 2，当前已生效 目标 配置 2 当前配置 板载 2 命中场景 demo-work 在线 最近：配置 2 · 自动"
+      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Work.exe 匹配 幻 HUAN 8K → 配置 2，当前已生效 目标 配置 2 当前配置 板载 2 命中场景 demo-work 在线 最近：配置 2 · 自动"
     },
     {
       "name": "花•兽 X 以本地软件配置代替额外板载槽",
       "ok": true,
-      "detail": "BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Work.exe 对 花•兽 X 使用本地配置“办公低延迟”，当前已生效 目标 本地配置 · 办公低延迟 当前配置 本地 · 办公低延迟 命中场景 demo-work 在线 最近：配置 1 · 自动"
+      "detail": "BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Work.exe 对 花•兽 X 使用本地配置“办公低延迟”，当前已生效 目标 本地配置 · 办公低延迟 当前配置 本地 · 办公低延迟 命中场景 demo-work 在线 最近：配置 1 · 自动"
     },
     {
       "name": "场景行展示每设备不同目标",
@@ -72,7 +157,7 @@
     {
       "name": "切到非目标应用后三台设备恢复各自原配置并退出本地覆盖",
       "ok": true,
-      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 固件 0.2.0-demo 原选择配置已生效 NotATarget.exe 不是自动切换目标，幻 HUAN 8K 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动 || YING 影 YING 影 · 本地演示设备 · 固件 0.2.0-demo 原选择配置已生效 NotATarget.exe 不是自动切换目标，影 YING 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动 || BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 固件 0.2.0-demo 原选择配置已生效 NotATarget.exe 不是自动切换目标，花•兽 X 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动"
+      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 3 档板载 原选择配置已生效 NotATarget.exe 不是自动切换目标，幻 HUAN 8K 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动 || YING 影 YING 影 · 本地演示设备 · 3 档板载 原选择配置已生效 NotATarget.exe 不是自动切换目标，影 YING 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动 || BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 3 档板载 原选择配置已生效 NotATarget.exe 不是自动切换目标，花•兽 X 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动"
     },
     {
       "name": "重新进入目标应用再次应用临时配置",
@@ -82,7 +167,7 @@
     {
       "name": "释放前台模拟后也恢复原配置而不是停留在最后一次自动目标",
       "ok": true,
-      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 固件 0.2.0-demo 原选择配置已生效 当前前台 已离开目标应用，幻 HUAN 8K 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动"
+      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 3 档板载 原选择配置已生效 当前前台 已离开目标应用，幻 HUAN 8K 已恢复原选择配置 1 目标 配置 1 当前配置 板载 1 命中场景 — 在线 最近：配置 1 · 自动"
     },
     {
       "name": "退出再进入后可继续正常自动切换",
@@ -92,27 +177,27 @@
     {
       "name": "手动切换只改幻到配置 3",
       "ok": true,
-      "detail": "配置 3 · 使用中"
+      "detail": "当前配置 · 配置 3"
     },
     {
       "name": "幻进入本设备手动保持",
       "ok": true,
-      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 固件 0.2.0-demo 本设备手动保持中 已手动选择配置 3，并作为 幻 HUAN 8K 新的原选择配置；当前应用期间不再自动覆盖，离开后仍保持 目标 配置 2 当前配置 板载 3 命中场景 demo-work 在线 手动保持当前应用"
+      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 3 档板载 本设备手动保持中 已手动选择配置 3，并作为 幻 HUAN 8K 新的原选择配置；当前应用期间不再自动覆盖，离开后仍保持 目标 配置 2 当前配置 板载 3 命中场景 demo-work 在线 手动保持当前应用"
     },
     {
       "name": "手动保持不影响影的自动目标",
       "ok": true,
-      "detail": "YING 影 YING 影 · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Work.exe 匹配 影 YING → 配置 3，当前已生效 目标 配置 3 当前配置 板载 3 命中场景 demo-work 在线 最近：配置 3 · 自动"
+      "detail": "YING 影 YING 影 · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Work.exe 匹配 影 YING → 配置 3，当前已生效 目标 配置 3 当前配置 板载 3 命中场景 demo-work 在线 最近：配置 3 · 自动"
     },
     {
       "name": "手动保持不影响花•兽 X 本地配置",
       "ok": true,
-      "detail": "BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Work.exe 对 花•兽 X 使用本地配置“办公低延迟”，当前已生效 目标 本地配置 · 办公低延迟 当前配置 本地 · 办公低延迟 命中场景 demo-work 在线 最近：配置 1 · 自动"
+      "detail": "BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Work.exe 对 花•兽 X 使用本地配置“办公低延迟”，当前已生效 目标 本地配置 · 办公低延迟 当前配置 本地 · 办公低延迟 命中场景 demo-work 在线 最近：配置 1 · 自动"
     },
     {
       "name": "切换到新应用后手动保持解除并恢复各自场景目标",
       "ok": true,
-      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Game.exe 匹配 幻 HUAN 8K → 配置 1，当前已生效 目标 配置 1 当前配置 板载 1 命中场景 demo-game 在线 最近：配置 1 · 自动 || YING 影 YING 影 · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Game.exe 匹配 影 YING → 配置 3，当前已生效 目标 配置 3 当前配置 板载 3 命中场景 demo-game 在线 最近：配置 3 · 自动 || BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 固件 0.2.0-demo 自动切换正在守护 HuanDemo-Game.exe 对 花•兽 X 使用本地配置“精准瞄准”，当前已生效 目标 本地配置 · 精准瞄准 当前配置 本地 · 精准瞄准 命中场景 demo-game 在线 最近：配置 1 · 自动"
+      "detail": "HUAN 幻 HUAN 8K 幻 · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Game.exe 匹配 幻 HUAN 8K → 配置 1，当前已生效 目标 配置 1 当前配置 板载 1 命中场景 demo-game 在线 最近：配置 1 · 自动 || YING 影 YING 影 · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Game.exe 匹配 影 YING → 配置 3，当前已生效 目标 配置 3 当前配置 板载 3 命中场景 demo-game 在线 最近：配置 3 · 自动 || BEAST X 花•兽 X 花•兽 X · 本地演示设备 · 3 档板载 自动切换正在守护 HuanDemo-Game.exe 对 花•兽 X 使用本地配置“精准瞄准”，当前已生效 目标 本地配置 · 精准瞄准 当前配置 本地 · 精准瞄准 命中场景 demo-game 在线 最近：配置 1 · 自动"
     },
     {
       "name": "切换器切到影 YING",
@@ -127,12 +212,12 @@
     {
       "name": "本地软件配置按设备显示",
       "ok": true,
-      "detail": "LOCAL SOFTWARE PROFILES 本地软件配置 1 当前设备：影 YING。没有额外板载槽的型号，也能用本地配置按目标应用临时切换；应用前备份并回读，离开目标后恢复进入前的完整板载快照。 存当前配置 影音柔光 1600 DPI · 1K Hz · 消抖 6 ms · #FF8A65"
+      "detail": "本地软件配置 影 YING · 将当前配置另存并用于场景 1 存当前配置 影音柔光 1600 DPI · 1K Hz · 消抖 6 ms"
     },
     {
       "name": "当前配置可保存为本地软件配置",
       "ok": true,
-      "detail": "LOCAL SOFTWARE PROFILES 本地软件配置 2 当前设备：影 YING。没有额外板载槽的型号，也能用本地配置按目标应用临时切换；应用前备份并回读，离开目标后恢复进入前的完整板载快照。 存当前配置 影音柔光 1600 DPI · 1K Hz · 消抖 6 ms · #FF8A65 测试影音 1600 DPI · 500 Hz · 消抖 6 ms · #FF8A65"
+      "detail": "本地软件配置 影 YING · 将当前配置另存并用于场景 2 存当前配置 影音柔光 1600 DPI · 1K Hz · 消抖 6 ms 测试影音 1600 DPI · 500 Hz · 消抖 6 ms"
     },
     {
       "name": "未被引用的本地配置可删除",
@@ -247,12 +332,12 @@
     {
       "name": "修改后无需点击保存即进入自动保存队列",
       "ok": true,
-      "detail": "已自动保存 · 02:16:31"
+      "detail": "已自动保存 · 03:11:05"
     },
     {
       "name": "停止输入后自动写入设备并回读成功",
       "ok": true,
-      "detail": "已自动保存 · 02:16:31"
+      "detail": "已自动保存 · 03:11:05"
     },
     {
       "name": "板载名称保存后保留在设备快照",
@@ -407,7 +492,7 @@
     {
       "name": "影 YING 波浪效果无需手动保存即可回读",
       "ok": true,
-      "detail": "已自动保存 · 02:16:46"
+      "detail": "已自动保存 · 03:11:19"
     },
     {
       "name": "幻 HUAN 灯效仍只开放验证过的常亮/呼吸/关闭",
@@ -422,7 +507,7 @@
     {
       "name": "活动页显示多设备自动切换记录",
       "ok": true,
-      "detail": "47"
+      "detail": "49"
     },
     {
       "name": "活动页统计卡片",
@@ -435,109 +520,64 @@
       "detail": ""
     },
     {
-      "name": "本地配置/保存产生设备备份",
-      "ok": true,
-      "detail": "12"
-    },
-    {
-      "name": "HUAN 演示设备显示接收器 LCD 与麦克风状态",
+      "name": "设置页只在设置中展示设备备份",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "接收器已存 LCD 图片元数据只读展示",
-      "ok": true,
-      "detail": "已存 LCD 图片元数据 · 2 张\n原图可备份；主图可替换并回读验证\n导出原始备份\n替换主图 PNG\n从最近导出恢复全部\n清除表情关联（逻辑）\nRF 配对（双有线）\n#1 · 360×360 · 253.1 KB · 类型 1\n#2 · 224×224 · 75.1 KB · 类型 4"
-    },
-    {
-      "name": "接收器图片只读导出返回 raw 与类型1 PNG 预览路径",
-      "ok": true,
-      "detail": "已导出 #1 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.raw；PNG 预览 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.png | 已导出 #2 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-2-4.raw"
-    },
-    {
-      "name": "HUAN 设置页可从最近导出恢复全部图片并显示恢复前备份（演示）",
-      "ok": true,
-      "detail": "已只读导出接收器图片 2 张到本地原始备份 | 已恢复并回读验证 2 张图片；恢复前原图备份：D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-restore-demo"
-    },
-    {
-      "name": "接收器主图 PNG 替换返回备份路径与回读确认",
-      "ok": true,
-      "detail": "已存 LCD 图片元数据 · 2 张 | 原图可备份；主图可替换并回读验证 | 导出原始备份 | 替换主图 PNG | 从最近导出恢复全部 | 清除表情关联（逻辑） | RF 配对（双有线） | #1 · 360×360 · 253.1 KB · 类型 1 | #2 · 224×224 · 75.1 KB · 类型 4 | 已导出 #1 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.raw；PNG 预览 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.png | 已导出 #2 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-2-4.raw | 主图写入回读一致：360×360 · 253.1 KB · 原主图备份 → D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-write-demo\\image-1-1-before.raw"
-    },
-    {
-      "name": "HUAN 设置页已恢复双有线 RF 配对入口",
+      "name": "正式设置页已移除演示模式入口",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "RF 配对先显示双有线、重启与恢复默认提示",
-      "ok": true,
-      "detail": "HUAN 8K RF 配对 |  | 将按官方 HUB 1.0.43 顺序读取两端 RF 地址，向接收器写入 RF 地址与有线鼠标 VID/PID，两次重启接收器并切换鼠标到 8K 模式。需要鼠标数据线直连且接收器同时在线；写入期间设备会短暂断开。若配对后出现异常，请在官方 HUB 中对接收器恢复默认。是否继续？ |  | 取消 | 执行 RF 配对"
-    },
-    {
-      "name": "RF 配对确认后返回官方流程完成提示（演示）",
-      "ok": true,
-      "detail": "已恢复并回读验证 2 张图片；恢复前原图备份：D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-restore-demo | 主图已写入并整包回读一致；原主图已备份 | 已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态"
-    },
-    {
-      "name": "RF 配对演示完成后入口恢复可用",
+      "name": "设置页保留官方 HUB / 固件升级入口",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "逻辑清除先显示确认框并明确不擦除原始槽",
-      "ok": true,
-      "detail": "清除主/随机表情关联 |  | 将发送官方 cmd0x09 data[02]，清除接收器当前的主表情/随机表情激活状态。此操作为官方逻辑删除：固件不会擦除已存原始图片槽，原始图片仍可被本程序读取和导出，不能用于清除隐私数据或释放存储。是否继续？ |  | 取消 | 清除表情关联"
-    },
-    {
-      "name": "逻辑清除返回官方回显并提示原始槽仍保留",
-      "ok": true,
-      "detail": "已存 LCD 图片元数据 · 2 张 | 原图可备份；主图可替换并回读验证 | 导出原始备份 | 替换主图 PNG | 从最近导出恢复全部 | 清除表情关联（逻辑） | RF 配对（双有线） | #1 · 360×360 · 253.1 KB · 类型 1 | #2 · 224×224 · 75.1 KB · 类型 4 | 已导出 #1 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.raw；PNG 预览 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.png | 已导出 #2 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-2-4.raw | 主图写入回读一致：360×360 · 253.1 KB · 原主图备份 → D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-write-demo\\image-1-1-before.raw | 已清除主/随机表情关联（官方逻辑删除）；接收器回显 [02]。原始图片槽未被擦除，仍可导出。"
-    },
-    {
-      "name": "逻辑清除后原始图片元数据仍显示 2 张",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "接收器 LCD 状态可关闭并回读且不影响麦克风",
-      "ok": true,
-      "detail": "已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态 | 已清除主/随机表情关联（官方逻辑删除）；接收器回显 [02]。原始图片槽未被擦除，仍可导出。 | 已关闭接收器 LCD 状态并通过回读确认"
-    },
-    {
-      "name": "接收器 LCD 状态可恢复开启",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "接收器麦克风状态可关闭并回读",
-      "ok": true,
-      "detail": "false"
-    },
-    {
-      "name": "接收器麦克风状态可恢复开启",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "设置页提供官方 HUB / 固件升级入口",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "自动检测填入官方 HUB 可执行文件路径",
+      "name": "自动检测填入官方 HUB 路径",
       "ok": true,
       "detail": "C:\\Program Files\\HUAN-HUB\\HUAN-HUB.exe"
     },
     {
-      "name": "官方 HUB 路径保存成功并回显",
+      "name": "官方 HUB 路径保存成功",
       "ok": true,
-      "detail": "已关闭接收器麦克风状态并通过回读确认 | 已开启接收器麦克风状态并通过回读确认 | 已检测到官方 HUB 路径，请核对后保存 | 官方 HUB 路径已保存"
+      "detail": "已检测到官方 HUB | 路径已保存"
     },
     {
-      "name": "启动官方 HUB 入口返回成功提示且不写入设备",
+      "name": "启动官方 HUB 返回成功提示",
       "ok": true,
-      "detail": "已开启接收器麦克风状态并通过回读确认 | 已检测到官方 HUB 路径，请核对后保存 | 官方 HUB 路径已保存 | 已启动官方 HUB：C:\\Program Files\\HUAN-HUB\\HUAN-HUB.exe"
+      "detail": "已检测到官方 HUB | 路径已保存 | 已启动官方 HUB：C:\\Program Files\\HUAN-HUB\\HUAN-HUB.exe"
+    },
+    {
+      "name": "接收器设置不再出现在设置页",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "接收器屏幕与麦克风流到我的设备并标明三档共用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "HUAN 显示接收器屏幕与麦克风开关",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "接收器屏幕状态可关闭且不影响麦克风",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "接收器麦克风状态可关闭并独立恢复",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "无屏幕接收器的型号隐藏接收器控制",
+      "ok": true,
+      "detail": ""
     },
     {
       "name": "深色主题切换成功",
@@ -547,5 +587,5 @@
   ],
   "consoleErrors": [],
   "screenshots": "D:\\DeepSeek\\逆向分析类\\huan-local-hub\\screenshots",
-  "checkedAt": "2026-12-20T18:17:03.339Z"
+  "checkedAt": "2026-12-20T19:11:30.232Z"
 }

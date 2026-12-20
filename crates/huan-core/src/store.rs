@@ -15,7 +15,8 @@ use time::macros::format_description;
 use time::OffsetDateTime;
 
 const ACTIVITY_LIMIT: usize = 200;
-const BACKUP_LIMIT: usize = 40;
+const BACKUPS_PER_DEVICE: usize = 3;
+const MACRO_BACKUPS_PER_DEVICE: usize = 40;
 const CONFIG_VERSION: u32 = 2;
 const LEGACY_CONFIG_VERSION: u32 = 1;
 const RULE_LIMIT: usize = 200;
@@ -164,6 +165,7 @@ impl Store {
             inner: Mutex::new(state),
         };
         store.save_locked(&store.inner.lock().unwrap())?;
+        store.prune_backups();
         Ok(store)
     }
 
@@ -740,25 +742,67 @@ impl Store {
         })
     }
 
-    fn prune_backups(&self) {
-        let Ok(entries) = fs::read_dir(self.backups_dir()) else {
-            return;
-        };
-        let mut files: Vec<(String, PathBuf)> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let path = entry.path();
-                let name = path.file_name()?.to_string_lossy().into_owned();
-                if name.starts_with("backup-") && name.ends_with(".json") {
-                    Some((name, path))
-                } else {
-                    None
-                }
-            })
+    /// One overwrite-in-place baseline for the latest connection of a device.
+    /// It still counts toward that device's three retained backups.
+    pub fn save_connection_backup(
+        &self,
+        device_id: &str,
+        snapshot: &DeviceSnapshot,
+    ) -> Result<BackupInfo, String> {
+        let safe_id: String = device_id
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '-' })
             .collect();
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-        if files.len() > BACKUP_LIMIT {
-            for (_, path) in files.iter().take(files.len() - BACKUP_LIMIT) {
+        let id = format!("backup-connection-{safe_id}");
+        let file = BackupFile {
+            version: CONFIG_VERSION,
+            id: id.clone(),
+            created_at: now_iso(),
+            reason: "连接时自动备份".into(),
+            snapshot: snapshot.clone(),
+            device_id: Some(device_id.to_string()),
+            macro_backup: None,
+        };
+        let path = self.backups_dir().join(format!("{id}.json"));
+        atomic_write_json(&path, &file).map_err(|err| err.to_string())?;
+        self.prune_backups();
+        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        Ok(BackupInfo {
+            id,
+            created_at: file.created_at,
+            reason: file.reason,
+            firmware: snapshot.firmware.clone(),
+            connection: snapshot.connection_label.clone(),
+            active_profile: snapshot.active_profile,
+            size_bytes: size,
+            device_id: file.device_id,
+        })
+    }
+
+    fn prune_backups(&self) {
+        let Ok(entries) = fs::read_dir(self.backups_dir()) else { return; };
+        let mut groups: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue; };
+            if !(name.starts_with("backup-") && name.ends_with(".json")) { continue; }
+            let Some(file) = fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<BackupFile>(&text).ok()) else { continue; };
+            let owner = file.device_id.unwrap_or_else(|| "__global__".into());
+            let key = if file.macro_backup.is_some() {
+                format!("macro:{owner}")
+            } else {
+                format!("device:{owner}")
+            };
+            groups.entry(key).or_default().push((file.created_at, path));
+        }
+        for (group, mut files) in groups {
+            files.sort_by(|a, b| b.0.cmp(&a.0));
+            let limit = if group.starts_with("macro:") {
+                MACRO_BACKUPS_PER_DEVICE
+            } else {
+                BACKUPS_PER_DEVICE
+            };
+            for (_, path) in files.iter().skip(limit) {
                 let _ = fs::remove_file(path);
             }
         }
@@ -1553,6 +1597,34 @@ mod tests {
         let file = store.read_backup(&info.id).unwrap();
         assert_eq!(file.snapshot, snapshot);
         assert_eq!(file.device_id.as_deref(), Some("huan-8k"));
+    }
+
+    #[test]
+    fn retains_three_backups_per_device_and_overwrites_connection_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let snapshot = sample_snapshot();
+        for _ in 0..6 {
+            store.create_backup_for(Some("device-a"), &snapshot, "edit").unwrap();
+        }
+        for _ in 0..4 {
+            store.create_backup_for(Some("device-b"), &snapshot, "edit").unwrap();
+        }
+        let all = store.list_backups();
+        assert_eq!(all.iter().filter(|b| b.device_id.as_deref() == Some("device-a")).count(), 3);
+        assert_eq!(all.iter().filter(|b| b.device_id.as_deref() == Some("device-b")).count(), 3);
+        let first = store.save_connection_backup("device-a", &snapshot).unwrap();
+        let second = store.save_connection_backup("device-a", &snapshot).unwrap();
+        assert_eq!(first.id, second.id);
+        let all = store.list_backups();
+        assert_eq!(all.iter().filter(|b| b.id == second.id).count(), 1);
+        assert_eq!(all.iter().filter(|b| b.device_id.as_deref() == Some("device-a")).count(), 3);
+        // Macro undo history is kept separately and is not consumed by config rotation.
+        for _ in 0..5 {
+            store.create_macro_backup("device-a", &snapshot, "macro", 1, "old", &[1, 2, 3]).unwrap();
+        }
+        let all = store.list_backups();
+        assert_eq!(all.iter().filter(|b| b.id != first.id && b.device_id.as_deref() == Some("device-a")).count(), 7);
     }
 
     #[test]

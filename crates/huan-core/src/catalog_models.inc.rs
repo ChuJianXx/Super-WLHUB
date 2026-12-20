@@ -13,7 +13,7 @@
             key_sequence_wired: vec![0x01, 0x04, 0x05, 0x02, 0x03],
             key_sequence_receiver: vec![],
             receiver_key_device_id: 0x01,
-            profile_names: true, dpi_stage_colors: true, dpi_indicator: false, button_remap: true, receiver_state: true,
+            profile_names: true, dpi_stage_colors: true, dpi_indicator: false, button_remap: true, receiver_state: false,
         },
     },
     ModelDescriptor {

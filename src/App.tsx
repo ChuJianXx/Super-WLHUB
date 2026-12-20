@@ -217,12 +217,11 @@ function HubApp() {
     return (
       <div className="boot-screen">
         <div className="boot-brand">
-          <img src="/brand/wlmouse-light.png" alt="WLMOUSE" />
+          <span className="super-brandmark"><em>Super</em><b>WLHUB</b></span>
           <span>LOCAL</span>
         </div>
         <div className="boot-spinner"><RefreshCw size={24} className="spin" /></div>
-        <h1>正在启动 HUAN HUB Local</h1>
-        <p>读取多设备规则并识别万灵设备…</p>
+        <h1>正在启动 Super WLHUB</h1>
       </div>
     );
   }
@@ -230,14 +229,17 @@ function HubApp() {
   const demo = live.settings.demoMode;
   const selectedInfo = live.devices.find((item) => item.id === live.selectedDeviceId);
   const onlineCount = live.devices.filter((item) => item.connected).length;
+  const sleeping = Boolean(selectedInfo?.sleeping);
   const statusText = demo
     ? `${live.devices.length} 台演示设备 · 本地虚拟 HID`
-    : selectedInfo?.connected
+    : sleeping
+      ? `${selectedInfo?.displayName} · 设备睡眠中，移动鼠标唤醒`
+      : selectedInfo?.connected
       ? `${selectedInfo.displayName} · ${selectedInfo.connectionLabel} · 固件 ${selectedInfo.firmware}`
       : onlineCount > 0
         ? `${onlineCount} 台万灵设备在线`
         : "等待万灵设备连接";
-  const statusTone = demo ? "amber" : live.connected ? "mint" : "red";
+  const statusTone = demo || sleeping ? "amber" : live.connected ? "mint" : "red";
   const changeScenes = (next: SceneRule[]) => setScenes(next);
 
   return (
@@ -261,10 +263,10 @@ function HubApp() {
                   <button
                     key={item.id}
                     type="button"
-                    className={`device-switch-pill ${item.id === live.selectedDeviceId ? "is-active" : ""}`}
+                    className={`device-switch-pill ${item.id === live.selectedDeviceId ? "is-active" : ""} ${item.sleeping ? "is-sleeping" : ""}`}
                     onClick={() => void selectDevice(item.id)}
                   >
-                    <span className={`device-dot ${item.connected ? "" : "is-offline"}`} />
+                    <span className={`device-dot ${item.connected ? (item.sleeping ? "is-sleeping" : "") : "is-offline"}`} />
                     <span className="device-switch-name">{item.displayName}</span>
                     <span className="device-switch-model">{item.modelNameEn}</span>
                     <span className="device-switch-profile">

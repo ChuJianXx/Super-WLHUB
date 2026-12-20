@@ -4,7 +4,6 @@ import {
   CircleDot,
   Clock3,
   Crosshair,
-  FlaskConical,
   Gauge,
   Layers3,
   Lightbulb,
@@ -15,7 +14,6 @@ import {
   Radio,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   Target,
   Trash2,
   Waves,
@@ -47,6 +45,7 @@ import {
   withAlpha,
 } from "../types";
 import { ProfileMetaDialog } from "../components/ProfileMetaDialog";
+import "../styles/user-profiles.css";
 import { ButtonMapper, validateButtonMappings } from "../components/ButtonMapper";
 import { MacroEditor } from "../components/MacroEditor";
 import {
@@ -215,6 +214,12 @@ export function ProfilesPage({
     }
   }, [device, dirty, selected]);
 
+  useEffect(() => {
+    if (device && !dirtyRef.current && device.activeProfile !== selected) {
+      setSelected(device.activeProfile);
+    }
+  }, [device?.activeProfile]);
+
   const scheduleSave = (delay = 60) => {
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
@@ -273,20 +278,15 @@ export function ProfilesPage({
     return (
       <div className="page page-profiles">
         <PageHeader
-          eyebrow="PROFILE STUDIO"
-          title="配置中心"
-          subtitle="精细调整每个板载配置，保存前自动备份，写入后逐项回读验证。"
+          title="配置"
+          subtitle=""
         />
         <section className="profiles-empty panel">
           <span className="profiles-empty-icon"><SlidersHorizontal size={30} /></span>
-          <h2>连接设备后即可编辑三档配置</h2>
-            <p>当前没有读取到所选万灵设备。可以切换设备、重新扫描，或前往设备页开启多设备演示模式体验完整编辑与自动切换流程。</p>
+          <h2>连接设备后即可编辑配置</h2>
           <div>
             <Button variant="primary" icon={<ArrowRight size={16} />} onClick={() => onNavigate("device")}>
-              前往设备页
-            </Button>
-            <Button variant="secondary" icon={<FlaskConical size={16} />} onClick={() => onNavigate("settings")}>
-              设置演示模式
+              前往我的设备
             </Button>
           </div>
         </section>
@@ -304,7 +304,6 @@ export function ProfilesPage({
   const sleepMinutes = sleepDisabled ? 5 : clamp(Math.round(working.sleepSeconds / 60) || 1, 1, 30);
   const selectedInfo = live.devices.find((item) => item.id === live.selectedDeviceId);
   const supportedEffects = selectedInfo?.capabilities.lightEffects ?? [4, 5];
-  const catalogOnlyEffects = Boolean(selectedInfo?.demo && supportedEffects.some((mode) => mode === 1 || mode === 2));
   const lightModeOptions = [...[1, 2, 4, 5, 6].filter((mode) => supportedEffects.includes(mode)), 0].map((mode) => ({ value: mode, label: lightModeLabel(mode) }));
   const lightModeValid = working.lighting.mode === 0 || supportedEffects.includes(working.lighting.mode);
   const commitDraft = (next: ProfileSettings | null, delay = 60) => {
@@ -379,15 +378,30 @@ export function ProfilesPage({
       notify(saveError ?? "自动保存失败，请先重试", "error");
       return;
     }
-    setSelected(slot);
-    setDirty(false);
-    const nextSource = device.profiles.find((profile) => profile.id === slot);
-    if (nextSource) {
-      const next = clone(nextSource);
-      draftRef.current = next;
-      setDraft(next);
-      boardNameRef.current = next.deviceName ?? "";
-      setBoardName(nextSource.deviceName ?? "");
+    const info = live.devices.find((item) => item.id === live.selectedDeviceId);
+    if (info?.sleeping) {
+      notify("设备睡眠中，移动鼠标唤醒后再切换", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const nextLive = await api.switchProfile(slot, live.selectedDeviceId);
+      onLive(nextLive);
+      setSelected(slot);
+      setDirty(false);
+      const nextDevice = nextLive.device ?? device;
+      const nextSource = nextDevice.profiles.find((profile) => profile.id === slot);
+      if (nextSource) {
+        const next = clone(nextSource);
+        draftRef.current = next;
+        setDraft(next);
+        boardNameRef.current = next.deviceName ?? "";
+        setBoardName(nextSource.deviceName ?? "");
+      }
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -521,26 +535,9 @@ export function ProfilesPage({
             : "修改后自动保存并回读";
 
   return (
-    <div className="page page-profiles">
-      <PageHeader
-        eyebrow="PROFILE STUDIO"
-        title="配置中心"
-        subtitle="所有改动都会自动写入设备并逐项回读；无需点击保存按钮，离开页面前会完成最后一次保存。"
-        actions={
-          <>
-            <span className={`profile-save-status state-${saving ? "saving" : saveState}`} role="status" aria-live="polite">
-              {saveState === "saved" && !saving ? <Check size={14} /> : <Clock3 size={14} />}
-              {saveStatusLabel}
-            </span>
-            <Button variant="secondary" icon={<Palette size={16} />} onClick={() => setMetaOpen(true)}>
-              名称与外观
-            </Button>
-          </>
-        }
-      />
-
-      <div className="profiles-layout">
-        <aside className="profile-rail">
+    <div className={`page page-profiles super-profiles ${selectedInfo?.sleeping ? "is-sleeping" : ""}`}>
+      <div className="profile-topline">
+        <div className="profile-rail profile-top-tabs" role="tablist" aria-label="板载配置">
           {profileMeta.map((item) => {
             const profile = device.profiles.find((entry) => entry.id === item.slot);
             const isSelected = item.slot === selected;
@@ -553,17 +550,17 @@ export function ProfilesPage({
                 className={`profile-tab ${isSelected ? "is-selected" : ""}`}
                 style={{ ["--tab-color" as string]: item.color }}
                 onClick={() => void selectProfile(item.slot)}
+                role="tab"
+                aria-selected={isSelected}
               >
-                <span className="profile-tab-bar" style={{ background: item.color }} />
                 <span className="profile-tab-icon" style={{ background: withAlpha(item.color, 0.14), color: item.color }}>
-                  <ProfileIcon icon={item.icon} size={21} />
+                  <ProfileIcon icon={item.icon} size={19} />
                 </span>
                 <span className="profile-tab-copy">
                   <span className="profile-tab-top">
                     <b>{item.alias}</b>
                     {isActive && <i>使用中</i>}
                   </span>
-                  <small>板载配置 {item.slot} · {item.note || "未填写说明"}</small>
                   <span className="profile-tab-specs">
                     {profile.dpiStages[Math.min(profile.activeDpiStage - 1, 5)]?.x ?? profile.activeDpiX} DPI
                     <em>·</em>
@@ -573,18 +570,19 @@ export function ProfilesPage({
               </button>
             );
           })}
-          <button type="button" className="profile-rail-edit" onClick={() => setMetaOpen(true)}>
-            <Palette size={15} /> 编辑名字、配色与图标
-          </button>
-          <div className="rail-tip">
-            <span className="rail-tip-icon"><Sparkles size={16} /></span>
-            <div>
-              <b>本地展示信息</b>
-              <p>名称、颜色与图标仅保存在本机，不会写入设备，也不会影响板载配置本身。</p>
-            </div>
-          </div>
-        </aside>
+        </div>
+        <div className="profile-top-actions">
+          <span className={`profile-save-status state-${saving ? "saving" : saveState}`} role="status" aria-live="polite">
+            {saveState === "saved" && !saving ? <Check size={14} /> : <Clock3 size={14} />}
+            {saveStatusLabel}
+          </span>
+          <Button variant="secondary" icon={<Palette size={16} />} onClick={() => setMetaOpen(true)}>
+            自定义外观
+          </Button>
+        </div>
+      </div>
 
+      <div className="profiles-layout">
         <div className="editor-column">
           <div className="editor-toolbar panel" style={{ ["--editor-color" as string]: meta.color }}>
             <div className="editor-identity">
@@ -613,13 +611,7 @@ export function ProfilesPage({
                       markDirty(280);
                     }}
                   />
-                  <small>保存在设备上；本地别名请用“名称与外观”</small>
                 </div>
-                <p>
-                  当前 DPI <b>{working.specialDpiActive ? "音频 DPI" : working.activeDpiX === working.activeDpiY ? activeStage.x : `${activeStage.x} × ${activeStage.y}`}</b>
-                  <span>·</span> 回报率 <b>{formatPolling(working.pollingRate)}</b>
-                  <span>·</span> 滚轮灯 <b>{lightModeLabel(working.lighting.mode)}</b>
-                </p>
               </div>
             </div>
             <div className="editor-toolbar-actions">
@@ -637,17 +629,15 @@ export function ProfilesPage({
           {working.specialDpiActive && (
             <div className="editor-note warning">
               <Target size={16} />
-              <span>设备当前启用了音频 DPI 覆盖。常规 DPI 阶段编辑不会改写该特殊值，切回普通阶段后生效。</span>
+              <span>音频 DPI 当前生效</span>
             </div>
           )}
 
-          <section className="edit-card panel">
+          <div className="profile-primary-row">
+          <section className="edit-card panel dpi-primary-card">
             <div className="edit-card-head">
               <span className="edit-card-icon"><Crosshair size={19} /></span>
-              <div>
-                <h3>DPI 与回报率</h3>
-                <p>六阶段板载 DPI，可指定当前使用的阶段；每项需为 50 的倍数，最高 30000 DPI。</p>
-              </div>
+              <div><h3>DPI 与回报率</h3></div>
               <label className="head-toggle">
                 <span>独立 XY 轴</span>
                 <Switch checked={working.independentXy} onChange={changeIndependentXy} label="独立 XY 轴灵敏度" size="sm" />
@@ -760,7 +750,7 @@ export function ProfilesPage({
               <div className="dpi-colors-label">
                 <Lightbulb size={15} />
                 <span>阶段指示灯色</span>
-                <small>写入板载 DPI 阶段 LED 色表，未启用阶段的颜色同样保留</small>
+                
               </div>
               <div className="dpi-color-list">
                 {(working.dpiStageColors?.length === 6 ? working.dpiStageColors : DPI_STAGE_COLORS).map((color, index) => (
@@ -801,7 +791,6 @@ export function ProfilesPage({
                 <span className="polling-icon"><Radio size={18} /></span>
                 <div>
                   <strong>回报率</strong>
-                  <small>8K 接收器与有线模式均支持最高 8000 Hz</small>
                 </div>
               </div>
               <Segmented
@@ -817,14 +806,17 @@ export function ProfilesPage({
               />
             </div>
           </section>
+          <ButtonMapper
+            buttons={working.buttons ?? []}
+            onChange={(buttons) => patch({ buttons }, 0)}
+            disabled={saving}
+          />
+          </div>
 
-          <section className="edit-card panel">
+          <section className="edit-card panel sensor-card">
             <div className="edit-card-head">
               <span className="edit-card-icon"><SlidersHorizontal size={19} /></span>
-              <div>
-                <h3>传感器与按键响应</h3>
-                <p>这些参数会随板载配置一起保存，并在自动切换时立即随配置生效。</p>
-              </div>
+              <div><h3>传感器与按键响应</h3></div>
             </div>
             <div className="sensor-grid">
               <div className="field-block">
@@ -950,11 +942,7 @@ export function ProfilesPage({
           <section className="edit-card lighting-card panel">
             <div className="edit-card-head">
               <span className="edit-card-icon"><Lightbulb size={19} /></span>
-              <div>
-                <h3>滚轮灯效</h3>
-                <p>{catalogOnlyEffects ? "按官方模型目录显示该型号支持的效果码；频谱 / 波浪仅在离线演示设备中保存为预览，不代表真实硬件写入协议。" : "仅编辑滚轮灯区（zone 0），完整保留原厂 21 字节色表中的其余 18 字节。"}</p>
-              </div>
-              <span className="lightzone-chip">ZONE 0 · WHEEL</span>
+              <div><h3>滚轮灯效</h3></div>
             </div>
             {!lightModeValid ? (
               <div className="editor-note warning">
@@ -1029,9 +1017,6 @@ export function ProfilesPage({
                       />
                     )}
                   </div>
-                  <p className="lighting-footnote">
-                    <Sparkles size={14} /> {catalogOnlyEffects ? "离线目录演示：效果选项来自官方模型表；真实 HID 当前仅验证 HUAN 的关闭/常亮/呼吸 21 字节滚轮协议。" : "写入前会完整读回该配置，保留 21 字节色表；仅修改显示模式、速度与首个 RGB 颜色。"}
-                  </p>
                 </div>
                 <div className="wheel-preview-wrap">
                   <div
@@ -1058,18 +1043,7 @@ export function ProfilesPage({
             )}
           </section>
 
-          <ButtonMapper
-            buttons={working.buttons ?? []}
-            onChange={(buttons) => patch({ buttons }, 0)}
-            disabled={saving}
-          />
-
           <MacroEditor deviceId={live.selectedDeviceId} onChanged={() => void onRefreshAll()} />
-
-          <div className="editor-bottom-note">
-            <span><FlaskConical size={15} /> 设备：{device.connectionLabel} · 固件 {device.firmware}</span>
-            <span>配置 {selected} 状态：{selected === device.activeProfile ? "当前活动，修改会立即生效" : "非活动，修改仅保存到该板载配置"}</span>
-          </div>
         </div>
       </div>
 

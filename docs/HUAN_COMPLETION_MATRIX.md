@@ -1,4 +1,4 @@
-# HUAN（幻）官方功能完成度矩阵（v0.22.3，2026-12-21）
+# HUAN（幻）官方功能完成度矩阵（v0.23.0，2026-12-21）
 
 范围：只对幻 HUAN 8K 承诺完整功能；其他型号保留统一接口/能力门禁，由使用者自行编辑代码适配；不实现 1K 接收器。
 
@@ -38,10 +38,10 @@
 | 项目 | 状态 |
 |---|---|
 | GitHub 公开仓库 | https://github.com/ChuJianXx/HUAN-HUB-Local |
-| 最新同步提交 | 以 `git ls-remote origin refs/heads/main` 为准（v0.22.3 约100ms级低延迟自动保存） |
+| 最新同步提交 | 以 `git ls-remote origin refs/heads/main` 为准（v0.23.0 Super WLHUB 正式用户版（最终UI、休眠保留、按设备备份上限3）） |
 | 许可证 | MIT；THIRD-PARTY-NOTICES |
 | 构建脚本本地路径 | 工具链/目标目录改环境变量，探针路径参数化/临时目录 |
-| 发布产物 | release/ 下 v0.22.3 EXE、NSIS、portable ZIP、source ZIP、SHA256SUMS |
+| 发布产物 | release/ 下 v0.23.0 Super-WLHUB EXE、NSIS、portable ZIP、SHA256SUMS |
 | Rust 测试 | 71 项通过（v0.22.1 新增4项自动切换状态机测试与1项旧状态升级恢复测试） |
 | Playwright | 108 项通过、0 控制台错误（v0.22.2 自动保存、离开冲刷、官方色表） |
 | TypeScript | typecheck 通过 |

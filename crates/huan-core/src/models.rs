@@ -1096,6 +1096,8 @@ pub struct DeviceInfo {
     pub ui_folder: String,
     pub capabilities: ModelCapabilities,
     pub connected: bool,
+    #[serde(default)]
+    pub sleeping: bool,
     pub connection_label: String,
     pub firmware: String,
     #[serde(default)]

@@ -1,0 +1,16 @@
+/* Super WLHUB user-facing brand and compact global chrome */
+.super-brandmark { display: inline-flex; align-items: baseline; gap: 6px; line-height: 1; white-space: nowrap; color: var(--text); letter-spacing: -.045em; }
+.super-brandmark em { font-style: normal; font-weight: 600; font-size: 17px; letter-spacing: -.03em; }
+.super-brandmark b { font-weight: 850; font-size: 23px; letter-spacing: -.055em; }
+.super-title-name { font-weight: 750; letter-spacing: .015em; }
+.titlebar-brand small { letter-spacing: .17em; }
+.boot-brand .super-brandmark { transform: scale(1.6); transform-origin: center; margin-bottom: 12px; }
+.boot-brand { gap: 24px; }
+.device-dot.is-sleeping { background: var(--amber, #f3a712); box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber, #f3a712) 15%, transparent); }
+.device-switch-pill.is-sleeping { border-style: dashed; }
+.connection-amber { color: var(--amber-ink, #996108); background: color-mix(in srgb, var(--amber, #f3a712) 13%, var(--surface)); }
+.page-head p { max-width: none; }
+.page-activity { max-width: none !important; padding-top: 18px !important; }
+.page-activity .page-head { margin-bottom: 14px; }
+.page-activity .activity-panel { min-height: 0; }
+@media (max-width: 1100px) { .brand-lockup .brand-local { display: none; } }

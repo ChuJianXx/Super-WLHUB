@@ -12,23 +12,27 @@ import {
   Pencil,
   Play,
   Plus,
+  Power,
   Radar,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
+  X,
   XCircle,
   Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
-import { api, errorMessage } from "../lib/api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import "../styles/user-auto.css";
 import { RuleDialog } from "../components/RuleDialog";
 import {
   Button,
   ConfirmDialog,
-  PageHeader,
   Switch,
   useToast,
 } from "../components/ui";
+import { api, errorMessage } from "../lib/api";
 import type {
   DeviceInfo,
   LiveState,
@@ -43,23 +47,47 @@ import {
   uid,
 } from "../types";
 
+type QuickDock = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+const QUICK_DOCK_KEY = "wlhub.auto.quick-dock";
+const QUICK_DOCKS: { value: QuickDock; label: string }[] = [
+  { value: "top-left", label: "左上" },
+  { value: "top-right", label: "右上" },
+  { value: "bottom-left", label: "左下" },
+  { value: "bottom-right", label: "右下" },
+];
+
+function isQuickDock(value: string | null): value is QuickDock {
+  return QUICK_DOCKS.some((item) => item.value === value);
+}
+
+function readQuickDock(): QuickDock {
+  if (typeof window === "undefined") return "top-right";
+  try {
+    const stored = window.localStorage.getItem(QUICK_DOCK_KEY);
+    return isQuickDock(stored) ? stored : "top-right";
+  } catch {
+    return "top-right";
+  }
+}
+
 function statePresentation(state: string) {
   switch (state) {
     case "disabled":
       return { title: "自动切换已暂停", tone: "amber", Icon: PauseCircle };
     case "candidate":
-      return { title: "准备应用目标配置", tone: "amber", Icon: Clock };
+      return { title: "准备切换配置", tone: "amber", Icon: Clock };
     case "switched":
-      return { title: "已完成设备目标切换", tone: "mint", Icon: CheckCircle2 };
+      return { title: "已切换目标配置", tone: "mint", Icon: CheckCircle2 };
     case "restored":
       return { title: "原选择配置已生效", tone: "mint", Icon: RotateCcw };
     case "manual_hold":
       return { title: "本设备手动保持中", tone: "amber", Icon: Hand };
     case "no_device":
     case "offline":
-      return { title: "设备离线，规则保持就绪", tone: "red", Icon: AlertTriangle };
+      return { title: "设备离线", tone: "red", Icon: AlertTriangle };
     case "error":
-      return { title: "目标应用需要处理", tone: "red", Icon: XCircle };
+      return { title: "切换需要处理", tone: "red", Icon: XCircle };
     case "observing":
     case "idle":
       return { title: "自动切换正在守护", tone: "mint", Icon: Radar };
@@ -115,32 +143,80 @@ export function AutoPage({
   const [deleteLocal, setDeleteLocal] = useState<LocalProfile | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [reordering, setReordering] = useState(false);
+  const [sceneBusy, setSceneBusy] = useState(false);
+  const [settingsBusy, setSettingsBusy] = useState(false);
   const [simulating, setSimulating] = useState<string | null>(null);
   const [newLocalName, setNewLocalName] = useState("");
   const [savingLocal, setSavingLocal] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickDock, setQuickDock] = useState<QuickDock>(readQuickDock);
+  const [quickTop, setQuickTop] = useState(142);
+
+  const pageHeaderRef = useRef<HTMLElement>(null);
+  const quickTriggerRef = useRef<HTMLSpanElement>(null);
+  const quickPanelRef = useRef<HTMLDivElement>(null);
 
   const demo = live.settings.demoMode;
   const selectedId = live.selectedDeviceId;
   const selectedDevice = live.devices.find((device) => device.id === selectedId) ?? live.devices[0] ?? null;
   const currentApp = live.runtime.currentApp;
   const onlineCount = live.devices.filter((device) => device.connected).length;
-  const autoCount = live.activity.filter((event) => event.kind === "auto-switch" && event.source === "auto").length;
+  const enabledSceneCount = scenes.filter((scene) => scene.enabled).length;
   const selectedRuntime = live.runtime.devices.find((view) => view.deviceId === selectedDevice?.id);
-  const presentation = statePresentation(selectedRuntime?.state ?? live.runtime.state);
+  const runtimeState = selectedRuntime?.state ?? live.runtime.state;
+  const pausedAtRest = !live.settings.autoSwitchEnabled && (runtimeState === "observing" || runtimeState === "idle");
+  const runtimeMessage = pausedAtRest ? "自动切换已暂停，仍可手动切换" : (selectedRuntime?.message ?? live.runtime.message);
+  const presentation = statePresentation(pausedAtRest ? "disabled" : runtimeState);
   const RuntimeIcon = presentation.Icon;
-  const demoProcesses = useMemo(() => {
-    const seen = new Set<string>();
-    const items: string[] = [];
-    for (const scene of scenes) {
-      const key = scene.processName.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        items.push(scene.processName);
-      }
-    }
-    return items;
-  }, [scenes]);
   const selectedLocals = localProfiles.filter((profile) => profile.deviceId === selectedDevice?.id);
+  const dockSide = quickDock.endsWith("left") ? "left" : "right";
+
+  useLayoutEffect(() => {
+    if (!quickOpen) return;
+    const syncQuickTop = () => {
+      const rect = pageHeaderRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setQuickTop(Math.max(142, Math.round(rect.top)));
+    };
+    syncQuickTop();
+    window.addEventListener("resize", syncQuickTop);
+    document.addEventListener("scroll", syncQuickTop, true);
+    return () => {
+      window.removeEventListener("resize", syncQuickTop);
+      document.removeEventListener("scroll", syncQuickTop, true);
+    };
+  }, [quickOpen, quickDock]);
+
+  useEffect(() => {
+    if (!quickOpen) return;
+    quickPanelRef.current?.focus({ preventScroll: true });
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (quickPanelRef.current?.contains(target) || quickTriggerRef.current?.contains(target)) return;
+      setQuickOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setQuickOpen(false);
+      quickTriggerRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [quickOpen]);
+
+  const changeQuickDock = (next: QuickDock) => {
+    setQuickDock(next);
+    try {
+      window.localStorage.setItem(QUICK_DOCK_KEY, next);
+    } catch {
+      // Storage can be unavailable in restricted previews; the session choice still applies.
+    }
+  };
 
   const reload = async (nextScenes?: SceneRule[]) => {
     if (nextScenes) onScenesChange(nextScenes);
@@ -148,6 +224,7 @@ export function AutoPage({
   };
 
   const openNew = () => {
+    setQuickOpen(false);
     setEditingScene(null);
     setDialogOpen(true);
   };
@@ -158,32 +235,44 @@ export function AutoPage({
   };
 
   const updateAutoEnabled = async (enabled: boolean) => {
+    if (settingsBusy) return;
+    setSettingsBusy(true);
     try {
       const next = await api.updateSettings({ ...live.settings, autoSwitchEnabled: enabled });
       onLive(next);
       notify(enabled ? "自动切换已开启，每台设备将独立执行" : "自动切换已暂停，仍可手动切换", enabled ? "success" : "info");
     } catch (error) {
       notify(errorMessage(error), "error");
+    } finally {
+      setSettingsBusy(false);
     }
   };
 
   const updateDebounce = async (value: string) => {
+    if (settingsBusy) return;
+    setSettingsBusy(true);
     try {
       const next = await api.updateSettings({ ...live.settings, debounceMs: Number(value) });
       onLive(next);
       notify(`切换防抖已设为 ${value} ms`);
     } catch (error) {
       notify(errorMessage(error), "error");
+    } finally {
+      setSettingsBusy(false);
     }
   };
 
   const toggleScene = async (scene: SceneRule, enabled: boolean) => {
+    if (sceneBusy) return;
+    setSceneBusy(true);
     try {
       const next = await api.upsertScene({ ...scene, enabled });
       await reload(next);
       notify(enabled ? `场景「${scene.processName}」已启用` : `场景「${scene.processName}」已停用`, "info");
     } catch (error) {
       notify(errorMessage(error), "error");
+    } finally {
+      setSceneBusy(false);
     }
   };
 
@@ -224,7 +313,7 @@ export function AutoPage({
     try {
       const next = await api.setDemoForeground(processName, processName ? `${processName.replace(/\.exe$/i, "")} · 模拟窗口` : undefined);
       onLive(next);
-      notify(processName ? `已模拟 ${processName} 来到前台，三台设备将分别解析目标` : "已释放前台模拟", "info");
+      notify(processName ? `已模拟 ${processName} 来到前台，各设备将分别解析目标` : "已释放前台模拟", "info");
       window.setTimeout(() => setSimulating(null), 750);
     } catch (error) {
       setSimulating(null);
@@ -279,74 +368,95 @@ export function AutoPage({
   };
 
   return (
-    <div className="page v2-auto-page">
-      <PageHeader
-        eyebrow="AUTOMATION · MULTI-DEVICE"
-        title="自动切换"
-        subtitle="只在目标应用位于前台时临时切换每台设备的配置；离开后立即恢复进入前的原选择，手动切换会成为新的原配置。"
-        actions={
+    <div className={`page v2-auto-page user-auto${quickOpen ? ` has-quick-panel ua-dock-${dockSide}` : ""}`}>
+      <header className="ua-page-head" ref={pageHeaderRef}>
+        <div className="ua-page-heading">
+          <div className="ua-page-title-row">
+            <h1>自动切换</h1>
+            <span className={`ua-auto-pill ${live.settings.autoSwitchEnabled ? "is-on" : "is-off"}`}>
+              <span aria-hidden="true" />
+              {live.settings.autoSwitchEnabled ? "已开启" : "已暂停"}
+            </span>
+          </div>
+          <p>目标应用在前台时临时切换，退出恢复原选择；手动选择会成为新的原选择。</p>
+        </div>
+        <div className="page-actions">
+          <span className="ua-quick-trigger" ref={quickTriggerRef}>
+            <Button
+              variant="secondary"
+              icon={<SlidersHorizontal size={15} />}
+              aria-label="打开自动切换快速开关"
+              aria-haspopup="dialog"
+              aria-expanded={quickOpen}
+              aria-controls="ua-quick-switch-panel"
+              onClick={() => setQuickOpen((open) => !open)}
+            >
+              快速开关
+            </Button>
+          </span>
           <Button variant="primary" icon={<Plus size={16} />} onClick={openNew}>
             新增场景
           </Button>
-        }
-      />
+        </div>
+      </header>
 
       <section className="v2-auto-hero panel">
         <div className="v2-auto-status">
           <div className="v2-auto-status-head">
-            <span className={`v2-status-icon tone-${presentation.tone}`}><RuntimeIcon size={22} /></span>
-            <div>
-              <span className="side-kicker">ENGINE STATUS · {live.devices.length} DEVICES</span>
+            <span className={`v2-status-icon tone-${presentation.tone}`}><RuntimeIcon size={19} /></span>
+            <div className="ua-status-copy">
               <h2>{presentation.title}</h2>
-              <p>{selectedRuntime?.message ?? live.runtime.message}</p>
+              <p title={runtimeMessage}>{runtimeMessage}</p>
+            </div>
+            <div className="v2-auto-stats" aria-label="自动切换概况">
+              <div><small>启用场景</small><b>{enabledSceneCount}<span> / {scenes.length}</span></b></div>
+              <div><small>在线设备</small><b>{onlineCount}<span> / {live.devices.length}</span></b></div>
             </div>
           </div>
           <div className="v2-app-flow">
             <div className="v2-app-node">
-              <span className="v2-node-icon"><AppWindow size={18} /></span>
-              <div>
-                <small>当前前台应用（全局只读一次）</small>
-                <b>{currentApp?.processName ?? "等待前台窗口"}</b>
-                <span>{currentApp?.windowTitle || (demo ? "点击下方演示控制台模拟应用" : "切换应用后各设备独立解析目标")}</span>
-              </div>
-            </div>
-            <ArrowRight size={18} className="v2-flow-arrow" />
-            <div className="v2-app-node v2-app-node-target">
-              <span className="v2-node-icon"><Zap size={18} /></span>
-              <div>
-                <small>当前选中设备 · {selectedDevice?.displayName ?? "—"}</small>
-                <b>{selectedRuntime?.targetLabel ?? "保持当前"}</b>
-                <span>
-                  {selectedRuntime?.matchedRuleId ? `命中目标应用 ${selectedRuntime.matchedRuleId}` : "当前应用不是自动切换目标，原选择配置生效"}
+              <span className="v2-node-icon"><AppWindow size={16} /></span>
+              <div className="ua-node-copy">
+                <small>当前前台</small>
+                <b title={currentApp?.processName}>{currentApp?.processName ?? "等待前台窗口"}</b>
+                <span title={currentApp?.windowTitle || undefined}>
+                  {currentApp?.windowTitle || (demo ? "在演示控制台模拟应用" : "等待应用来到前台")}
                 </span>
               </div>
             </div>
-          </div>
-          <div className="v2-auto-stats">
-            <div><small>启用场景</small><b>{scenes.filter((scene) => scene.enabled).length}<span> / {scenes.length}</span></b></div>
-            <div><small>在线设备</small><b>{onlineCount}<span> / {live.devices.length}</span></b></div>
-            <div><small>最近自动切换记录</small><b className="small-value">{autoCount} 条</b></div>
+            <ArrowRight size={16} className="v2-flow-arrow" />
+            <div className="v2-app-node v2-app-node-target">
+              <span className="v2-node-icon"><Zap size={16} /></span>
+              <div className="ua-node-copy">
+                <small>当前选中设备 · {selectedDevice?.displayName ?? "—"}</small>
+                <b title={selectedRuntime?.targetLabel}>{selectedRuntime?.targetLabel ?? "保持当前"}</b>
+                <span>
+                  {selectedRuntime?.matchedRuleId ? `命中场景 ${selectedRuntime.matchedRuleId}` : "当前应用不是目标，原选择配置生效"}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
         <aside className="v2-auto-control">
           <div className="master-switch-card">
             <div>
-              <span className="side-kicker">MASTER SWITCH</span>
               <strong>自动切换</strong>
-              <small>{live.settings.autoSwitchEnabled ? "守护中" : "已暂停"} · 防抖 {live.settings.debounceMs} ms</small>
+              <small>{live.settings.autoSwitchEnabled ? "已开启" : "已暂停"} · 防抖 {live.settings.debounceMs} ms</small>
             </div>
             <Switch
               checked={live.settings.autoSwitchEnabled}
               onChange={(checked) => void updateAutoEnabled(checked)}
+              disabled={settingsBusy}
               size="lg"
               label="自动切换总开关"
             />
           </div>
           <label className="v2-debounce-row">
-            <span><Clock size={14} /> 应用稳定后切换</span>
+            <span><Clock size={14} /> 切换防抖</span>
             <select
               aria-label="切换防抖时长"
               value={live.settings.debounceMs}
+              disabled={settingsBusy}
               onChange={(event) => void updateDebounce(event.target.value)}
             >
               {[200, 350, 500, 600, 800, 1000, 1500, 2000].map((ms) => (
@@ -354,70 +464,91 @@ export function AutoPage({
               ))}
             </select>
           </label>
-          <p className="v2-control-note">
-            自动目标只在目标应用前台时生效。手动切换只作用于当前设备，并成为该设备新的原选择配置；离开目标后仍保持手动选择。
-          </p>
+          <p className="v2-control-note">退出目标应用后恢复原选择；手动选择成为新的原选择。</p>
         </aside>
       </section>
 
       <section className="v2-runtime-section">
         <div className="v2-section-head">
-          <div>
-            <span className="card-kicker">PER-DEVICE EXECUTION</span>
-            <h2>每台设备的执行状态</h2>
+          <h2>设备运行状态</h2>
+          <span className="v2-soft-note">串行写入 · 回读校验</span>
+        </div>
+        {live.devices.length === 0 ? (
+          <div className="ua-runtime-empty panel">
+            <Radar size={18} />
+            <div>
+              <b>暂无已接入设备</b>
+              <span>连接设备后，这里会显示各设备的目标与运行状态。</span>
+            </div>
           </div>
-          <span className="v2-soft-note">同一设备串行写入 · 写入后回读校验 · 单设备重启不影响其他设备</span>
-        </div>
-        <div className="v2-runtime-grid">
-          {live.devices.map((device) => {
-            const view = live.runtime.devices.find((item) => item.deviceId === device.id);
-            const localActive = localProfiles.find(
-              (profile) => profile.id === (view?.activeLocalProfileId ?? device.activeLocalProfileId),
-            );
-            const state = statePresentation(view?.state ?? "idle");
-            const StateIcon = state.Icon;
-            return (
-              <article key={device.id} className={`v2-runtime-card tone-${state.tone} ${device.id === selectedId ? "is-selected" : ""}`}>
-                <header>
-                  <div>
-                    <span className="v2-device-model">{device.modelNameEn}</span>
-                    <h3>{device.displayName}</h3>
-                    <small>{device.modelName} · {device.connectionLabel} · 固件 {device.firmware}</small>
+        ) : (
+          <div className="v2-runtime-grid">
+            {live.devices.map((device) => {
+              const view = live.runtime.devices.find((item) => item.deviceId === device.id);
+              const localActive = localProfiles.find(
+                (profile) => profile.id === (view?.activeLocalProfileId ?? device.activeLocalProfileId),
+              );
+              const state = statePresentation(view?.state ?? "idle");
+              const StateIcon = state.Icon;
+              const boardCount = device.capabilities?.profileCount ?? device.profileCount;
+              const lastSource = view?.lastSwitch?.source === "auto"
+                ? "自动"
+                : view?.lastSwitch?.source === "restore" ? "恢复" : "手动";
+              return (
+                <article key={device.id} className={`v2-runtime-card tone-${state.tone} ${device.id === selectedId ? "is-selected" : ""}`}>
+                  <header>
+                    <div className="ua-runtime-title">
+                      <span className="v2-device-model">{device.modelNameEn || device.modelName}</span>
+                      <h3>{device.displayName}</h3>
+                      <small title={`固件 ${device.firmware}`}>
+                        {device.modelName} · {device.connectionLabel} · {boardCount} 档板载
+                      </small>
+                    </div>
+                    <span className={`v2-runtime-badge tone-${state.tone}`}><StateIcon size={12} /> {state.title}</span>
+                  </header>
+                  <p className="v2-runtime-message" title={view?.message}>{view?.message ?? "等待自动引擎评估"}</p>
+                  <div className="v2-runtime-meta">
+                    <div>
+                      <small>目标</small>
+                      <b title={view?.target ? targetLabel(view.target, localProfiles, device.id) : undefined}>
+                        {view?.target ? targetLabel(view.target, localProfiles, device.id) : "保持当前"}
+                      </b>
+                    </div>
+                    <div>
+                      <small>当前配置</small>
+                      <b title={localActive ? localActive.name : `板载 ${device.activeProfile}`}>
+                        {localActive ? `本地 · ${localActive.name}` : `板载 ${device.activeProfile}`}
+                      </b>
+                    </div>
+                    <div>
+                      <small>命中场景</small>
+                      <b title={view?.matchedRuleId ?? undefined}>{view?.matchedRuleId ?? "—"}</b>
+                    </div>
                   </div>
-                  <span className={`v2-runtime-badge tone-${state.tone}`}><StateIcon size={13} /> {state.title}</span>
-                </header>
-                <p className="v2-runtime-message">{view?.message ?? "等待自动引擎评估"}</p>
-                <div className="v2-runtime-meta">
-                  <div>
-                    <small>目标</small>
-                    <b>{view?.target ? targetLabel(view.target, localProfiles, device.id) : "保持当前"}</b>
-                  </div>
-                  <div>
-                    <small>当前配置</small>
-                    <b>{localActive ? `本地 · ${localActive.name}` : `板载 ${device.activeProfile}`}</b>
-                  </div>
-                  <div>
-                    <small>命中场景</small>
-                    <b>{view?.matchedRuleId ?? "—"}</b>
-                  </div>
-                </div>
-                <footer>
-                  <span><span className={`device-dot ${device.connected ? "" : "is-offline"}`} /> {device.connected ? "在线" : "离线"}</span>
-                  <span>{view?.suppressedProcess ? "手动保持当前应用" : view?.lastSwitch ? `最近：配置 ${view.lastSwitch.profile} · ${view.lastSwitch.source === "auto" ? "自动" : "手动"}` : "尚未切换"}</span>
-                </footer>
-              </article>
-            );
-          })}
-        </div>
+                  <footer>
+                    <span><span className={`device-dot ${device.connected ? "" : "is-offline"}`} /> {device.connected ? "在线" : "离线"}</span>
+                    <span>
+                      {view?.suppressedProcess
+                        ? "手动保持当前应用"
+                        : view?.lastSwitch
+                          ? `最近：配置 ${view.lastSwitch.profile} · ${lastSource}`
+                          : "尚未切换"}
+                    </span>
+                  </footer>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {demo && (
         <section className="demo-console panel v2-demo-console">
           <div className="demo-console-title">
-            <span className="demo-console-icon"><FlaskConical size={18} /></span>
+            <span className="demo-console-icon"><FlaskConical size={16} /></span>
             <div>
-              <b>演示控制台 · 三台虚拟设备</b>
-              <p>模拟一个应用来到前台，同一场景会为幻、影、花•兽 X 分别解析各自目标；不操作真实前台窗口。</p>
+              <b>演示控制台 · {live.devices.length} 台虚拟设备</b>
+              <p>模拟前台应用，验证各设备的目标解析。</p>
             </div>
           </div>
           <div className="demo-console-actions">
@@ -431,11 +562,10 @@ export function AutoPage({
                   className={`demo-app-btn ${active ? "is-active" : ""}`}
                   onClick={() => void simulate(scene.processName)}
                   disabled={simulating !== null}
-                  style={{ ["--demo-color" as string]: active ? "#2AC8A5" : "#5B8CFF" }}
                 >
-                  {busy ? <RefreshCw size={14} className="spin" /> : <Play size={13} />}
+                  {busy ? <RefreshCw size={13} className="spin" /> : <Play size={12} />}
                   <span>{scene.processName.replace(/\.exe$/i, "")}</span>
-                  <i style={{ background: active ? "#2AC8A5" : "#5B8CFF" }} />
+                  <i aria-hidden="true" />
                 </button>
               );
             })}
@@ -463,17 +593,16 @@ export function AutoPage({
         <section className="rules-panel panel v2-scenes-panel">
           <div className="rules-head">
             <div>
-              <span className="card-kicker">APP SCENES</span>
               <h2>应用场景 <span>{scenes.length}</span></h2>
-              <p>从上到下按优先级匹配；每行显示该应用在各设备上的实际目标。</p>
+              <p>按优先级匹配，每台设备可应用不同目标。</p>
             </div>
             <Button variant="primary" icon={<Plus size={16} />} onClick={openNew}>新增场景</Button>
           </div>
           {scenes.length === 0 ? (
             <div className="rules-empty">
-              <span><AppWindow size={26} /></span>
+              <span className="rules-empty-icon"><AppWindow size={21} /></span>
               <h3>还没有应用场景</h3>
-              <p>新增一个场景，为每台设备指定各自的目标配置。</p>
+              <p>新增场景，为各设备指定进入目标应用时的临时配置。</p>
               <Button variant="primary" icon={<Plus size={16} />} onClick={openNew}>新增场景</Button>
             </div>
           ) : (
@@ -485,7 +614,7 @@ export function AutoPage({
                     <div className="rule-order"><span>{String(index + 1).padStart(2, "0")}</span></div>
                     <div className="rule-main">
                       <div className="rule-title-line">
-                        <span className="rule-process"><AppWindow size={15} /> {scene.processName}</span>
+                        <span className="rule-process"><AppWindow size={14} /> {scene.processName}</span>
                         <span className="v2-scope-badge">{scene.scope === "devices" ? `仅 ${scene.deviceIds.length} 台设备` : "全部设备"}</span>
                         {scene.windowTitleContains && <span className="v2-title-filter">标题包含“{scene.windowTitleContains}”</span>}
                       </div>
@@ -493,11 +622,12 @@ export function AutoPage({
                       <div className="v2-target-chips">
                         {appliedDevices.map((device) => {
                           const target = resolveSceneTarget(scene, device);
+                          const label = targetLabel(target, localProfiles, device.id);
                           return (
                             <span key={device.id} className={`v2-target-chip ${target.kind === "local" ? "is-local" : target.kind === "keep" ? "is-keep" : ""}`}>
                               <b>{device.displayName}</b>
-                              <ArrowRight size={11} />
-                              <span>{targetLabel(target, localProfiles, device.id)}</span>
+                              <ArrowRight size={10} />
+                              <span title={label}>{label}</span>
                             </span>
                           );
                         })}
@@ -505,11 +635,17 @@ export function AutoPage({
                       </div>
                     </div>
                     <div className="rule-actions">
-                      <Switch checked={scene.enabled} onChange={(checked) => void toggleScene(scene, checked)} label={`启用场景 ${scene.processName}`} />
+                      <Switch
+                        checked={scene.enabled}
+                        onChange={(checked) => void toggleScene(scene, checked)}
+                        disabled={sceneBusy}
+                        size="sm"
+                        label={`启用场景 ${scene.processName}`}
+                      />
                       <div className="rule-icon-buttons">
                         <button type="button" className="icon-mini" disabled={index === 0 || reordering} onClick={() => void moveScene(scene, -1)} aria-label="上移场景"><ChevronUp size={15} /></button>
                         <button type="button" className="icon-mini" disabled={index === scenes.length - 1 || reordering} onClick={() => void moveScene(scene, 1)} aria-label="下移场景"><ChevronDown size={15} /></button>
-                        <button type="button" className="icon-mini" onClick={() => { setEditingScene(scene); setDialogOpen(true); }} aria-label="编辑场景"><Pencil size={14} /></button>
+                        <button type="button" className="icon-mini" onClick={() => { setQuickOpen(false); setEditingScene(scene); setDialogOpen(true); }} aria-label="编辑场景"><Pencil size={14} /></button>
                         <button type="button" className="icon-mini danger" onClick={() => setDeleteTarget(scene)} aria-label="删除场景"><Trash2 size={14} /></button>
                       </div>
                     </div>
@@ -518,28 +654,17 @@ export function AutoPage({
               })}
             </div>
           )}
-          <div className="rules-footer">
-            <div className="rules-hint">
-              <span className="rules-hint-icon"><Radar size={15} /></span>
-              <span>
-                离开目标应用、未命中规则或暂停自动切换时，立即恢复进入前的原选择配置；不再使用额外的“未命中默认配置”。
-              </span>
-            </div>
-          </div>
         </section>
 
         <aside className="v2-auto-side">
           <section className="panel v2-local-panel">
             <div className="v2-side-head">
               <div>
-                <span className="card-kicker">LOCAL SOFTWARE PROFILES</span>
                 <h2>本地软件配置</h2>
+                <p>{selectedDevice ? `${selectedDevice.displayName} · 将当前配置另存并用于场景` : "连接设备后可保存本地配置"}</p>
               </div>
               <span className="v2-count-badge">{selectedLocals.length}</span>
             </div>
-            <p className="v2-side-desc">
-              当前设备：<b>{selectedDevice?.displayName ?? "—"}</b>。没有额外板载槽的型号，也能用本地配置按目标应用临时切换；应用前备份并回读，离开目标后恢复进入前的完整板载快照。
-            </p>
             <div className="v2-local-create">
               <input
                 value={newLocalName}
@@ -554,11 +679,17 @@ export function AutoPage({
               </Button>
             </div>
             {selectedLocals.length === 0 ? (
-              <div className="v2-local-empty">该设备还没有本地配置。填好名称后，把当前板载配置存为本地软件配置。</div>
+              <div className="v2-local-empty">
+                {selectedDevice ? "暂无本地配置。保存当前配置后即可在场景中选用。" : "暂无可用设备配置。"}
+              </div>
             ) : (
               <div className="v2-local-list">
                 {selectedLocals.map((profile) => {
                   const active = selectedDevice?.activeLocalProfileId === profile.id;
+                  const dpi = profile.settings.dpiStages[profile.settings.activeDpiStage - 1]?.x ?? profile.settings.activeDpiX;
+                  const polling = profile.settings.pollingRate >= 1000
+                    ? `${profile.settings.pollingRate / 1000}K`
+                    : profile.settings.pollingRate;
                   return (
                     <div key={profile.id} className={`v2-local-row ${active ? "is-active" : ""}`}>
                       <div className="v2-local-main">
@@ -566,9 +697,7 @@ export function AutoPage({
                           <b>{profile.name}</b>
                           {active && <span className="v2-active-badge">当前应用</span>}
                         </div>
-                        <small>
-                          {profile.settings.dpiStages[profile.settings.activeDpiStage - 1]?.x ?? profile.settings.activeDpiX} DPI · {profile.settings.pollingRate >= 1000 ? `${profile.settings.pollingRate / 1000}K` : profile.settings.pollingRate} Hz · 消抖 {profile.settings.debounceMs} ms · {profile.settings.lighting.color}
-                        </small>
+                        <small>{dpi} DPI · {polling} Hz · 消抖 {profile.settings.debounceMs} ms</small>
                       </div>
                       <button type="button" className="icon-mini danger" aria-label={`删除本地配置 ${profile.name}`} onClick={() => setDeleteLocal(profile)}>
                         <Trash2 size={14} />
@@ -578,20 +707,6 @@ export function AutoPage({
                 })}
               </div>
             )}
-          </section>
-
-          <section className="panel v2-target-guide">
-            <span className="card-kicker">TARGET RESOLUTION</span>
-            <h2>目标解析顺序</h2>
-            <ol>
-              <li><b>指定设备目标</b><span>本场景为这台设备单独选择的配置</span></li>
-              <li><b>型号目标</b><span>如 model:ying，覆盖同型号的未单独指定设备</span></li>
-              <li><b>规则默认目标</b><span>新接入设备或未单独设置的设备</span></li>
-              <li><b>离开目标后的恢复</b><span>未命中或离开目标应用时，恢复进入自动覆盖前的原选择配置</span></li>
-            </ol>
-            <div className="v2-guide-footnote">
-              <AlertTriangle size={14} /> 自动切换是临时覆盖：只有目标应用在前台时才生效；手动切换会成为新的原选择配置。
-            </div>
           </section>
         </aside>
       </div>
@@ -635,6 +750,106 @@ export function AutoPage({
         onClose={() => setDeleteLocal(null)}
         onConfirm={() => void removeLocal()}
       />
+
+      {quickOpen && createPortal(
+        <aside
+          ref={quickPanelRef}
+          id="ua-quick-switch-panel"
+          className={`ua-quick-panel dock-${quickDock}`}
+          role="dialog"
+          aria-label="自动切换快速开关"
+          tabIndex={-1}
+          style={{ ["--ua-quick-top" as string]: `${quickTop}px` }}
+        >
+          <header className="ua-quick-head">
+            <div className="ua-quick-heading">
+              <span className="ua-quick-icon"><SlidersHorizontal size={16} /></span>
+              <div>
+                <h2>快速开关</h2>
+                <p>更改即时保存并生效</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="ua-quick-close"
+              aria-label="关闭快速开关"
+              onClick={() => {
+                setQuickOpen(false);
+                quickTriggerRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+              }}
+            >
+              <X size={15} />
+            </button>
+          </header>
+
+          <div className="ua-dock-row">
+            <span>停靠位置</span>
+            <div className="ua-dock-picker" role="radiogroup" aria-label="快速开关位置">
+              {QUICK_DOCKS.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={quickDock === item.value}
+                  aria-label={item.label}
+                  title={`停靠${item.label}`}
+                  className={`ua-dock-btn ${quickDock === item.value ? "is-active" : ""} dock-${item.value}`}
+                  onClick={() => changeQuickDock(item.value)}
+                >
+                  <span className={`ua-dock-glyph dock-${item.value}`} aria-hidden="true" />
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="ua-quick-global">
+            <div className="ua-quick-global-copy">
+              <span className="ua-quick-row-icon"><Power size={15} /></span>
+              <div>
+                <b>自动切换</b>
+                <small>{live.settings.autoSwitchEnabled ? "已开启" : "已暂停"} · 防抖 {live.settings.debounceMs} ms</small>
+              </div>
+            </div>
+            <Switch
+              checked={live.settings.autoSwitchEnabled}
+              onChange={(checked) => void updateAutoEnabled(checked)}
+              disabled={settingsBusy}
+              label="快速开关：全局自动"
+            />
+          </div>
+
+          <div className="ua-quick-section-title">
+            <span>场景规则</span>
+            <small>{enabledSceneCount} / {scenes.length} 已启用</small>
+          </div>
+          <div className="ua-quick-scenes">
+            {scenes.length === 0 ? (
+              <p className="ua-quick-empty">暂无应用场景</p>
+            ) : (
+              scenes.map((scene) => (
+                <div key={scene.id} className={`ua-quick-scene ${!scene.enabled ? "is-off" : ""}`}>
+                  <div className="ua-quick-scene-copy">
+                    <b title={scene.processName}>{scene.processName}</b>
+                    <small>
+                      {scene.scope === "devices" ? `仅 ${scene.deviceIds.length} 台设备` : "全部设备"}
+                      {scene.windowTitleContains ? ` · 标题含“${scene.windowTitleContains}”` : ""}
+                    </small>
+                  </div>
+                  <Switch
+                    checked={scene.enabled}
+                    onChange={(checked) => void toggleScene(scene, checked)}
+                    disabled={sceneBusy}
+                    size="sm"
+                    label={`快速启用场景 ${scene.processName}`}
+                  />
+                </div>
+              ))
+            )}
+          </div>
+        </aside>,
+        document.body,
+      )}
     </div>
   );
 }

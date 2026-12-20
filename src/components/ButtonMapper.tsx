@@ -1,4 +1,4 @@
-import { Keyboard, MousePointer2 } from "lucide-react";
+import { MousePointer2 } from "lucide-react";
 import type { ButtonAction, ButtonMapping } from "../types";
 
 const BUTTON_LABELS: Record<number, string> = {
@@ -53,13 +53,13 @@ const PROFILE_DIRECTIONS: [number, string][] = [
 ];
 
 const MAIN_KINDS: [string, string][] = [
-  ["mouseButton", "鼠标按键 / 系统鼠标功能"],
-  ["keyboard", "键盘按键（可加修饰键）"],
-  ["consumer", "多媒体 / 快捷功能"],
+  ["mouseButton", "鼠标按键"],
+  ["keyboard", "键盘按键"],
+  ["consumer", "快捷功能"],
   ["dpi", "DPI 功能"],
   ["profile", "板载配置切换"],
-  ["macro", "宏绑定（槽位 1–4）"],
-  ["disabled", "禁用此键"],
+  ["macro", "宏绑定"],
+  ["disabled", "禁用按键"],
 ];
 
 const MODIFIERS: [number, string][] = [[1, "Ctrl"], [2, "Shift"], [4, "Alt"], [8, "Win"]];
@@ -117,14 +117,24 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
         <span className="edit-card-icon"><MousePointer2 size={19} /></span>
         <div>
           <h3>按键映射</h3>
-          <p>按板载配置保存物理按键功能；写入后逐键回读。未知的固件原始动作会完整保留，只有改动过的按键才会重写。</p>
+          <p>点击对应按键设置功能</p>
         </div>
-        <span className="soft-chip button-count-chip"><Keyboard size={13} /> {buttons.length} 个可映射按键</span>
+        <span className="soft-chip button-count-chip">{buttons.length} 个按键</span>
       </div>
       {buttons.length === 0 ? (
-        <div className="editor-note"><span>此旧版配置未采集按键映射；保存时不会改写设备按键。</span></div>
+        <div className="editor-note"><span>此配置暂无按键映射</span></div>
       ) : (
-        <div className="button-map-list">
+        <div className="button-map-stage">
+          <div className="button-mouse-diagram" aria-hidden="true">
+            <span className="button-mouse-halo" />
+            <img src="/brand/huan-hero.png" alt="" />
+            <span className="button-hotspot hotspot-1">1</span>
+            <span className="button-hotspot hotspot-2">2</span>
+            <span className="button-hotspot hotspot-3">3</span>
+            <span className="button-hotspot hotspot-4">4</span>
+            <span className="button-hotspot hotspot-5">5</span>
+          </div>
+          <div className="button-map-list">
           {buttons.map((mapping) => {
             const { action } = mapping;
             const code = mapping.buttonCode;
@@ -134,7 +144,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
               <div className="button-map-row" key={code} data-button-code={code}>
                 <div className="button-map-name">
                   <b>{BUTTON_LABELS[code] ?? `按键 ${code}`}</b>
-                  <small>物理槽位 {code}</small>
+                  <small>按键 {code}</small>
                 </div>
                 <div className="button-map-fields">
                   <label className="button-field">
@@ -269,6 +279,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
               </div>
             );
           })}
+          </div>
         </div>
       )}
     </section>

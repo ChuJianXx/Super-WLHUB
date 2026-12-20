@@ -80,9 +80,8 @@ export function ActivityPage({
   return (
     <div className="page page-activity">
       <PageHeader
-        eyebrow="ACTIVITY"
         title="活动记录"
-        subtitle="自动切换、规则修改、设备连接与配置写入都会留痕，便于核对每一次变化。"
+        subtitle=""
         actions={
           <>
             <Button variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void api.openDataDir()}>
@@ -99,17 +98,14 @@ export function ActivityPage({
         <div className="activity-summary panel">
           <span className="summary-icon tone-bg-mint"><History size={20} /></span>
           <div><small>累计记录</small><b>{activity.length}<i> 条</i></b></div>
-          <span className="summary-caption">最近保留 200 条</span>
         </div>
         <div className="activity-summary panel">
           <span className="summary-icon tone-bg-blue"><Zap size={20} /></span>
           <div><small>自动切换</small><b>{switchCount}<i> 次</i></b></div>
-          <span className="summary-caption">由规则引擎执行</span>
         </div>
         <div className={`activity-summary panel ${errorCount > 0 ? "has-error" : ""}`}>
           <span className={`summary-icon ${errorCount > 0 ? "tone-bg-red" : "tone-bg-teal"}`}>{errorCount > 0 ? <Radio size={20} /> : <CheckCircle2 size={20} />}</span>
           <div><small>需要关注</small><b>{errorCount}<i> 条</i></b></div>
-          <span className="summary-caption">{errorCount > 0 ? "请检查设备连接与回读" : "暂无异常记录"}</span>
         </div>
       </div>
 
@@ -136,7 +132,7 @@ export function ActivityPage({
           <div className="activity-empty">
             <span className="activity-empty-icon"><Clock size={30} /></span>
             <h3>{activity.length === 0 ? "还没有活动记录" : "此分类下暂无记录"}</h3>
-            <p>{activity.length === 0 ? "应用自动切换、规则调整或保存设备配置后，事件会按时间顺序出现在这里。" : "尝试切换到“全部记录”，或执行一次自动切换后再查看。"}</p>
+            <p>{activity.length === 0 ? "暂无活动记录" : "此分类暂无记录"}</p>
           </div>
         ) : (
           <div className="timeline">

@@ -1,42 +1,88 @@
+import "../styles/user-device.css";
 import {
-  Activity,
-  AppWindow,
   ArrowRight,
   BatteryCharging,
   BatteryMedium,
-  CheckCircle2,
   ChevronRight,
-  Cpu,
-  FlaskConical,
   Gauge,
-  HardDriveDownload,
   Layers3,
-  MousePointer2,
+  Moon,
+  Pencil,
   Radio,
   RefreshCw,
-  RotateCcw,
-  ShieldCheck,
   SlidersHorizontal,
   Usb,
   Wifi,
-  Zap,
 } from "lucide-react";
 import { useState } from "react";
-import { api, errorMessage } from "../lib/api";
-import { formatConnectTime, formatDateTime, formatPolling, relativeTime, truncate } from "../lib/format";
-import type { ActivityEvent, AutoRuntime, LiveState, PageKey, ProfileMeta } from "../types";
-import { withAlpha } from "../types";
+import { ProfileMetaDialog } from "../components/ProfileMetaDialog";
+import { ReceiverControls } from "../components/ReceiverControls";
 import {
   Button,
-  IconButton,
   PageHeader,
   ProfileIcon,
-  ProfilePill,
   StatusDot,
   Switch,
-  activityVisual,
   useToast,
 } from "../components/ui";
+import { api, errorMessage } from "../lib/api";
+import { formatConnectTime, formatPolling } from "../lib/format";
+import type { ActivityEvent, AutoRuntime, DeviceInfo, LiveState, PageKey, ProfileMeta } from "../types";
+import { withAlpha } from "../types";
+
+export interface DeviceAppearance {
+  id: string;
+  label: string;
+  src: string;
+}
+
+/** 机型外观扩展点：仅 huan 提供专属素材，其余机型自动回落为通用矢量外观。 */
+export const DEVICE_APPEARANCES: Record<string, readonly DeviceAppearance[]> = {
+  huan: [
+    { id: "pink", label: "粉白", src: "/brand/huan-hero.png" },
+    { id: "black", label: "曜黑", src: "/brand/huan-black.png" },
+  ],
+};
+
+const APPEARANCE_STORAGE_KEY = "huan-hub:device-appearance";
+
+function readStoredAppearance() {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function GenericDeviceArt({ name, mark }: { name: string; mark: string }) {
+  return (
+    <div className="ud-generic" role="img" aria-label={`${name} 通用外观`}>
+      <svg viewBox="0 0 220 320" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="ud-generic-shell" x1="22" y1="18" x2="198" y2="305" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stopColor="var(--surface)" />
+            <stop offset="0.55" stopColor="var(--surface-soft)" />
+            <stop offset="1" stopColor="var(--device-accent, var(--mint))" stopOpacity="0.32" />
+          </linearGradient>
+        </defs>
+        <ellipse className="ud-generic-shadow" cx="110" cy="298" rx="66" ry="12" />
+        <path
+          className="ud-generic-body"
+          d="M110 20 C153 20 184 52 188 104 L191 202 C191 263 158 300 110 300 C62 300 29 263 29 202 L32 104 C36 52 67 20 110 20 Z"
+          fill="url(#ud-generic-shell)"
+        />
+        <path className="ud-generic-seam" d="M110 29 L110 112" />
+        <path className="ud-generic-split" d="M32 122 C68 102 152 102 188 122" />
+        <rect className="ud-generic-wheel" x="100" y="52" width="20" height="43" rx="9" />
+        <rect className="ud-generic-wheel-core" x="104" y="59" width="12" height="29" rx="6" />
+        <circle className="ud-generic-sensor" cx="110" cy="206" r="15" />
+        <circle className="ud-generic-sensor-dot" cx="110" cy="206" r="4" />
+      </svg>
+      {mark && <span className="ud-generic-mark">{mark}</span>}
+    </div>
+  );
+}
 
 function runtimeHeadline(runtime: AutoRuntime) {
   switch (runtime.state) {
@@ -51,28 +97,61 @@ function runtimeHeadline(runtime: AutoRuntime) {
     case "restored":
       return "已恢复原选择配置";
     case "no_device":
+    case "offline":
       return "等待设备连接";
     case "error":
-      return "切换需要处理";
+      return "自动切换需要处理";
     case "observing":
-      return runtime.targetProfile ? "目标应用的临时配置生效中" : "保持原选择配置";
+      return runtime.targetProfile ? "专属配置生效中" : "保持原选择配置";
+    case "sleeping":
+      return "设备睡眠中";
+    case "idle":
+      return "自动切换待命";
     default:
-      return "自动切换引擎";
+      return "自动切换";
   }
 }
 
 function runtimeTone(runtime: AutoRuntime): "mint" | "amber" | "red" | "muted" {
-  if (runtime.state === "error" || runtime.state === "no_device") return "red";
-  if (runtime.state === "disabled" || runtime.state === "manual_hold" || runtime.state === "candidate") return "amber";
+  if (runtime.state === "error" || runtime.state === "no_device" || runtime.state === "offline") return "red";
+  if (runtime.state === "disabled" || runtime.state === "manual_hold" || runtime.state === "candidate" || runtime.state === "sleeping") {
+    return "amber";
+  }
   if (runtime.state === "idle") return "muted";
   return "mint";
+}
+
+function runtimeSummary(runtime: AutoRuntime) {
+  switch (runtime.state) {
+    case "disabled":
+      return "自动切换已暂停，仍可手动切换配置。";
+    case "manual_hold":
+      return "当前应用期间保持手动选择。";
+    case "candidate":
+      return "即将切换到适合当前应用的配置。";
+    case "switched":
+      return "已为当前应用切换到对应配置。";
+    case "restored":
+      return "已恢复原选择配置。";
+    case "no_device":
+    case "offline":
+      return "等待设备连接。";
+    case "error":
+      return "自动切换遇到问题，请前往管理规则查看。";
+    case "observing":
+      return runtime.targetProfile ? "当前应用正在使用匹配的配置。" : "保持原选择配置，等待应用切换。";
+    case "idle":
+      return "正在监听前台应用。";
+    case "sleeping":
+      return "移动鼠标唤醒后，自动切换将恢复工作。";
+    default:
+      return "自动切换运行中。";
+  }
 }
 
 export function DevicePage({
   live,
   profileMeta,
-  activity,
-  backupsCount,
   onLive,
   onNavigate,
   onRefreshAll,
@@ -88,24 +167,49 @@ export function DevicePage({
   refreshing: boolean;
 }) {
   const { notify } = useToast();
+  const [appearanceId, setAppearanceId] = useState<string>(() => readStoredAppearance());
   const [switching, setSwitching] = useState<number | null>(null);
-  const [enablingDemo, setEnablingDemo] = useState(false);
+  const [togglingAuto, setTogglingAuto] = useState(false);
+  const [metaDialogSlot, setMetaDialogSlot] = useState<number | null>(null);
   const device = live.device;
-  const demo = live.settings.demoMode;
-  const selectedInfo = live.devices.find((item) => item.id === live.selectedDeviceId) ?? live.devices[0];
+  const selectedInfo: DeviceInfo | undefined =
+    live.devices.find((item) => item.id === live.selectedDeviceId) ?? live.devices[0];
+  const sleeping = Boolean(selectedInfo?.sleeping);
+  const appearanceOptions = DEVICE_APPEARANCES[selectedInfo?.modelKey ?? ""] ?? [];
+  const activeAppearance = appearanceOptions.find((item) => item.id === appearanceId) ?? appearanceOptions[0];
+
+  const selectAppearance = (nextId: string) => {
+    setAppearanceId(nextId);
+    try {
+      window.localStorage.setItem(APPEARANCE_STORAGE_KEY, nextId);
+    } catch {
+      // 本地存储不可用时仅保留本次会话的外观选择。
+    }
+  };
+
+  const cycleAppearance = () => {
+    if (!activeAppearance || appearanceOptions.length < 2) return;
+    const currentIndex = appearanceOptions.findIndex((item) => item.id === activeAppearance.id);
+    const next = appearanceOptions[(currentIndex + 1) % appearanceOptions.length];
+    selectAppearance(next.id);
+  };
 
   const toggleAuto = async (enabled: boolean) => {
+    if (sleeping || togglingAuto) return;
+    setTogglingAuto(true);
     try {
       const next = await api.updateSettings({ ...live.settings, autoSwitchEnabled: enabled });
       onLive(next);
       notify(enabled ? "自动切换已开启" : "自动切换已暂停", enabled ? "success" : "info");
     } catch (error) {
       notify(errorMessage(error), "error");
+    } finally {
+      setTogglingAuto(false);
     }
   };
 
   const switchProfile = async (profile: number) => {
-    if (!device) return;
+    if (!device || sleeping || switching !== null) return;
     if (profile === device.activeProfile) {
       onNavigate("profiles");
       return;
@@ -124,277 +228,272 @@ export function DevicePage({
     }
   };
 
-  const enableDemo = async () => {
-    setEnablingDemo(true);
-    try {
-      await api.setDemoMode(true);
-      await onRefreshAll();
-      notify("演示模式已开启，可体验完整自动切换流程");
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setEnablingDemo(false);
-    }
-  };
-
   if (!device) {
     return (
-      <div className="page page-device">
+      <div className="page page-device ud-no-device">
         <PageHeader
-          eyebrow="MY DEVICE"
           title="我的设备"
-      subtitle="本机 HID 读取，按设备场景切换与配置保存全部在本机完成。"
+          subtitle="连接后管理当前配置与设备状态"
           actions={
-            <>
-              <Button variant="secondary" icon={<RefreshCw size={16} className={refreshing ? "spin" : ""} />} onClick={() => void onRefreshAll()} disabled={refreshing}>
-                重新扫描
-              </Button>
-              <Button variant="primary" icon={<FlaskConical size={16} />} onClick={() => void enableDemo()} loading={enablingDemo}>
-                开启演示模式
-              </Button>
-            </>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw size={15} />}
+              onClick={() => void onRefreshAll()}
+              loading={refreshing}
+            >
+              刷新设备
+            </Button>
           }
         />
-        <section className="disconnect-card panel">
+        <section className="disconnect-card panel ud-disconnect">
           <div className="disconnect-visual">
-            <div className="disconnect-halo halo-one" />
-            <div className="disconnect-halo halo-two" />
-            <img src="/brand/receiver.png" alt="万灵 8K 接收器" />
+            <span className="disconnect-halo halo-one" />
+            <span className="disconnect-halo halo-two" />
+            <img src="/brand/receiver.png" alt="8K 接收器" draggable={false} />
             <span className="disconnect-status">
               <StatusDot tone="amber" pulse />
-              正在等待设备
+              等待连接
             </span>
           </div>
           <div className="disconnect-copy">
-            <span className="eyebrow">DEVICE STANDBY</span>
-          <h2>连接你的万灵设备</h2>
+            <span className="ud-connect-kicker">
+              <Usb size={14} />
+              设备未连接
+            </span>
+            <h2>连接你的万灵设备</h2>
             <p className="disconnect-message">
-              {live.deviceError ?? "请使用数据线直连鼠标，或插入已配对的 8K 接收器并打开鼠标电源。"}
+              {live.deviceError ?? "使用数据线直连，或开启已配对的 8K 接收器。"}
             </p>
             <div className="connect-steps">
               <div className="connect-step">
-                <span>01</span>
-                <div>
-                  <b>退出其他鼠标驱动</b>
-                  <p>关闭原厂 HUB、网页驱动与其他鼠标配置工具，避免 HID 接口占用。</p>
-                </div>
+                <span>1</span>
+                <p>数据线直连鼠标，或打开鼠标电源与接收器</p>
               </div>
               <div className="connect-step">
-                <span>02</span>
-                <div>
-                  <b>数据线直连或使用 8K 接收器</b>
-                  <p>支持 36A7:A864 有线，以及配对 HUAN 的 36A7:A863 接收器。</p>
-                </div>
-              </div>
-              <div className="connect-step">
-                <span>03</span>
-                <div>
-                  <b>重新扫描并选择配置</b>
-                  <p>识别后将读回三档板载配置，再设置前台应用自动切换规则。</p>
-                </div>
+                <span>2</span>
+                <p>关闭其他鼠标驱动后重新扫描</p>
               </div>
             </div>
             <div className="disconnect-actions">
-              <Button variant="primary" icon={<RefreshCw size={16} />} onClick={() => void onRefreshAll()} loading={refreshing}>
+              <Button
+                variant="primary"
+                icon={<RefreshCw size={16} />}
+                onClick={() => void onRefreshAll()}
+                loading={refreshing}
+              >
                 重新扫描设备
               </Button>
-              <Button variant="secondary" icon={<FlaskConical size={16} />} onClick={() => void enableDemo()} loading={enablingDemo}>
-                无设备体验演示模式
-              </Button>
-              <span className="subtle-note">
-                <ShieldCheck size={15} /> 本地通信 · 无云端依赖
-              </span>
             </div>
           </div>
         </section>
-        <div className="disconnect-feature-grid">
-          <div className="mini-feature panel">
-            <span className="mini-feature-icon"><AppWindow size={20} /></span>
-            <div><b>按应用自动切换</b><p>仅在目标应用位于前台时临时切换；退出目标应用后恢复原选择配置。</p></div>
-          </div>
-          <div className="mini-feature panel">
-            <span className="mini-feature-icon"><SlidersHorizontal size={20} /></span>
-            <div><b>本地配置编辑</b><p>DPI、回报率、消抖、休眠、追踪与滚轮灯效统一管理。</p></div>
-          </div>
-          <div className="mini-feature panel">
-            <span className="mini-feature-icon"><RotateCcw size={20} /></span>
-            <div><b>写入前备份，写入后回读</b><p>每次保存前自动留存设备快照，异常时可一键恢复。</p></div>
-          </div>
-        </div>
       </div>
     );
   }
 
   const activeProfile = device.profiles.find((item) => item.id === device.activeProfile) ?? device.profiles[0];
-  const activeMeta = profileMeta.find((item) => item.slot === device.activeProfile) ?? profileMeta[0];
-  const targetMeta = live.runtime.targetProfile ? profileMeta.find((item) => item.slot === live.runtime.targetProfile) : null;
-  const tone = runtimeTone(live.runtime);
-  const ConnIcon = demo ? FlaskConical : device.connection === "receiver" ? Wifi : Usb;
+  const activeMeta = profileMeta.find((item) => item.slot === device.activeProfile);
+  const accent = activeMeta?.color ?? "#23CAA6";
+  const activeAlias = activeMeta?.alias ?? `配置 ${device.activeProfile}`;
+  const deviceName = selectedInfo?.displayName ?? device.model ?? "万灵设备";
+  const deviceMark = selectedInfo?.modelNameEn ?? selectedInfo?.modelName ?? "DEVICE";
   const batteryPercent = device.batteryPercent;
-  const recentActivity = activity.slice(0, 3);
+  const BatteryIcon =
+    batteryPercent != null
+      ? device.charging
+        ? BatteryCharging
+        : BatteryMedium
+      : device.connection === "receiver"
+        ? Wifi
+        : Usb;
+  const batteryLabel =
+    batteryPercent != null
+      ? `${device.charging ? "充电中 · " : ""}电量 ${batteryPercent}%`
+      : device.connection === "receiver"
+        ? "电量待读取"
+        : "有线供电";
+  const connectionLabel =
+    device.connection === "receiver"
+      ? "接收器在线"
+      : device.connection === "wired"
+        ? "USB 有线连接"
+        : device.connected
+          ? "设备在线"
+          : "设备离线";
+  const activeTone = sleeping ? "amber" : runtimeTone(live.runtime);
+  const headline = sleeping ? "设备睡眠中" : runtimeHeadline(live.runtime);
+  const autoSummary = sleeping
+    ? live.settings.autoSwitchEnabled
+      ? "移动鼠标唤醒后，自动切换将恢复工作。"
+      : "自动切换保持暂停，唤醒设备后可重新开启。"
+    : runtimeSummary(live.runtime);
+  const dpiLabel = activeProfile.specialDpiActive
+    ? "音频 DPI"
+    : activeProfile.activeDpiX === activeProfile.activeDpiY
+      ? `${activeProfile.activeDpiX}`
+      : `${activeProfile.activeDpiX} × ${activeProfile.activeDpiY}`;
+  const lodLabel = `${activeProfile.lodMm.toFixed(activeProfile.lodMm === 0.7 ? 1 : 0)} mm`;
+  const profileActionsDisabled = sleeping || switching !== null;
+  const appearancePickerVisible = appearanceOptions.length > 0;
 
   return (
-    <div className="page page-device">
+    <div className={`page page-device ${sleeping ? "is-sleeping" : ""}`}>
       <PageHeader
-        eyebrow="MY DEVICE"
         title="我的设备"
-      subtitle={`最近读取于 ${formatConnectTime(device.readAt)} · ${selectedInfo?.connectionLabel ?? "本地 HID"} · 三档板载配置`}
+        subtitle={sleeping ? "设备睡眠中，已保留最后状态" : `上次读取 ${formatConnectTime(device.readAt)}`}
         actions={
-          <>
-            {demo && (
-              <span className="demo-ribbon">
-                <FlaskConical size={15} /> 演示模式 · 操作仅作用于虚拟设备
-              </span>
-            )}
-            <Button variant="secondary" icon={<RefreshCw size={16} className={refreshing ? "spin" : ""} />} onClick={() => void onRefreshAll()} disabled={refreshing}>
-              刷新设备
-            </Button>
-          </>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<RefreshCw size={15} />}
+            onClick={() => void onRefreshAll()}
+            loading={refreshing}
+          >
+            刷新设备
+          </Button>
         }
       />
 
-      <section className="device-hero panel" style={{ ["--device-accent" as string]: activeMeta?.color ?? "#2AC8A5" }}>
-        <div className="device-visual">
-          <div className="hero-orbit orbit-one" />
-          <div className="hero-orbit orbit-two" />
-          <div className="hero-glow" style={{ background: `radial-gradient(circle, ${withAlpha(activeMeta?.color ?? "#2AC8A5", 0.28)}, transparent 68%)` }} />
-          <div className="hero-topline">
-            <span className="hero-connection"><ConnIcon size={15} /> {device.connectionLabel}</span>
-            <span className="hero-profile-badge"><span style={{ background: activeMeta?.color }} />配置 {device.activeProfile} · 使用中</span>
+      <section className="device-hero panel" style={{ ["--device-accent" as string]: accent }}>
+        <div
+          className={`device-visual ud-stage ${appearancePickerVisible ? "" : "is-generic"}`}
+          data-appearance={activeAppearance?.id ?? "generic"}
+        >
+          <div className="ud-hero-status">
+            {sleeping ? (
+              <span className="ud-status-primary is-sleeping" role="status">
+                <Moon size={14} strokeWidth={2.2} />
+                睡眠中 · 移动鼠标唤醒
+              </span>
+            ) : (
+              <span className="ud-status-primary">
+                <span className={`ud-status-dot ${device.connected ? "" : "is-offline"}`} />
+                {connectionLabel}
+              </span>
+            )}
+            <span className="ud-status-battery">
+              <BatteryIcon size={15} strokeWidth={2.1} />
+              {batteryLabel}
+            </span>
           </div>
-          <img className="hero-mouse" src="/brand/huan-hero.png" alt={selectedInfo ? `${selectedInfo.displayName} 演示外观` : "万灵鼠标"} draggable={false} />
-          <div className="profile-dock" role="tablist" aria-label="板载配置">
-            {profileMeta.map((meta) => {
-              const active = meta.slot === device.activeProfile;
-              return (
-                <button
-                  key={meta.slot}
-                  type="button"
-                  className={`dock-slot ${active ? "is-active" : ""}`}
-                  style={{ ["--slot-color" as string]: meta.color }}
-                  onClick={() => void switchProfile(meta.slot)}
-                  disabled={switching !== null}
-                  title={active ? "当前配置，点击进入编辑" : `切换到 ${meta.alias}`}
-                >
-                  <span className="dock-slot-icon" style={{ background: active ? meta.color : withAlpha(meta.color, 0.14), color: active ? "#fff" : meta.color }}>
-                    {switching === meta.slot ? <RefreshCw size={16} className="spin" /> : <ProfileIcon icon={meta.icon} size={16} color={active ? "#fff" : meta.color} />}
-                  </span>
-                  <span className="dock-slot-copy">
-                    <b>{meta.alias}</b>
-                    <small>{active ? "当前使用" : `配置 ${meta.slot}`}</small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+
+          {activeAppearance ? (
+            <button
+              type="button"
+              className="hero-appearance-toggle"
+              onClick={cycleAppearance}
+              aria-label={
+                appearanceOptions.length > 1
+                  ? `当前${activeAppearance.label}外观，点击切换为${appearanceOptions.find((item) => item.id !== activeAppearance.id)?.label ?? "下一款"}外观`
+                  : `当前${activeAppearance.label}外观`
+              }
+              title={appearanceOptions.length > 1 ? "点击切换外观" : activeAppearance.label}
+            >
+              <img
+                key={activeAppearance.id}
+                className="hero-mouse"
+                src={activeAppearance.src}
+                alt={`${deviceName} ${activeAppearance.label}外观`}
+                draggable={false}
+              />
+            </button>
+          ) : (
+            <div className="ud-placeholder-frame">
+              <GenericDeviceArt name={deviceName} mark={deviceMark} />
+            </div>
+          )}
+
+          {appearancePickerVisible && (
+            <div className="ud-appearance-picker" role="group" aria-label="设备外观">
+              {appearanceOptions.map((option) => {
+                const selected = option.id === activeAppearance?.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={`ud-appearance-option ${selected ? "is-active" : ""}`}
+                    aria-pressed={selected}
+                    aria-label={`${option.label}外观`}
+                    title={`切换为${option.label}外观`}
+                    onClick={() => selectAppearance(option.id)}
+                  >
+                    <span className="ud-appearance-swatch">
+                      <img src={option.src} alt="" draggable={false} />
+                    </span>
+                    <span>{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <div className="device-info-card">
+        <div className="device-info-card ud-info">
           <div className="di-top">
-            <div>
+            <div className="ud-info-copy">
               <div className="di-title-row">
-                <h2>{selectedInfo ? `${selectedInfo.modelName} · ${selectedInfo.modelNameEn}` : "万灵设备"}</h2>
-                <span className="soft-chip">{device.connection === "receiver" ? "2.4GHz 无线" : device.connection === "demo" ? "演示设备" : "USB 有线"}</span>
+                <h2>{deviceName}</h2>
+                <span
+                  className="hero-profile-badge"
+                  style={{ ["--pill-color" as string]: accent, background: withAlpha(accent, 0.12) }}
+                >
+                  当前配置 · {activeAlias}
+                </span>
               </div>
-              <p>{selectedInfo?.demo ? "本地虚拟设备" : "万灵板载配置"} · 当前固件 v{device.firmware}</p>
-            </div>
-            <div className="di-connection-mark" title={device.connectionLabel}>
-              <ConnIcon size={24} />
-              <span>{device.connected ? "在线" : "离线"}</span>
+              <p className="ud-firmware">固件 {device.firmware}</p>
             </div>
           </div>
 
           <div className="stat-grid">
             <div className="stat-tile">
-              <span className="stat-icon"><Gauge size={17} /></span>
-              <span className="stat-copy"><small>当前 DPI</small><b>{activeProfile.specialDpiActive ? "音频 DPI" : activeProfile.activeDpiX === activeProfile.activeDpiY ? activeProfile.activeDpiX : `${activeProfile.activeDpiX} × ${activeProfile.activeDpiY}`}</b></span>
-            </div>
-            <div className="stat-tile">
-              <span className="stat-icon"><Radio size={17} /></span>
-              <span className="stat-copy"><small>回报率</small><b>{formatPolling(activeProfile.pollingRate)}</b></span>
-            </div>
-            <div className={`stat-tile ${batteryPercent != null ? "is-battery" : ""}`}>
-            <span className="stat-icon">{batteryPercent != null ? (device.charging ? <BatteryCharging size={17} /> : <BatteryMedium size={17} />) : device.connection === "receiver" ? <Wifi size={17} /> : <Usb size={17} />}</span>
+              <span className="stat-icon">
+                <Gauge size={17} />
+              </span>
               <span className="stat-copy">
-                <small>电量</small>
-              <b>{batteryPercent != null ? `${device.charging ? "充电中 · " : ""}${batteryPercent}%` : device.connection === "receiver" ? "无线连接 · 电量待读取" : "有线供电"}</b>
+                <small>当前 DPI</small>
+                <b>{dpiLabel}</b>
               </span>
             </div>
             <div className="stat-tile">
-              <span className="stat-icon"><Layers3 size={17} /></span>
-              <span className="stat-copy"><small>静默高度</small><b>{activeProfile.lodMm.toFixed(activeProfile.lodMm === 0.7 ? 1 : 0)} mm</b></span>
+              <span className="stat-icon">
+                <Radio size={17} />
+              </span>
+              <span className="stat-copy">
+                <small>回报率</small>
+                <b>{formatPolling(activeProfile.pollingRate)}</b>
+              </span>
             </div>
             <div className="stat-tile">
-              <span className="stat-icon"><Cpu size={17} /></span>
-              <span className="stat-copy"><small>鼠标固件</small><b>{device.firmware}</b></span>
-            </div>
-            <div className="stat-tile">
-              <span className="stat-icon"><Radio size={17} /></span>
-              <span className="stat-copy"><small>{device.receiverFirmware ? "接收器固件" : "接收器"}</small><b>{device.receiverFirmware ?? (device.connection === "receiver" ? device.firmware : "未检测到")}</b></span>
+              <span className="stat-icon">
+                <Layers3 size={17} />
+              </span>
+              <span className="stat-copy">
+                <small>静默高度</small>
+                <b>{lodLabel}</b>
+              </span>
             </div>
           </div>
 
-          {device.warnings.length > 0 && (
-            <div className="inline-warning">
-              <span>读取提示</span>
-              <p>{device.warnings.slice(0, 2).join("；")}</p>
-            </div>
-          )}
-
           <div className="di-actions">
-            <Button variant="primary" icon={<SlidersHorizontal size={16} />} onClick={() => onNavigate("profiles")}>
+            <Button
+              variant="primary"
+              icon={<SlidersHorizontal size={16} />}
+              onClick={() => onNavigate("profiles")}
+              disabled={sleeping}
+              title={sleeping ? "设备睡眠中，移动鼠标唤醒后可编辑" : undefined}
+            >
               编辑当前配置
             </Button>
-            <Button variant="secondary" icon={<Zap size={16} />} onClick={() => onNavigate("auto")}>
-              自动切换规则
-            </Button>
-            <span className="di-updated"><StatusDot tone="mint" /> {relativeTime(device.readAt)}读取</span>
           </div>
         </div>
       </section>
 
       <div className="device-lower-grid">
-        <section className="auto-status-card panel">
-          <div className="card-heading-row">
-            <div>
-              <span className="card-kicker"><span className={`pulse-ring tone-${tone}`} /> AUTO SWITCH</span>
-              <h2>{runtimeHeadline(live.runtime)}</h2>
-            </div>
-            <div className="auto-toggle-wrap">
-              <span>{live.settings.autoSwitchEnabled ? "已开启" : "已暂停"}</span>
-              <Switch checked={live.settings.autoSwitchEnabled} onChange={(checked) => void toggleAuto(checked)} label="自动切换" />
-            </div>
-          </div>
-          <p className="runtime-message">{live.runtime.message}</p>
-          <div className="runtime-flow">
-            <div className="flow-app">
-              <span className="flow-icon"><AppWindow size={17} /></span>
-              <div>
-                <small>当前前台</small>
-                <b>{live.runtime.currentApp?.processName ?? "等待窗口切换"}</b>
-                <span>{live.runtime.currentApp ? truncate(live.runtime.currentApp.windowTitle, 26) : "规则引擎每秒检查前台窗口"}</span>
-              </div>
-            </div>
-            <ArrowRight size={18} className="flow-arrow" />
-            {targetMeta ? (
-              <ProfilePill meta={targetMeta} active compact />
-            ) : (
-              <div className="flow-keep"><span>原选择配置生效</span><small>非目标应用 / 未指定切换</small></div>
-            )}
-          </div>
-          <button type="button" className="text-link" onClick={() => onNavigate("auto")}>
-            管理 {profileMeta.length ? "应用规则与恢复行为" : "自动切换"} <ChevronRight size={15} />
-          </button>
-        </section>
-
         <section className="quick-profiles panel">
-          <div className="card-heading-row">
-            <div>
-              <span className="card-kicker">ONBOARD PROFILES</span>
-              <h2>三档板载配置</h2>
-            </div>
+          <div className="card-heading-row ud-section-head">
+            <h2>三档板载配置</h2>
             <button type="button" className="text-link compact" onClick={() => onNavigate("profiles")}>
-              打开配置中心 <ChevronRight size={15} />
+              配置中心 <ChevronRight size={15} />
             </button>
           </div>
           <div className="quick-profile-grid">
@@ -402,95 +501,140 @@ export function DevicePage({
               const profile = device.profiles.find((item) => item.id === meta.slot);
               if (!profile) return null;
               const active = meta.slot === device.activeProfile;
+              const busy = switching === meta.slot;
+              const cardDisabled = profileActionsDisabled;
+              const cardLabel = active
+                ? `当前配置「${meta.alias}」，点击进入编辑`
+                : `切换到「${meta.alias}」`;
               return (
-                <button
+                <div
                   key={meta.slot}
-                  type="button"
-                  className={`quick-profile-card ${active ? "is-active" : ""}`}
-                  style={{ ["--qp-color" as string]: meta.color }}
+                  className={`quick-profile-card dock-slot ${active ? "is-active" : ""} ${cardDisabled ? "is-disabled" : ""}`}
+                  style={{ ["--qp-color" as string]: meta.color, ["--slot-color" as string]: meta.color }}
+                  role="button"
+                  tabIndex={cardDisabled ? -1 : 0}
+                  aria-label={cardDisabled ? `${cardLabel}${sleeping ? "（设备睡眠中）" : ""}` : cardLabel}
+                  aria-pressed={active}
+                  aria-disabled={cardDisabled || undefined}
+                  aria-busy={busy || undefined}
                   onClick={() => void switchProfile(meta.slot)}
-                  disabled={switching !== null}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      if (!cardDisabled) void switchProfile(meta.slot);
+                    }
+                  }}
                 >
                   <div className="qp-top">
-                    <span className="qp-icon" style={{ background: withAlpha(meta.color, 0.14), color: meta.color }}>
-                      <ProfileIcon icon={meta.icon} size={19} />
-                    </span>
-                    {active ? <span className="active-chip"><StatusDot tone="mint" /> 使用中</span> : <span className="qp-swap">切换 <ArrowRight size={13} /></span>}
+                    <button
+                      type="button"
+                      className="qp-icon qp-icon-button"
+                      style={{ background: withAlpha(meta.color, 0.14), color: meta.color }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setMetaDialogSlot(meta.slot);
+                      }}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      disabled={cardDisabled || metaDialogSlot !== null}
+                      aria-label={`自定义「${meta.alias}」的图标与外观`}
+                      aria-haspopup="dialog"
+                      title="自定义图标与外观"
+                    >
+                      {busy ? (
+                        <RefreshCw size={18} className="spin" />
+                      ) : (
+                        <ProfileIcon icon={meta.icon} size={20} />
+                      )}
+                      {!busy && (
+                        <span className="qp-icon-edit-mark" aria-hidden="true">
+                          <Pencil size={10} strokeWidth={2.3} />
+                        </span>
+                      )}
+                    </button>
+                    {active ? (
+                      <span className="active-chip">
+                        <span className="qp-active-dot" style={{ background: meta.color }} />
+                        使用中
+                      </span>
+                    ) : (
+                      <span className="qp-swap">
+                        切换 <ArrowRight size={13} />
+                      </span>
+                    )}
                   </div>
                   <b className="qp-name">{meta.alias}</b>
-                  <p>{meta.note || `板载配置 ${meta.slot}`}</p>
                   <div className="qp-specs">
-                    <span><Gauge size={13} /> {profile.activeDpiX} DPI</span>
-                    <span><Radio size={13} /> {formatPolling(profile.pollingRate)}</span>
+                    <span>
+                      <Gauge size={13} /> {profile.activeDpiX} DPI
+                    </span>
+                    <span>
+                      <Radio size={13} /> {formatPolling(profile.pollingRate)}
+                    </span>
                   </div>
                   <div className="qp-light">
-                    <span className="qp-light-dot" style={{ background: profile.lighting.mode === 0 ? "transparent" : profile.lighting.color, borderColor: meta.color, boxShadow: profile.lighting.mode === 0 ? "none" : `0 0 10px ${withAlpha(profile.lighting.color, 0.55)}` }} />
-                    {profile.lighting.mode === 0 ? "滚轮灯效关闭" : `滚轮 · ${profile.lighting.mode === 5 ? "呼吸" : "常亮"}`}
+                    <span
+                      className="qp-light-dot"
+                      style={{
+                        background: profile.lighting.mode === 0 ? "transparent" : profile.lighting.color,
+                        borderColor: meta.color,
+                        boxShadow:
+                          profile.lighting.mode === 0 ? "none" : `0 0 10px ${withAlpha(profile.lighting.color, 0.55)}`,
+                      }}
+                    />
+                    {profile.lighting.mode === 0
+                      ? "灯效关闭"
+                      : profile.lighting.mode === 5
+                        ? "滚轮呼吸"
+                        : "滚轮常亮"}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
         </section>
+
+        <div className="ud-side-stack">
+          <section className={`auto-status-card panel ${sleeping ? "is-sleeping" : ""}`}>
+            <div className="card-heading-row">
+              <div>
+                <span className="card-kicker">
+                  <span className={`pulse-ring tone-${activeTone}`} /> 自动切换
+                </span>
+                <h2>{headline}</h2>
+              </div>
+              <div className="auto-toggle-wrap">
+                <span>{sleeping ? "睡眠中" : live.settings.autoSwitchEnabled ? "已开启" : "已暂停"}</span>
+                <Switch
+                  checked={live.settings.autoSwitchEnabled}
+                  onChange={(checked) => void toggleAuto(checked)}
+                  disabled={sleeping || togglingAuto}
+                  label="自动切换"
+                  size="sm"
+                />
+              </div>
+            </div>
+            <p className="runtime-message">{autoSummary}</p>
+            <div className="ud-auto-foot">
+              <button type="button" className="text-link" onClick={() => onNavigate("auto")}>
+                管理规则 <ChevronRight size={15} />
+              </button>
+            </div>
+          </section>
+
+          <div className="ud-receiver-slot">
+            <ReceiverControls live={live} />
+          </div>
+        </div>
       </div>
 
-      <div className="device-bottom-grid">
-        <section className="recent-card panel">
-          <div className="card-heading-row">
-            <div>
-              <span className="card-kicker">RECENT ACTIVITY</span>
-              <h2>最近动态</h2>
-            </div>
-            <button type="button" className="text-link compact" onClick={() => onNavigate("activity")}>
-              全部记录 <ChevronRight size={15} />
-            </button>
-          </div>
-          <div className="recent-list">
-            {recentActivity.length === 0 ? (
-              <div className="recent-empty"><Activity size={18} /> 暂无动态，应用切换与配置保存会记录在这里。</div>
-            ) : (
-              recentActivity.map((event) => {
-                const visual = activityVisual(event.kind);
-                const Icon = visual.icon;
-                return (
-                  <div className="recent-item" key={event.id}>
-                    <span className={`recent-icon tone-bg-${visual.tone}`}><Icon size={16} /></span>
-                    <div className="recent-copy">
-                      <b>{event.title}</b>
-                      <p>{truncate(event.detail, 50)}</p>
-                    </div>
-                    <time title={formatDateTime(event.timestamp)}>{relativeTime(event.timestamp)}</time>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
-
-        <section className="safeguards-card panel">
-          <div className="card-heading-row">
-            <div>
-              <span className="card-kicker">LOCAL BY DESIGN</span>
-              <h2>本地保障</h2>
-            </div>
-            <span className="backup-count"><HardDriveDownload size={15} /> {backupsCount} 份备份</span>
-          </div>
-          <div className="safeguard-list">
-            <div className="safeguard-item">
-              <span className="safeguard-icon"><ShieldCheck size={17} /></span>
-              <div><b>写入前自动备份</b><p>每次保存配置前先保存三档设备快照，可随时在设置中恢复。</p></div>
-            </div>
-            <div className="safeguard-item">
-              <span className="safeguard-icon"><CheckCircle2 size={17} /></span>
-              <div><b>写入后逐项回读校验</b><p>回报率、DPI、传感器与滚轮灯效均以设备回读结果为准。</p></div>
-            </div>
-            <div className="safeguard-item">
-              <span className="safeguard-icon"><MousePointer2 size={17} /></span>
-              <div><b>保留原始灯效色表</b><p>只修改滚轮灯区 0，其余 18 字节原厂色表原样写回。</p></div>
-            </div>
-          </div>
-        </section>
-      </div>
+      <ProfileMetaDialog
+        open={metaDialogSlot !== null}
+        metas={profileMeta}
+        initialSlot={metaDialogSlot ?? device.activeProfile}
+        onClose={() => setMetaDialogSlot(null)}
+        onSaved={onRefreshAll}
+      />
     </div>
   );
 }

@@ -1,0 +1,33 @@
+.super-settings { max-width: none !important; padding-top: 18px !important; }
+.super-settings .page-head { margin-bottom: 16px; }
+.super-settings .page-head h1 { font-size: 26px; }
+.super-settings .settings-grid { gap: 18px; align-items: start; }
+.super-settings .settings-column { gap: 16px; }
+.super-settings .settings-card { padding: 18px 20px; border-radius: 18px; }
+.super-settings .settings-card-head { align-items: center; margin-bottom: 8px; }
+.super-settings .settings-card-head h2 { font-size: 15px; margin: 0; }
+.super-settings .settings-card-head h2 span { margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: 10px; background: color-mix(in srgb, var(--mint) 16%, var(--surface)); color: var(--mint-ink); }
+.super-settings .setting-row { min-height: 50px; padding: 9px 0; }
+.super-settings .setting-copy p { display: none; }
+.super-settings .setting-copy strong { font-size: 12px; }
+.super-settings .data-action-hint { font-size: 10px; }
+.super-settings .data-note { padding-top: 8px; font-size: 10px; }
+.super-settings .official-hub-field span { font-size: 10px; color: var(--text-3); }
+.super-settings .official-hub-body { gap: 9px; }
+.super-settings .official-hub-actions { flex-wrap: wrap; }
+.super-settings .hub-helper { margin: 2px 0 0; font-size: 10px; color: var(--text-3); }
+.super-settings .backup-policy { margin-left: auto; font-size: 10px; color: var(--text-3); }
+.super-settings .backup-foot { margin: 10px 0 0; font-size: 10px; color: var(--text-3); }
+.super-settings .backup-list { max-height: 440px; overflow: auto; }
+.super-settings .backup-item { padding: 10px 4px; }
+.super-settings .backup-copy code { display: none; }
+.super-settings .backup-copy p { font-size: 10px; }
+.super-settings .backup-title-row b { font-size: 12px; }
+.super-settings .backups-empty p { font-size: 10px; }
+.super-settings .about-grid { gap: 8px; }
+.super-settings .about-grid small { font-size: 9px; }
+.super-settings .about-grid b { font-size: 11px; }
+.super-settings .about-wide { grid-column: 1 / -1; }
+.super-settings .about-wide code { word-break: break-all; font-size: 10px; }
+.super-settings .about-line { margin: 12px 0 0; font-size: 10px; color: var(--text-3); }
+@media (min-width: 1050px) { .super-settings .settings-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

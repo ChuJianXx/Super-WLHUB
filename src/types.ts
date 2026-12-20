@@ -155,6 +155,7 @@ export interface DeviceInfo {
   uiFolder: string;
   capabilities: ModelCapabilities;
   connected: boolean;
+  sleeping: boolean;
   connectionLabel: string;
   firmware: string;
   batteryPercent: number | null;
