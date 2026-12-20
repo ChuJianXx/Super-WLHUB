@@ -154,6 +154,11 @@ fn cmd_pair_huan_receiver(state: HubState<'_>, device_id: Option<String>) -> Res
 }
 
 #[tauri::command]
+fn cmd_restore_receiver_images_from_latest_export(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
+    state.restore_receiver_images_from_latest_export(device_id.as_deref())
+}
+
+#[tauri::command]
 fn cmd_select_device(state: HubState<'_>, id: String) -> Result<LiveState, String> {
     state.select_device(&id)
 }
@@ -394,6 +399,7 @@ pub fn run() {
             cmd_export_receiver_images,
             cmd_replace_receiver_main_image,
             cmd_pair_huan_receiver,
+            cmd_restore_receiver_images_from_latest_export,
             cmd_select_device,
             cmd_upsert_scene,
             cmd_delete_scene,

@@ -196,6 +196,7 @@
 - 阶段 3P（v0.17.1，双图同会话恢复）：program_receiver_images_raw 定位一次、逐张上传/排空、最后完成一次；真机两图 10,505 包 24.5s 原位重写，#1/#2 回读逐字节一致、数量2。setDeleteUsrImage 单次/带忙重试/先定位三种探测均未删除当前固件图片；清空未开放，图片完整。报告：[V3_PHASE3P_REPORT.md](V3_PHASE3P_REPORT.md)。
 - 阶段 3Q（清空取证，不改版本）：清空命令应答成功 payload=[02]，完成状态 payload=[BE]，LCD/MIC 均 true；之后元数据仍2张，主图259200字节与原始备份逐字节一致，确认当前固件未擦除；未接入UI，未盲试更多写入。报告：[V3_PHASE3Q_REPORT.md](V3_PHASE3Q_REPORT.md)。
 - 阶段 3R（v0.18.0，宏修饰键）：官方 bC 编码 opcode9/10 + 8 个修饰键掩码；Rust/TS/mock/UI 支持按下/松开修饰键，含 Ctrl+C 组合；真机空槽写入 `09 01 02 06 03 06 0A 01` 回读一致并清理；Rust64、Playwright87通过。报告：[V3_PHASE3R_REPORT.md](V3_PHASE3R_REPORT.md)。
+- 阶段 3S（v0.19.0，全图备份恢复）：服务查找最近export原始备份→校验两图大小→保存当前两图pre-restore备份→同会话重写两图→逐张回读；失败尝试写回原图。真机服务级导出→恢复全部通过，两前备份文件存在；UI按钮+mock；Rust64、Playwright88通过。报告：[V3_PHASE3S_REPORT.md](V3_PHASE3S_REPORT.md)。
 
 ### 后续（进行中）
 

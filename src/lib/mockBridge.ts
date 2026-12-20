@@ -691,7 +691,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.18.0-mock",
+    appVersion: "0.19.0-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1003,7 +1003,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.18.0-mock",
+      appVersion: "0.19.0-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],
@@ -1234,6 +1234,12 @@ function handleCommand(cmd: string, args: Record<string, any>): unknown {
       if (dev.modelKey !== "huan") throw new Error("RF 自动配对当前只对幻 HUAN 8K 开放；其他型号请自行适配");
       log("settings", "已执行 HUAN 8K 接收器 RF 配对流程（演示）", "按官方顺序写入 RF 地址与 VID/PID 并切换接收器类型");
       return "已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态";
+    }
+    case "cmd_restore_receiver_images_from_latest_export": {
+      const dev = deviceById(args.deviceId);
+      if (dev.modelKey !== "huan") throw new Error("全图备份恢复当前只对真实 HUAN 8K 开放");
+      log("settings", "已从导出备份恢复全部接收器图片并逐张回读（演示）", "来源 export-demo · 恢复前原图备份 pre-restore-demo");
+      return "已恢复并回读验证 2 张图片；恢复前原图备份：D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-restore-demo";
     }
     case "cmd_upsert_scene": {
       const scenes = upsertScene(args.scene as SceneRule);

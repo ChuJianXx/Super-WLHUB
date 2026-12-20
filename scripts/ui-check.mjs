@@ -339,6 +339,9 @@ await step("settings", async () => {
   await page.locator(".receiver-export-btn").click();
   await page.waitForTimeout(750);
   check("接收器图片只读导出返回 raw 与类型1 PNG 预览路径", (await page.locator(".receiver-export-result").first().locator("span").count()) === 2 && (await page.locator(".receiver-export-result").first().innerText()).includes("image-1-1.raw") && (await page.locator(".receiver-export-result").first().innerText()).includes("image-1-1.png") && ((await page.locator(".toast").allInnerTexts()).join(" ").includes("已只读导出接收器图片 2 张")), (await page.locator(".receiver-export-result").first().innerText()).replace(/\n/g, " | "));
+  await page.locator("button", { hasText: "从最近导出恢复全部" }).click();
+  await page.waitForTimeout(850);
+  check("HUAN 设置页可从最近导出恢复全部图片并显示恢复前备份（演示）", ((await page.locator(".toast").allInnerTexts()).join(" ").includes("已恢复并回读验证 2 张图片")), (await page.locator(".toast").allInnerTexts()).join(" | "));
   await page.locator('input[aria-label="选择用于替换主图的 PNG 文件"]').setInputFiles({ name: "main.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0]) });
   await page.waitForTimeout(900);
   check("接收器主图 PNG 替换返回备份路径与回读确认", (await page.locator(".receiver-image-list").innerText()).includes("pre-write-demo") && ((await page.locator(".toast").allInnerTexts()).join(" ").includes("主图已写入并整包回读一致")), (await page.locator(".receiver-image-list").innerText()).replace(/\n/g, " | "));

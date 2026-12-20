@@ -2369,6 +2369,58 @@ impl HubService {
         Ok("已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态".into())
     }
 
+    /// Restore all stored receiver images from the most recent raw export folder.
+    /// Saves current images first, programs in one official session, reads every
+    /// image back, and attempts rollback if any byte differs.
+    pub fn restore_receiver_images_from_latest_export(&self, device_id: Option<&str>) -> Result<String, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state || record.model_key != "huan" { return Err("全图备份恢复当前只对真实 HUAN 8K 开放".into()); }
+        if record.demo { return Err("演示模式不执行真实 LCD 写入".into()); }
+        let root = PathBuf::from(self.data_dir()).join("receiver-images");
+        let latest = std::fs::read_dir(&root).map_err(|err| format!("读取导出目录失败：{err}"))?
+            .filter_map(|entry| entry.ok().map(|item| item.path()))
+            .filter(|path| path.is_dir() && path.file_name().and_then(|name| name.to_str()).map(|name| name.starts_with("export-")).unwrap_or(false))
+            .filter(|path| path.join("image-1-1.raw").is_file() && path.join("image-2-4.raw").is_file())
+            .max().ok_or_else(|| "没有找到包含主图与第二张图的导出备份，请先点击“导出原始备份”".to_string())?;
+        let raw1 = std::fs::read(latest.join("image-1-1.raw")).map_err(|err| format!("读取主图备份失败：{err}"))?;
+        let raw2 = std::fs::read(latest.join("image-2-4.raw")).map_err(|err| format!("读取第二张图备份失败：{err}"))?;
+        if raw1.len() != 259200 || raw2.len() != 76872 { return Err("导出备份尺寸不是已确认的 259200 / 76872 字节，已停止".into()); }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let current = link.read_receiver_images().map_err(|err| format!("读取当前图片清单失败：{err}"))?;
+        let mut old_images = Vec::new();
+        let folder = root.join(format!("pre-restore-{}", now_iso().replace([':', '.', 'T', 'Z'], "-")));
+        std::fs::create_dir_all(&folder).map_err(|err| format!("创建恢复前备份目录失败：{err}"))?;
+        for image in &current {
+            let (_, raw) = link.read_receiver_image(image.index).map_err(|err| format!("备份当前图片 {} 失败：{err}", image.index))?;
+            std::fs::write(folder.join(format!("image-{}-{}-before.raw", image.index, image.kind)), &raw).map_err(|err| format!("保存当前图片失败：{err}"))?;
+            old_images.push((image.width, image.height, image.kind, raw));
+        }
+        let new_images = vec![(360u16, 360u16, 1u8, raw1), (224, 224, 4, raw2)];
+        if let Err(err) = link.program_receiver_images_raw(&new_images) {
+            let restored = link.program_receiver_images_raw(&old_images).is_ok();
+            return Err(format!("全图恢复写入失败：{err}；{}；原图备份 {}", if restored { "已尝试写回原图" } else { "写回原图未确认" }, folder.display()));
+        }
+        sleep(Duration::from_millis(800));
+        let after_meta = link.read_receiver_images().map_err(|err| format!("恢复后读取清单失败：{err}"))?;
+        let mut verified = after_meta.len() == new_images.len();
+        for (index, (_, _, kind, expected)) in new_images.iter().enumerate() {
+            match link.read_receiver_image((index + 1) as u8) {
+                Ok((_, actual)) if actual == *expected && index < 8 => {}
+                _ => { verified = false; break; }
+            }
+            let _ = kind;
+        }
+        if !verified {
+            let restored = link.program_receiver_images_raw(&old_images).is_ok();
+            return Err(format!("全图恢复回读不一致；{}；原图备份 {}", if restored { "已尝试写回原图" } else { "写回原图未确认" }, folder.display()));
+        }
+        log_event(&self.store, "settings", format!("已从导出备份恢复全部接收器图片并逐张回读（{}）", record.display_name), format!("来源 {} · 恢复前原图备份 {}", latest.display(), folder.display()), None, None, "manual");
+        Ok(format!("已恢复并回读验证 2 张图片；恢复前原图备份：{}", folder.display()))
+    }
+
     pub fn restore_backup(&self, id: &str) -> Result<LiveState, String> {
         let backup = self.store.read_backup(id)?;
         let settings = self.store.settings();
