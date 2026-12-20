@@ -347,6 +347,15 @@ await step("settings", async () => {
   check("接收器主图 PNG 替换返回备份路径与回读确认", (await page.locator(".receiver-image-list").innerText()).includes("pre-write-demo") && ((await page.locator(".toast").allInnerTexts()).join(" ").includes("主图已写入并整包回读一致")), (await page.locator(".receiver-image-list").innerText()).replace(/\n/g, " | "));
   const pairButton = page.locator("button", { hasText: "RF 配对（实验暂停）" });
   check("HUAN 设置页已暂停实验性 RF 配对入口", (await pairButton.count()) === 1 && (await pairButton.isDisabled()));
+  await page.locator("button", { hasText: "清除表情关联（逻辑）" }).click();
+  await page.waitForSelector(".modal-card");
+  const logicalClearDialog = await page.locator(".modal-card").innerText();
+  check("逻辑清除先显示确认框并明确不擦除原始槽", logicalClearDialog.includes("清除主/随机表情关联") && logicalClearDialog.includes("cmd0x09 data[02]") && logicalClearDialog.includes("不会擦除已存原始图片槽") && logicalClearDialog.includes("不能用于清除隐私数据或释放存储"), logicalClearDialog.replace(/\n/g, " | "));
+  await page.locator(".modal-foot .btn", { hasText: "清除表情关联" }).click();
+  await page.waitForTimeout(750);
+  const logicalClearResult = await page.locator(".receiver-image-list").innerText();
+  check("逻辑清除返回官方回显并提示原始槽仍保留", ((await page.locator(".toast").allInnerTexts()).join(" ").includes("已清除主/随机表情关联") && logicalClearResult.includes("接收器回显 [02]") && logicalClearResult.includes("原始图片槽未被擦除")), logicalClearResult.replace(/\n/g, " | "));
+  check("逻辑清除后原始图片元数据仍显示 2 张", (await page.locator(".receiver-image-item").count()) === 2);
   await lcdSwitch.click();
   await page.waitForTimeout(650);
   check("接收器 LCD 状态可关闭并回读且不影响麦克风", (await lcdSwitch.getAttribute("aria-checked")) === "false" && (await micSwitch.getAttribute("aria-checked")) === "true" && (await page.locator(".toast").allInnerTexts()).join(" ").includes("接收器 LCD 状态"), (await page.locator(".toast").allInnerTexts()).join(" | "));

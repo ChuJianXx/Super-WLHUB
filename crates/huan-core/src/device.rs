@@ -551,18 +551,23 @@ impl HuanHid {
         Ok(total)
     }
 
-    /// Official setDeleteUsrImage: clears ALL user LCD images (no per-index form).
-    /// Callers must have verified restorable backups of every stored image.
-    pub fn clear_receiver_images(&mut self) -> Result<(), DeviceError> {
+    /// Official setDeleteUsrImage with data [02]. On firmware 0.1.1.4 this
+    /// clears the active main/random expression selection reported by the
+    /// official HUB; it does not erase the stored raw image slots. Captured
+    /// official HUB trace sends only this command (no preceding locate) and
+    /// expects echo payload [02].
+    pub fn clear_receiver_image_expressions(&mut self) -> Result<u8, DeviceError> {
         if self.connection() != "receiver" {
-            return Err(DeviceError::InvalidData("仅接收器通道可清空 LCD 图片".into()));
+            return Err(DeviceError::InvalidData("仅接收器通道可清除主/随机表情关联".into()));
         }
-        // Official setDeleteUsrImage uses retrySetGetWithDelay(..., 30); the
-        // receiver may answer busy for a while before accepting the clear.
-        // Enter the LCD image workspace first (same locate command as upload).
-        self.send_receiver_image_command(0x04, &[2], 1, COMMON_DELAY.as_millis() as u64)?;
-        self.exchange_with_type_len(5, 0x09, &[2], 0, 30, Some(1))?;
-        Ok(())
+        // Official uses retrySetGetWithDelay(..., 30) with declared length 1.
+        let echo = self.exchange_with_type_len(5, 0x09, &[2], 0, 30, Some(1))?;
+        match echo.as_slice() {
+            [0x02] => Ok(0x02),
+            other => Err(DeviceError::InvalidData(format!(
+                "接收器逻辑清除回显异常：期望 [02]，实际 {other:02X?}"
+            ))),
+        }
     }
 
     /// Some HUAN read commands echo the requested total size in byte [3] while

@@ -691,7 +691,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.20.1-mock",
+    appVersion: "0.21.0-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1003,7 +1003,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.20.1-mock",
+      appVersion: "0.21.0-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],
@@ -1240,6 +1240,12 @@ function handleCommand(cmd: string, args: Record<string, any>): unknown {
       if (dev.modelKey !== "huan") throw new Error("全图备份恢复当前只对真实 HUAN 8K 开放");
       log("settings", "已从导出备份恢复全部接收器图片并逐张回读（演示）", "来源 export-demo · 恢复前原图备份 pre-restore-demo");
       return "已恢复并回读验证 2 张图片；恢复前原图备份：D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-restore-demo";
+    }
+    case "cmd_clear_receiver_image_expressions": {
+      const dev = deviceById(args.deviceId);
+      if (dev.modelKey !== "huan") throw new Error("主/随机表情逻辑清除当前只对幻 HUAN 8K 开放");
+      log("settings", "已清除主/随机表情关联（演示 · 官方逻辑删除）", "发送官方 cmd0x09 data[02] 并回显 [02] · 原始图片槽仍保留，不模拟物理擦除");
+      return "已清除主/随机表情关联（官方逻辑删除）；接收器回显 [02]。原始图片槽未被擦除，仍可导出。";
     }
     case "cmd_upsert_scene": {
       const scenes = upsertScene(args.scene as SceneRule);

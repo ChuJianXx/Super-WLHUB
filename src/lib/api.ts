@@ -67,6 +67,7 @@ export const api = {
   replaceReceiverMainImage: (png: number[], deviceId?: string | null) => call<ReceiverImageWriteResult>("cmd_replace_receiver_main_image", { deviceId: deviceId ?? null, png }),
   pairHuanReceiver: (deviceId?: string | null) => call<string>("cmd_pair_huan_receiver", { deviceId: deviceId ?? null }),
   restoreReceiverImagesFromLatestExport: (deviceId?: string | null) => call<string>("cmd_restore_receiver_images_from_latest_export", { deviceId: deviceId ?? null }),
+  clearReceiverImageExpressions: (deviceId?: string | null) => call<string>("cmd_clear_receiver_image_expressions", { deviceId: deviceId ?? null }),
   selectDevice: (id: string) => call<LiveState>("cmd_select_device", { id }),
   upsertScene: (scene: SceneRule) => call<SceneRule[]>("cmd_upsert_scene", { scene }),
   deleteScene: (id: string) => call<SceneRule[]>("cmd_delete_scene", { id }),

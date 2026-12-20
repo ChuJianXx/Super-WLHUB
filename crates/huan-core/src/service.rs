@@ -2372,6 +2372,36 @@ impl HubService {
         Ok("已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态".into())
     }
 
+    /// Official logical delete of the active main/random expression selection.
+    /// Firmware 0.1.1.4 echoes [02] but keeps both stored raw image slots intact;
+    /// this method intentionally does not claim a physical erase or rewrite them.
+    pub fn clear_receiver_image_expressions(&self, device_id: Option<&str>) -> Result<String, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state || record.model_key != "huan" {
+            return Err("主/随机表情逻辑清除当前只对幻 HUAN 8K 开放".into());
+        }
+        if record.demo {
+            return Err("演示模式不执行真实接收器清除命令".into());
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let echo = link.clear_receiver_image_expressions()
+            .map_err(|err| format!("清除主/随机表情关联失败：{err}"))?;
+        log_event(
+            &self.store,
+            "settings",
+            format!("已清除主/随机表情关联（{} · 官方逻辑删除）", record.display_name),
+            format!("官方 cmd0x09 data[02] 回显 [{echo:02X}] · 未擦除原始图片槽，设备原图仍可只读导出"),
+            None,
+            None,
+            "manual",
+        );
+        Ok("已清除主/随机表情关联（官方逻辑删除）；接收器回显 [02]。原始图片槽未被擦除，仍可导出。".into())
+    }
+
     /// Restore all stored receiver images from the most recent raw export folder.
     /// Saves current images first, programs in one official session, reads every
     /// image back, and attempts rollback if any byte differs.

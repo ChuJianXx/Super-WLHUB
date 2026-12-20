@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "checks": 88,
-  "passed": 88,
+  "checks": 90,
+  "passed": 90,
   "failedChecks": [],
   "details": [
     {
@@ -372,7 +372,7 @@
     {
       "name": "接收器已存 LCD 图片元数据只读展示",
       "ok": true,
-      "detail": "已存 LCD 图片元数据 · 2 张\n原图可备份；主图可替换并回读验证\n导出原始备份\n替换主图 PNG\n从最近导出恢复全部\nRF 配对（双有线）\n#1 · 360×360 · 253.1 KB · 类型 1\n#2 · 224×224 · 75.1 KB · 类型 4"
+      "detail": "已存 LCD 图片元数据 · 2 张\n原图可备份；主图可替换并回读验证\n导出原始备份\n替换主图 PNG\n从最近导出恢复全部\n清除表情关联（逻辑）\nRF 配对（实验暂停）\n#1 · 360×360 · 253.1 KB · 类型 1\n#2 · 224×224 · 75.1 KB · 类型 4"
     },
     {
       "name": "接收器图片只读导出返回 raw 与类型1 PNG 预览路径",
@@ -387,22 +387,32 @@
     {
       "name": "接收器主图 PNG 替换返回备份路径与回读确认",
       "ok": true,
-      "detail": "已存 LCD 图片元数据 · 2 张 | 原图可备份；主图可替换并回读验证 | 导出原始备份 | 替换主图 PNG | 从最近导出恢复全部 | RF 配对（双有线） | #1 · 360×360 · 253.1 KB · 类型 1 | #2 · 224×224 · 75.1 KB · 类型 4 | 已导出 #1 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.raw；PNG 预览 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.png | 已导出 #2 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-2-4.raw | 主图写入回读一致：360×360 · 253.1 KB · 原主图备份 → D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-write-demo\\image-1-1-before.raw"
+      "detail": "已存 LCD 图片元数据 · 2 张 | 原图可备份；主图可替换并回读验证 | 导出原始备份 | 替换主图 PNG | 从最近导出恢复全部 | 清除表情关联（逻辑） | RF 配对（实验暂停） | #1 · 360×360 · 253.1 KB · 类型 1 | #2 · 224×224 · 75.1 KB · 类型 4 | 已导出 #1 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.raw；PNG 预览 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.png | 已导出 #2 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-2-4.raw | 主图写入回读一致：360×360 · 253.1 KB · 原主图备份 → D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-write-demo\\image-1-1-before.raw"
     },
     {
-      "name": "HUAN 8K 设置页提供双有线 RF 配对入口",
+      "name": "HUAN 设置页已暂停实验性 RF 配对入口",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "HUAN RF 配对流程（演示）返回完成提示",
+      "name": "逻辑清除先显示确认框并明确不擦除原始槽",
       "ok": true,
-      "detail": "已只读导出接收器图片 2 张到本地原始备份 | 已恢复并回读验证 2 张图片；恢复前原图备份：D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-restore-demo | 主图已写入并整包回读一致；原主图已备份 | 已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态"
+      "detail": "清除主/随机表情关联 |  | 将发送官方 cmd0x09 data[02]，清除接收器当前的主表情/随机表情激活状态。此操作为官方逻辑删除：固件不会擦除已存原始图片槽，原始图片仍可被本程序读取和导出，不能用于清除隐私数据或释放存储。是否继续？ |  | 取消 | 清除表情关联"
+    },
+    {
+      "name": "逻辑清除返回官方回显并提示原始槽仍保留",
+      "ok": true,
+      "detail": "已存 LCD 图片元数据 · 2 张 | 原图可备份；主图可替换并回读验证 | 导出原始备份 | 替换主图 PNG | 从最近导出恢复全部 | 清除表情关联（逻辑） | RF 配对（实验暂停） | #1 · 360×360 · 253.1 KB · 类型 1 | #2 · 224×224 · 75.1 KB · 类型 4 | 已导出 #1 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.raw；PNG 预览 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-1-1.png | 已导出 #2 → D:\\HUAN-HUB-Local-Data\\receiver-images\\export-demo\\image-2-4.raw | 主图写入回读一致：360×360 · 253.1 KB · 原主图备份 → D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-write-demo\\image-1-1-before.raw | 已清除主/随机表情关联（官方逻辑删除）；接收器回显 [02]。原始图片槽未被擦除，仍可导出。"
+    },
+    {
+      "name": "逻辑清除后原始图片元数据仍显示 2 张",
+      "ok": true,
+      "detail": ""
     },
     {
       "name": "接收器 LCD 状态可关闭并回读且不影响麦克风",
       "ok": true,
-      "detail": "已恢复并回读验证 2 张图片；恢复前原图备份：D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-restore-demo | 主图已写入并整包回读一致；原主图已备份 | 已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态 | 已关闭接收器 LCD 状态并通过回读确认"
+      "detail": "已恢复并回读验证 2 张图片；恢复前原图备份：D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-restore-demo | 主图已写入并整包回读一致；原主图已备份 | 已清除主/随机表情关联（官方逻辑删除）；接收器回显 [02]。原始图片槽未被擦除，仍可导出。 | 已关闭接收器 LCD 状态并通过回读确认"
     },
     {
       "name": "接收器 LCD 状态可恢复开启",
@@ -447,5 +457,5 @@
   ],
   "consoleErrors": [],
   "screenshots": "D:\\DeepSeek\\逆向分析类\\huan-local-hub\\screenshots",
-  "checkedAt": "2026-12-20T15:10:25.467Z"
+  "checkedAt": "2026-12-20T16:20:40.973Z"
 }

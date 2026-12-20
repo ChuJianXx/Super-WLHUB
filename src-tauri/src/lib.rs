@@ -159,6 +159,11 @@ fn cmd_restore_receiver_images_from_latest_export(state: HubState<'_>, device_id
 }
 
 #[tauri::command]
+fn cmd_clear_receiver_image_expressions(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
+    state.clear_receiver_image_expressions(device_id.as_deref())
+}
+
+#[tauri::command]
 fn cmd_select_device(state: HubState<'_>, id: String) -> Result<LiveState, String> {
     state.select_device(&id)
 }
@@ -400,6 +405,7 @@ pub fn run() {
             cmd_replace_receiver_main_image,
             cmd_pair_huan_receiver,
             cmd_restore_receiver_images_from_latest_export,
+            cmd_clear_receiver_image_expressions,
             cmd_select_device,
             cmd_upsert_scene,
             cmd_delete_scene,

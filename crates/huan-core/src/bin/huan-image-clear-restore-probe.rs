@@ -1,5 +1,7 @@
-//! Controlled real-device test: clear all user images, then restore both from
-//! verified raw backups in one official multi-image session and compare bytes.
+//! Controlled real-device check of official logical clear semantics: cmd0x09
+//! data [02] must echo [02] and, on firmware 0.1.1.4, preserve both raw image
+//! slots byte-for-byte. If a future firmware really erases them, restore both
+//! verified backups in one official multi-image session.
 use huan_core::device::HuanHid;
 use std::time::Instant;
 
@@ -9,10 +11,22 @@ fn main() {
     let mut link = match HuanHid::open_best() { Ok(link) => link, Err(err) => { eprintln!("open: {err}"); std::process::exit(1); } };
     println!("before meta={:?}", link.read_receiver_images().unwrap_or_else(|err| { eprintln!("list before: {err}"); std::process::exit(1); }));
     let started = Instant::now();
-    if let Err(err) = link.clear_receiver_images() { eprintln!("clear failed: {err}"); std::process::exit(1); }
+    let echo = match link.clear_receiver_image_expressions() {
+        Ok(echo) => echo,
+        Err(err) => { eprintln!("logical clear failed: {err}"); std::process::exit(1); }
+    };
+    println!("official cmd0x09 data=[02] echo=[{echo:02X}] elapsed={:.1}s", started.elapsed().as_secs_f64());
     std::thread::sleep(std::time::Duration::from_millis(800));
-    let cleared = link.read_receiver_images().unwrap_or_else(|err| { eprintln!("list cleared: {err}"); std::process::exit(1); });
-    println!("after clear count={} meta={:?} elapsed={:.1}s", cleared.len(), cleared, started.elapsed().as_secs_f64());
+    let persisted = link.read_receiver_images().unwrap_or_else(|err| { eprintln!("list after clear: {err}"); std::process::exit(1); });
+    let (_, got1_now) = link.read_receiver_image(1).unwrap_or_else(|err| { eprintln!("read1 after clear: {err}"); std::process::exit(1); });
+    let (_, got2_now) = link.read_receiver_image(2).unwrap_or_else(|err| { eprintln!("read2 after clear: {err}"); std::process::exit(1); });
+    let raw_preserved = persisted.len() == 2 && got1_now == raw1 && got2_now == raw2;
+    println!("after logical clear count={} meta={:?} raw_slots_preserved={raw_preserved}", persisted.len(), persisted);
+    if raw_preserved {
+        println!("OFFICIAL LOGICAL CLEAR PROBE PASSED: echo=[02], stored raw image bytes unchanged");
+        return;
+    }
+    println!("stored raw slots changed after cmd0x09; restoring both verified backups");
     let restore_started = Instant::now();
     match link.program_receiver_images_raw(&[(360, 360, 1, raw1.clone()), (224, 224, 4, raw2.clone())]) {
         Ok(packets) => println!("restore programmed packets={packets} elapsed={:.1}s", restore_started.elapsed().as_secs_f64()),
@@ -23,6 +37,6 @@ fn main() {
     let (_, got1) = link.read_receiver_image(1).unwrap_or_else(|err| { eprintln!("read1: {err}"); std::process::exit(1); });
     let (_, got2) = link.read_receiver_image(2).unwrap_or_else(|err| { eprintln!("read2: {err}"); std::process::exit(1); });
     println!("after restore count={} meta={:?} image1_same={} image2_same={}", after.len(), after, got1 == raw1, got2 == raw2);
-    if cleared.len() != 0 || after.len() != 2 || got1 != raw1 || got2 != raw2 { eprintln!("CLEAR/RESTORE CHECK FAILED"); std::process::exit(1); }
-    println!("CLEAR AND RESTORE PROBE PASSED");
+    if after.len() != 2 || got1 != raw1 || got2 != raw2 { eprintln!("RESTORE AFTER CLEAR CHECK FAILED"); std::process::exit(1); }
+    println!("RAW SLOTS CHANGED AND RESTORED PROBE PASSED");
 }

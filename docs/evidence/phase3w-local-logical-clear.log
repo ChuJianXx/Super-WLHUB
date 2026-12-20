@@ -1,0 +1,19 @@
+﻿HUAN HUB Local v0.21.0 real-device logical clear verification
+Device: wireless receiver A863, mouse/receiver firmware 0.1.1.4
+
+before meta=[ReceiverImageInfo { index: 1, size: 259200, width: 360, height: 360, kind: 1 }, ReceiverImageInfo { index: 2, size: 76872, width: 224, height: 224, kind: 4 }]
+official cmd0x09 data=[02] echo=[02] elapsed=0.0s
+after logical clear count=2 meta=[ReceiverImageInfo { index: 1, size: 259200, width: 360, height: 360, kind: 1 }, ReceiverImageInfo { index: 2, size: 76872, width: 224, height: 224, kind: 4 }] raw_slots_preserved=true
+OFFICIAL LOGICAL CLEAR PROBE PASSED: echo=[02], stored raw image bytes unchanged
+
+Wire capture: D:\huan-build\local-logical-clear-trace.pcap
+size=
+2497892
+ sha256=
+8d3127908285f8063df8ec58f1be757aa9b5320d2bfad52c85b9755d6de2aefc
+
+Frame 75 SET_REPORT data_fragment: 00000001050902000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+Frame 78 GET_REPORT HID Data: a1000001050902000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+No rt00/group05/cmd04 precedes frame 75; the only read before it was cmd88 image-data retrieval.
+After logical clear, read-only getImageInfo HID Data: a1000001050702ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+OBSERVED: cmd09 data[02] echoed [02]; active expression info became FF; stored raw slots still count 2 and both raw byte arrays equal backups.
