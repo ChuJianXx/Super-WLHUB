@@ -200,23 +200,41 @@ impl HuanHid {
         Err(DeviceError::Unavailable("配对重启后尚未重新发现 HUAN 8K 接收器".into()))
     }
 
-    /// Read-only firmware handshake used to wait until the receiver has rebooted.
-    pub fn is_receiver_ready(&mut self) -> bool {
-        self.exchange_with_type(0, 0x81, &[], 0, 1)
-            .ok()
-            .and_then(|data| parse_handshake(&data).ok())
-            .map(|handshake| handshake.device_pid == PID_RECEIVER)
-            .unwrap_or(false)
+    /// Official `getFirmwareVersionDeviceID(t)`: report type / declared length
+    /// 16 / group 0 / cmd 0x81. Unlike the ordinary handshake (declared length
+    /// 0), the pairing reboot states must be polled with their own report type.
+    /// Official pairing waits for type 1 after c0(1), then type 0 after c0(0).
+    pub fn read_pairing_firmware_version(&mut self, report_type: u8) -> Result<String, DeviceError> {
+        let packet = build_pairing_firmware_probe(report_type)?;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        self.device.send_feature_report(&tx)?;
+        sleep(Duration::from_millis(100));
+        let mut rx = [0u8; HID_BUFFER_LEN];
+        let read = self.device.get_feature_report(&mut rx)?;
+        let response = parse_response(&rx[..read], 0, 0x81)?;
+        let handshake = parse_handshake(&response.data)?;
+        if handshake.firmware == "0.0.0.0" {
+            Err(DeviceError::InvalidData("配对重启后的固件版本仍为 0.0.0.0".into()))
+        } else {
+            Ok(handshake.firmware)
+        }
     }
 
-    pub fn wait_receiver_ready() -> Result<Self, DeviceError> {
+    /// Bounded 100 x 50 ms reopen/firmware poll for a specific pairing reboot
+    /// state. Returns the ready handle so the caller can send the next command.
+    pub fn wait_receiver_firmware_ready(report_type: u8) -> Result<Self, DeviceError> {
         for _ in 0..100 {
             if let Ok(mut receiver) = Self::open_receiver_standalone() {
-                if receiver.is_receiver_ready() { return Ok(receiver); }
+                if receiver.read_pairing_firmware_version(report_type).is_ok() {
+                    return Ok(receiver);
+                }
             }
             sleep(Duration::from_millis(50));
         }
-        Err(DeviceError::Unavailable("配对重启后接收器固件握手超时".into()))
+        Err(DeviceError::Unavailable(format!(
+            "配对重启后接收器 report type {report_type} 固件就绪轮询超时"
+        )))
     }
 
     /// Official getRFAddr (report type 1, group 0, cmd 0x8A).
@@ -1430,6 +1448,15 @@ fn warn_into(warnings: &mut Vec<String>, id: u8, field: &str, err: DeviceError) 
     ));
 }
 
+/// Official pairing-only firmware probe frame. Report type selects the reboot
+/// phase (1 while entering pairing, 0 after requesting normal operation).
+fn build_pairing_firmware_probe(report_type: u8) -> Result<[u8; 64], ProtocolError> {
+    let mut packet = build_request(0, 0x81, &[])?;
+    packet[2] = report_type;
+    packet[3] = 16;
+    Ok(packet)
+}
+
 fn parse_handshake(data: &[u8]) -> Result<Handshake, DeviceError> {
     if data.len() < 6 {
         return Err(DeviceError::InvalidData(format!(
@@ -1589,6 +1616,15 @@ pub fn wheel_from_raw(raw_effect: Vec<u8>, brightness: u8) -> WheelLighting {
 mod tests {
     use super::*;
     use crate::models::{decode_macro_steps, encode_macro_steps, ButtonAction, MacroMouseButton, MacroStep};
+
+    #[test]
+    fn official_pairing_firmware_probes_use_phase_report_type_and_16_byte_declared_length() {
+        for report_type in [0u8, 1] {
+            let packet = build_pairing_firmware_probe(report_type).unwrap();
+            assert_eq!(&packet[..6], &[0, 0, report_type, 16, 0, 0x81]);
+            assert!(packet[6..].iter().all(|byte| *byte == 0));
+        }
+    }
 
     #[test]
     fn parses_real_receiver_dpi_payload() {

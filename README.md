@@ -4,6 +4,8 @@
 
 > 当前逐项验证状态见 [HUAN 官方功能完成度矩阵](docs/HUAN_COMPLETION_MATRIX.md)。
 
+> v0.21.1：RF 配对重启等待探针按官方 1.0.43 源码修正为第一阶段 `report type 1 / 声明长度 16 / cmd0x81`、第二阶段 `report type 0 / 声明长度 16 / cmd0x81`，超时时先尽力发送 `c0(0)` 退出配对状态。自动配对仍默认暂停，等待双有线实机抓包验证；详见 [配对协议审计](docs/V3_PHASE3X_PAIRING_PROTOCOL_AUDIT.md)。
+
 > v0.21.0：设置页新增 **“清除表情关联（逻辑）”**。只发送官方抓包确认的 `cmd0x09 data[02]`，校验回显 `[02]`，并明确提示：固件 `0.1.1.4` 只清除主/随机表情的激活状态，不擦除原始图片槽。真机探针、USBPcap trace、Rust 64 项与 UI 90 项回归均通过，详见 [v3W 报告](docs/V3_PHASE3W_LOGICAL_CLEAR.md)。
 
 > v0.20.1：无线连接同时读取鼠标与接收器固件（均 0.1.1.4）。RF 配对写入实测后接收器出现约每分钟周期断连，官方重配对未清除、接收器恢复默认后正常；实验性配对已默认暂停并禁用 UI 入口，详见 [事件更正](docs/V3_PHASE3U_FIRMWARE_INCIDENT.md)。

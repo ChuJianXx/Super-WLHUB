@@ -2344,6 +2344,7 @@ impl HubService {
         let _hid_guard = self.hid_lock.lock().unwrap();
         let (mut mouse, mut receiver) = HuanHid::open_for_pairing().map_err(|err| err.to_string())?;
         let address = mouse.get_rf_addr().map_err(|err| format!("读取鼠标 RF 地址失败：{err}"))?;
+        sleep(Duration::from_millis(50));
         receiver.get_rf_addr().map_err(|err| format!("读取接收器原 RF 地址失败：{err}"))?;
         sleep(Duration::from_millis(50));
         receiver.set_rf_addr(address).map_err(|err| format!("写入接收器 RF 地址失败：{err}"))?;
@@ -2354,17 +2355,35 @@ impl HubService {
         receiver.default_device_4_7_02_c0(1).map_err(|err| format!("接收器进入配对状态失败：{err}"))?;
         drop(receiver);
         sleep(Duration::from_millis(2000));
-        let mut receiver = HuanHid::wait_receiver_ready().map_err(|err| format!("等待接收器配对重启后重新枚举失败：{err}"))?;
+        // Official pairing polls getFirmwareVersionDeviceID(1) with report type
+        // 1, declared length 16. The previous implementation used the normal
+        // type-0/length-0 handshake here, which could report ready too early.
+        let mut receiver = match HuanHid::wait_receiver_firmware_ready(1) {
+            Ok(receiver) => receiver,
+            Err(wait_err) => {
+                // Official still sends c0(0) after its bounded wait. Never leave
+                // a receiver sitting in pairing state after a local timeout.
+                let cleanup = HuanHid::open_receiver_standalone()
+                    .and_then(|mut link| link.default_device_4_7_02_c0(0));
+                return Err(format!(
+                    "等待接收器进入配对重启阶段超时：{wait_err}；{}",
+                    if cleanup.is_ok() { "已尽力发送 c0(0) 退出配对状态，未切换鼠标类型" } else { "发送 c0(0) 退出配对状态也未确认，请使用官方 HUB 恢复接收器默认" }
+                ));
+            }
+        };
         receiver.default_device_4_7_02_c0(0).map_err(|err| format!("接收器退出配对状态失败：{err}"))?;
         drop(receiver);
         sleep(Duration::from_millis(2000));
-        let _receiver = HuanHid::wait_receiver_ready().map_err(|err| format!("等待接收器退出配对状态后重新枚举失败：{err}"))?;
+        // Official second wait polls getFirmwareVersionDeviceID(0), still with
+        // declared length 16. Only after normal-operation firmware answers may
+        // the mouse be switched to the 8K receiver type.
+        let _receiver = HuanHid::wait_receiver_firmware_ready(0).map_err(|err| format!("等待接收器退出配对状态后固件就绪失败：{err}"))?;
         mouse.switch_dongle_type(2, 3).map_err(|err| format!("切换鼠标到 8K 接收器类型失败：{err}"))?;
         log_event(
             &self.store,
             "settings",
             "已执行 HUAN 8K 接收器 RF 配对流程",
-            format!("按官方顺序写入 RF 地址与 VID/PID 并切换接收器类型；鼠标地址 {}.{}.{}.{}", address[0], address[1], address[2], address[3]),
+            format!("按官方顺序写入 RF 地址与 VID/PID；重启等待使用阶段探测 type1/len16、type0/len16 后切换接收器类型；鼠标地址 {}.{}.{}.{}", address[0], address[1], address[2], address[3]),
             None,
             None,
             "manual",
