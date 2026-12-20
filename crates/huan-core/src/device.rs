@@ -212,14 +212,29 @@ impl HuanHid {
 
     /// Official getRFAddr (report type 1, group 0, cmd 0x8A).
     pub fn get_rf_addr(&mut self) -> Result<[u8; 4], DeviceError> {
-        let data = self.exchange_with_type_len(0, 0x8A, &[], 1, 1, Some(4))?;
-        if data.len() < 4 { return Err(DeviceError::InvalidData(format!("RF 地址响应过短：{} 字节", data.len()))); }
-        Ok([data[0], data[1], data[2], data[3]])
+        let (read, frame) = self.read_rf_addr_frame()?;
+        let cmd_pos = if read > 6 && frame[6] == 0x8A { 6 } else if read > 5 && frame[5] == 0x8A { 5 } else { return Err(DeviceError::InvalidData("RF 地址响应中没有 cmd 0x8A".into())); };
+        if read < cmd_pos + 5 { return Err(DeviceError::InvalidData(format!("RF 地址响应过短：{read} 字节"))); }
+        Ok([frame[cmd_pos + 1], frame[cmd_pos + 2], frame[cmd_pos + 3], frame[cmd_pos + 4]])
+    }
+
+    /// Diagnostic raw feature frame for official getRFAddr (no writes).
+    pub fn read_rf_addr_frame(&mut self) -> Result<(usize, [u8; HID_BUFFER_LEN]), DeviceError> {
+        let mut packet = build_request(0, 0x8A, &[])?;
+        packet[2] = 1;
+        packet[3] = 4;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        self.device.send_feature_report(&tx)?;
+        sleep(Duration::from_millis(200));
+        let mut rx = [0u8; HID_BUFFER_LEN];
+        let read = self.device.get_feature_report(&mut rx)?;
+        Ok((read, rx))
     }
 
     /// Official setRFAddr(reportType, address): report type 1, group 0, cmd 0x0A.
     pub fn set_rf_addr(&mut self, address: [u8; 4]) -> Result<(), DeviceError> {
-        self.exchange_with_type_len(0, 0x0A, &address, 1, 3, Some(4))?;
+        self.send_type_cmd_ack(1, 0x0A, &address, 4, 200)?;
         Ok(())
     }
 
@@ -228,14 +243,48 @@ impl HuanHid {
         let mut data = vec![2u8, 1];
         data.extend_from_slice(&vid.to_be_bytes());
         data.extend_from_slice(&pid.to_be_bytes());
-        self.exchange_with_type_len(0, 0x0B, &data, report_type, 3, Some(6))?;
+        self.send_type_cmd_ack(report_type, 0x0B, &data, 6, 200)?;
         Ok(())
     }
 
     /// Official switchDongleType(reportType, type): group 0, cmd 0x0F.
     pub fn switch_dongle_type(&mut self, report_type: u8, mode: u8) -> Result<(), DeviceError> {
-        self.exchange_with_type_len(0, 0x0F, &[mode], report_type, 3, Some(1))?;
-        Ok(())
+        // Official UI retries and returns without treating status A3 as an error.
+        let (read, rx) = self.switch_dongle_type_frame(report_type, mode)?;
+        if (read > 6 && rx[6] == 0x0F) || (read > 5 && rx[5] == 0x0F) { Ok(()) } else { Err(DeviceError::InvalidData("switchDongleType 未回显 cmd 0x0F".into())) }
+    }
+
+    /// Diagnostic for the official mouse switchDongleType raw response.
+    pub fn switch_dongle_type_frame(&mut self, report_type: u8, mode: u8) -> Result<(usize, [u8; HID_BUFFER_LEN]), DeviceError> {
+        let mut packet = build_request(0, 0x0F, &[mode])?;
+        packet[2] = report_type;
+        packet[3] = 1;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        self.device.send_feature_report(&tx)?;
+        sleep(Duration::from_millis(200));
+        let mut rx = [0u8; HID_BUFFER_LEN];
+        let read = self.device.get_feature_report(&mut rx)?;
+        Ok((read, rx))
+    }
+
+    fn send_type_cmd_ack(&mut self, report_type: u8, cmd: u8, data: &[u8], declared: u8, wait_ms: u64) -> Result<[u8; HID_BUFFER_LEN], DeviceError> {
+        let mut packet = build_request(0, cmd, data)?;
+        packet[2] = report_type;
+        packet[3] = declared;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        for _ in 0..3 {
+            self.device.send_feature_report(&tx)?;
+            sleep(Duration::from_millis(wait_ms));
+            let mut rx = [0u8; HID_BUFFER_LEN];
+            let read = self.device.get_feature_report(&mut rx)?;
+            let status_a1 = rx[..read.min(3)].contains(&0xA1);
+            let command_echo = (read > 6 && rx[6] == cmd) || (read > 5 && rx[5] == cmd);
+            if status_a1 && command_echo { return Ok(rx); }
+            sleep(Duration::from_millis(30));
+        }
+        Err(DeviceError::InvalidData(format!("report type {report_type} cmd 0x{cmd:02X} 未得到 A1 应答")))
     }
 
     /// Official defaultDevice4_7_02_c0(state): raw report, group 0, cmd 0, data [0xC0].

@@ -28,5 +28,6 @@
 - `phase3q-delete-inspect.log`：清空后恢复前完整读取主图，LCD/MIC=true、delete payload=[02]、finish payload=[BE]，元数据仍2张、主图259200字节与备份逐字节一致，确认当前固件未擦除图片。
 - `phase3r-macro-modifier.log`：真实服务向空槽1写入 Ctrl+C 修饰键序列 `09 01 02 06 03 06 0A 01`，回读名称/步骤/字节一致，删除后槽位为空，`MACRO MODIFIER CHECK PASSED`。
 - `phase3s-all-image-service.log`：真实服务先导出2张（主图raw+PNG、第二张raw），再从最近导出恢复全部，逐张回读一致、恢复前两份原图备份存在、数量保持2，`ALL IMAGE SERVICE CHECK PASSED`。
+- `phase3t-rf-pair-service.log`：双有线环境真实 RF 配对服务返回完成，`RF PAIR SERVICE CHECK PASSED`；`phase3t-rf-switch-probe.log`：switchDongleType 原始应答 A3 且回显 cmd0F。
 
 实机测试专用前台窗口 `HuanAutoTarget.exe` 位于构建目录 `D:\huan-build`，不在发布包内；测试规则仅在隔离数据目录中生效，用户的正式数据目录未写入测试规则。测试结束后真实鼠标活动配置已确认恢复为 1。
