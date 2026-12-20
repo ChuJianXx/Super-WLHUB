@@ -2327,6 +2327,44 @@ impl HubService {
         })
     }
 
+    /// HUAN 8K RF pairing following the official UI sequence. Both the mouse
+    /// (wired USB) and the 8K receiver must be present before any command is sent.
+    pub fn pair_huan_receiver(&self, device_id: Option<&str>) -> Result<String, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        if record.model_key != "huan" {
+            return Err("RF 自动配对当前只对幻 HUAN 8K 开放；其他型号请自行适配".into());
+        }
+        if record.demo {
+            return Err("演示模式不执行真实 RF 配对".into());
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let (mut mouse, mut receiver) = HuanHid::open_for_pairing().map_err(|err| err.to_string())?;
+        let address = mouse.get_rf_addr().map_err(|err| format!("读取鼠标 RF 地址失败：{err}"))?;
+        receiver.get_rf_addr().map_err(|err| format!("读取接收器原 RF 地址失败：{err}"))?;
+        sleep(Duration::from_millis(50));
+        receiver.set_rf_addr(address).map_err(|err| format!("写入接收器 RF 地址失败：{err}"))?;
+        sleep(Duration::from_millis(50));
+        receiver.write_mouse_pid_to_dongle(0, crate::VENDOR_ID, crate::PID_WIRED)
+            .map_err(|err| format!("写入接收器鼠标 PID 失败：{err}"))?;
+        sleep(Duration::from_millis(500));
+        receiver.default_device_4_7_02_c0(1).map_err(|err| format!("接收器进入配对状态失败：{err}"))?;
+        sleep(Duration::from_millis(2000));
+        receiver.default_device_4_7_02_c0(0).map_err(|err| format!("接收器退出配对状态失败：{err}"))?;
+        sleep(Duration::from_millis(2000));
+        mouse.switch_dongle_type(2, 3).map_err(|err| format!("切换鼠标到 8K 接收器类型失败：{err}"))?;
+        log_event(
+            &self.store,
+            "settings",
+            "已执行 HUAN 8K 接收器 RF 配对流程",
+            format!("按官方顺序写入 RF 地址与 VID/PID 并切换接收器类型；鼠标地址 {}.{}.{}.{}", address[0], address[1], address[2], address[3]),
+            None,
+            None,
+            "manual",
+        );
+        Ok("已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态".into())
+    }
+
     pub fn restore_backup(&self, id: &str) -> Result<LiveState, String> {
         let backup = self.store.read_backup(id)?;
         let settings = self.store.settings();

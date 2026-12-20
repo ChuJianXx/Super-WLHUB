@@ -129,6 +129,7 @@ export function SettingsPage({
   const [exportImagesBusy, setExportImagesBusy] = useState(false);
   const [writeMainBusy, setWriteMainBusy] = useState(false);
   const [writeMainResult, setWriteMainResult] = useState<ReceiverImageWriteResult | null>(null);
+  const [pairBusy, setPairBusy] = useState(false);
   const mainImageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const settings = live.settings;
@@ -203,6 +204,20 @@ export function SettingsPage({
       notify(errorMessage(error), "error");
     } finally {
       setWriteMainBusy(false);
+    }
+  };
+
+  const pairReceiver = async () => {
+    if (!live.selectedDeviceId) return;
+    setPairBusy(true);
+    try {
+      const message = await api.pairHuanReceiver(live.selectedDeviceId);
+      notify(message);
+      await onRefreshAll();
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    } finally {
+      setPairBusy(false);
     }
   };
 
@@ -471,7 +486,7 @@ export function SettingsPage({
                 <Switch checked={Boolean(receiverState?.micEnabled)} onChange={(checked) => void toggleReceiver("mic", checked)} disabled={receiverBusy || !receiverState?.supported} label="接收器麦克风状态" />
               </SettingRow>
               <div className="receiver-image-list">
-                <div className="receiver-image-head"><b>已存 LCD 图片元数据 · {receiverImages.length} 张</b><small>原图可备份；主图可替换并回读验证</small><Button className="receiver-export-btn" variant="secondary" size="sm" icon={<Download size={14} />} onClick={() => void exportReceiverImages()} loading={exportImagesBusy} disabled={!receiverState?.supported || receiverImages.length === 0 || writeMainBusy}>导出原始备份</Button><Button variant="secondary" size="sm" onClick={() => mainImageInputRef.current?.click()} loading={writeMainBusy} disabled={!receiverState?.supported || exportImagesBusy || receiverImages.length === 0}>替换主图 PNG</Button><input ref={mainImageInputRef} type="file" accept="image/png" aria-label="选择用于替换主图的 PNG 文件" style={{ display: "none" }} onChange={(event) => void replaceMainImage(event)} /></div>
+                <div className="receiver-image-head"><b>已存 LCD 图片元数据 · {receiverImages.length} 张</b><small>原图可备份；主图可替换并回读验证</small><Button className="receiver-export-btn" variant="secondary" size="sm" icon={<Download size={14} />} onClick={() => void exportReceiverImages()} loading={exportImagesBusy} disabled={!receiverState?.supported || receiverImages.length === 0 || writeMainBusy || pairBusy}>导出原始备份</Button><Button variant="secondary" size="sm" onClick={() => mainImageInputRef.current?.click()} loading={writeMainBusy} disabled={!receiverState?.supported || exportImagesBusy || receiverImages.length === 0 || pairBusy}>替换主图 PNG</Button>{selectedInfo?.modelKey === "huan" && <Button variant="secondary" size="sm" onClick={() => void pairReceiver()} loading={pairBusy} disabled={receiverBusy || exportImagesBusy || writeMainBusy}>RF 配对（双有线）</Button>}<input ref={mainImageInputRef} type="file" accept="image/png" aria-label="选择用于替换主图的 PNG 文件" style={{ display: "none" }} onChange={(event) => void replaceMainImage(event)} /></div>
                 {receiverImages.length === 0 ? (
                   <span className="receiver-image-empty">当前未读取到已存图片元数据（演示模式或设备未存图片）</span>
                 ) : receiverImages.map((image) => (
@@ -492,7 +507,7 @@ export function SettingsPage({
               </div>
               <div className="data-note">
                 <Info size={15} />
-                <p>切换前先读取原值；写入后回读，不一致会自动恢复原值并报错。仅 HUAN 家族接收器能力表开启；有线连接、其他型号或演示设备不把该状态当作真实硬件值。演示模式只模拟界面开关。</p>
+                <p>切换前先读取原值；写入后回读，不一致会自动恢复原值并报错。仅 HUAN 家族接收器能力表开启；有线连接、其他型号或演示设备不把该状态当作真实硬件值。演示模式只模拟界面开关。RF 配对需要鼠标与接收器同时有线接入；缺少任一设备时不会发送写入。图片“清空全部”会同时删除第二张类型4图片，当前不开放。</p>
               </div>
             </section>
           )}

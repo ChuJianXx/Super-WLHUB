@@ -21,5 +21,6 @@
 - `phase3k-image-export-fast.log`：快速分块路径真实导出，259200 字节 11.1s、76872 字节 3.4s，两文件 SHA-256 与慢速基准完全一致，`IMAGE EXPORT PROBE PASSED`。
 - `phase3l-image-png-export.log`：真实图片1导出并本地转PNG，image-1.png 205039 字节 SHA-256 26d71b2bd5d22c1e72e0f8ad977fd6412c89358d4b46de798681cb0d82a4c1e8；raw 259200 字节 11.6s 哈希不变；类型4 raw 76872 字节3.5s不生成PNG；`IMAGE EXPORT PROBE PASSED`。
 - `phase3m-image-restore-probe.log`：真实 HUAN 接收器图片#1用自身备份原位重写，8101 包 19.1s；写入前后数量均为2、元数据保持；整包回读259200字节逐字节一致，`IMAGE RESTORE PROBE PASSED`；未删除或改动图片#2。
+- `phase3n-rf-pairing-precheck.log`：真实环境仅无线接收器，双有线前置检查在写入前停止，提示缺少 HUAN 有线鼠标 36A7:A864；未发送 RF 写入或重启命令。
 
 实机测试专用前台窗口 `HuanAutoTarget.exe` 位于构建目录 `D:\huan-build`，不在发布包内；测试规则仅在隔离数据目录中生效，用户的正式数据目录未写入测试规则。测试结束后真实鼠标活动配置已确认恢复为 1。

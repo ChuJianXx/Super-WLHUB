@@ -29,7 +29,7 @@ Copy-Item -LiteralPath $exe -Destination (Join-Path $portable 'HUAN-HUB-Local.ex
 foreach ($name in 'README.md','LICENSE','THIRD-PARTY-NOTICES.md') {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $portable $name) -Force
 }
-foreach ($name in 'USAGE.md','PROTOCOL.md','TEST_REPORT.md','ARCHITECTURE.md','PLAN.md','ROADMAP_V2.md','CAPABILITY_MATRIX_V2.md','V2_PHASE1_2_REPORT.md','V3_PHASE3A_REPORT.md','V3_PHASE3B_REPORT.md','V3_PHASE3C_REPORT.md','V3_PHASE3D_REPORT.md','V3_PHASE3E_REPORT.md','V3_PHASE3F_REPORT.md','V3_PHASE3G_REPORT.md','V3_PHASE3H_REPORT.md','V3_PHASE3I_REPORT.md','V3_PHASE3J_REPORT.md','V3_PHASE3K_REPORT.md','V3_PHASE3L_REPORT.md','V3_PHASE3M_REPORT.md') {
+foreach ($name in 'USAGE.md','PROTOCOL.md','TEST_REPORT.md','ARCHITECTURE.md','PLAN.md','ROADMAP_V2.md','CAPABILITY_MATRIX_V2.md','V2_PHASE1_2_REPORT.md','V3_PHASE3A_REPORT.md','V3_PHASE3B_REPORT.md','V3_PHASE3C_REPORT.md','V3_PHASE3D_REPORT.md','V3_PHASE3E_REPORT.md','V3_PHASE3F_REPORT.md','V3_PHASE3G_REPORT.md','V3_PHASE3H_REPORT.md','V3_PHASE3I_REPORT.md','V3_PHASE3J_REPORT.md','V3_PHASE3K_REPORT.md','V3_PHASE3L_REPORT.md','V3_PHASE3M_REPORT.md','V3_PHASE3N_REPORT.md') {
     $path = Join-Path $root "docs\$name"
     if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination (Join-Path $portable "docs\$name") -Force }
 }

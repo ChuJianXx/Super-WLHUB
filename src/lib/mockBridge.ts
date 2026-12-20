@@ -688,7 +688,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.15.0-mock",
+    appVersion: "0.16.0-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1000,7 +1000,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.15.0-mock",
+      appVersion: "0.16.0-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],
@@ -1225,6 +1225,12 @@ function handleCommand(cmd: string, args: Record<string, any>): unknown {
       if (png.length < 8 || png[0] !== 0x89 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) throw new Error("PNG 解码失败：文件头无效");
       log("settings", `已替换并回读验证接收器主图（${dev.displayName} · 演示）`, "新主图 360x360 RGB565 · 演示成功结果，不写真实硬件");
       return { index: 1, size: 259200, width: 360, height: 360, backupPath: "D:\\HUAN-HUB-Local-Data\\receiver-images\\pre-write-demo\\image-1-1-before.raw", readbackVerified: true } satisfies ReceiverImageWriteResult;
+    }
+    case "cmd_pair_huan_receiver": {
+      const dev = deviceById(args.deviceId);
+      if (dev.modelKey !== "huan") throw new Error("RF 自动配对当前只对幻 HUAN 8K 开放；其他型号请自行适配");
+      log("settings", "已执行 HUAN 8K 接收器 RF 配对流程（演示）", "按官方顺序写入 RF 地址与 VID/PID 并切换接收器类型");
+      return "已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态";
     }
     case "cmd_upsert_scene": {
       const scenes = upsertScene(args.scene as SceneRule);

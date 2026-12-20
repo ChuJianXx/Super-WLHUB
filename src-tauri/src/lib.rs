@@ -149,6 +149,11 @@ fn cmd_replace_receiver_main_image(
 }
 
 #[tauri::command]
+fn cmd_pair_huan_receiver(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
+    state.pair_huan_receiver(device_id.as_deref())
+}
+
+#[tauri::command]
 fn cmd_select_device(state: HubState<'_>, id: String) -> Result<LiveState, String> {
     state.select_device(&id)
 }
@@ -388,6 +393,7 @@ pub fn run() {
             cmd_read_receiver_images,
             cmd_export_receiver_images,
             cmd_replace_receiver_main_image,
+            cmd_pair_huan_receiver,
             cmd_select_device,
             cmd_upsert_scene,
             cmd_delete_scene,

@@ -191,6 +191,7 @@
 - 新模块 receiver_image::encode_type1_png，png crate 写 RGB888 PNG；服务导出 kind1 同时写 image-index-kind.png 并返回 png_path；类型4仍 raw-only；UI 显示 raw + PNG 路径。
 - 真机管线：image-1.png 205039 字节 SHA-256 26d71b2b…4c1e8，目视确认为清晰正确动漫插画；raw 哈希与 v0.13 基准一致；Rust 61项、Playwright 82项通过。报告：[V3_PHASE3L_REPORT.md](V3_PHASE3L_REPORT.md)。
 - 阶段 3M（v0.15，新路线起点）：只对幻 HUAN 8K 承诺完整功能，其他型号保留适配接口，取消 1K 接收器目标。官方 32 字节图片编程包与真机主图原位重写（259,200 字节，8101 包约 19.1s，整包回读一致）；PNG→RGB565、写前备份、失败回滚服务与设置页接入；Rust 63、Playwright 83 通过。清空全部图片/第二张类型4恢复与 RF 配对尚未真机验证。报告：[V3_PHASE3M_REPORT.md](V3_PHASE3M_REPORT.md)。
+- 阶段 3N（v0.16，RF 配对代码接入）：官方 getRFAddr/setRFAddr/writeMousePIDToDongle/defaultDevice4_7_02_c0/switchDongleType 顺序；双有线句柄前置检查，缺有线鼠标时不发写入；设置页 RF 配对入口与 mock；真实设备已验证前置拒绝，Rust 63、Playwright 85 通过。真实双有线写入/重启重连待验证。报告：[V3_PHASE3N_REPORT.md](V3_PHASE3N_REPORT.md)。
 
 ### 后续（进行中）
 

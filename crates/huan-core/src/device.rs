@@ -148,6 +148,72 @@ impl HuanHid {
         Ok(chosen)
     }
 
+    /// Open separate wired mouse and 8K receiver handles for official RF pairing.
+    /// No commands are sent until both handles are present.
+    pub fn open_for_pairing() -> Result<(Self, Self), DeviceError> {
+        let api = HidApi::new()?;
+        let mut wired: Option<Self> = None;
+        let mut receiver: Option<Self> = None;
+        for info in api.device_list().filter(|info| {
+            info.vendor_id() == VENDOR_ID
+                && (info.product_id() == PID_WIRED || info.product_id() == PID_RECEIVER)
+                && info.usage_page() == 0xFFFF
+                && info.usage() == 0
+        }) {
+            let pid = info.product_id();
+            if (pid == PID_WIRED && wired.is_some()) || (pid == PID_RECEIVER && receiver.is_some()) { continue; }
+            let dev = match info.open_device(&api) { Ok(dev) => dev, Err(_) => continue };
+            let description = format!("{}:{:04X} / interface {} / pairing", info.vendor_id(), pid, info.interface_number());
+            let link = Self::new(dev, pid, description);
+            if pid == PID_WIRED { wired = Some(link); } else { receiver = Some(link); }
+        }
+        match (wired, receiver) {
+            (Some(wired), Some(receiver)) => Ok((wired, receiver)),
+            (None, _) => Err(DeviceError::Unavailable("RF 配对需要鼠标通过数据线直连并供电；当前未检测到 HUAN 有线鼠标（36A7:A864）".into())),
+            (_, None) => Err(DeviceError::Unavailable("RF 配对需要 HUAN 8K 接收器插在 USB 口；当前未检测到接收器（36A7:A863）".into())),
+        }
+    }
+
+    /// Official getRFAddr (report type 1, group 0, cmd 0x8A).
+    pub fn get_rf_addr(&mut self) -> Result<[u8; 4], DeviceError> {
+        let data = self.exchange_with_type_len(0, 0x8A, &[], 1, 1, Some(4))?;
+        if data.len() < 4 { return Err(DeviceError::InvalidData(format!("RF 地址响应过短：{} 字节", data.len()))); }
+        Ok([data[0], data[1], data[2], data[3]])
+    }
+
+    /// Official setRFAddr(reportType, address): report type 1, group 0, cmd 0x0A.
+    pub fn set_rf_addr(&mut self, address: [u8; 4]) -> Result<(), DeviceError> {
+        self.exchange_with_type_len(0, 0x0A, &address, 1, 3, Some(4))?;
+        Ok(())
+    }
+
+    /// Official writeMousePIDToDongle(reportType, vid, pid): group 0, cmd 0x0B.
+    pub fn write_mouse_pid_to_dongle(&mut self, report_type: u8, vid: u16, pid: u16) -> Result<(), DeviceError> {
+        let mut data = vec![2u8, 1];
+        data.extend_from_slice(&vid.to_be_bytes());
+        data.extend_from_slice(&pid.to_be_bytes());
+        self.exchange_with_type_len(0, 0x0B, &data, report_type, 3, Some(6))?;
+        Ok(())
+    }
+
+    /// Official switchDongleType(reportType, type): group 0, cmd 0x0F.
+    pub fn switch_dongle_type(&mut self, report_type: u8, mode: u8) -> Result<(), DeviceError> {
+        self.exchange_with_type_len(0, 0x0F, &[mode], report_type, 3, Some(1))?;
+        Ok(())
+    }
+
+    /// Official defaultDevice4_7_02_c0(state): raw report, group 0, cmd 0, data [0xC0].
+    pub fn default_device_4_7_02_c0(&mut self, report_type: u8) -> Result<(), DeviceError> {
+        let mut packet = build_request(0, 0, &[0xC0])?;
+        packet[2] = report_type;
+        packet[3] = 0;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        self.device.send_feature_report(&tx)?;
+        sleep(COMMON_DELAY);
+        Ok(())
+    }
+
     pub fn connection(&self) -> &'static str {
         if self.transport_pid == PID_RECEIVER {
             "receiver"
