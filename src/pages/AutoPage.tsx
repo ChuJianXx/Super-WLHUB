@@ -39,9 +39,7 @@ import type {
 import {
   clone,
   defaultProfile,
-  parseTargetValue,
   targetLabel,
-  targetValue,
   uid,
 } from "../types";
 
@@ -53,6 +51,8 @@ function statePresentation(state: string) {
       return { title: "准备应用目标配置", tone: "amber", Icon: Clock };
     case "switched":
       return { title: "已完成设备目标切换", tone: "mint", Icon: CheckCircle2 };
+    case "restored":
+      return { title: "原选择配置已生效", tone: "mint", Icon: RotateCcw };
     case "manual_hold":
       return { title: "本设备手动保持中", tone: "amber", Icon: Hand };
     case "no_device":
@@ -177,22 +177,6 @@ export function AutoPage({
     }
   };
 
-  const updateFallback = async (value: string) => {
-    if (!selectedDevice) return;
-    try {
-      const next = await api.setDeviceFallback(selectedDevice.id, parseTargetValue(value));
-      onLive(next);
-      notify(
-        value === "keep"
-          ? `${selectedDevice.displayName} 未命中场景时保持当前配置`
-          : `${selectedDevice.displayName} 未命中场景时使用 ${targetLabel(parseTargetValue(value), localProfiles, selectedDevice.id)}`,
-        "success",
-      );
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    }
-  };
-
   const toggleScene = async (scene: SceneRule, enabled: boolean) => {
     try {
       const next = await api.upsertScene({ ...scene, enabled });
@@ -299,7 +283,7 @@ export function AutoPage({
       <PageHeader
         eyebrow="AUTOMATION · MULTI-DEVICE"
         title="自动切换"
-        subtitle="同一前台应用，每台设备独立选择自己的板载配置或本地软件配置；切换、回读、失败重试互不影响。"
+        subtitle="只在目标应用位于前台时临时切换每台设备的配置；离开后立即恢复进入前的原选择，手动切换会成为新的原配置。"
         actions={
           <Button variant="primary" icon={<Plus size={16} />} onClick={openNew}>
             新增场景
@@ -333,7 +317,7 @@ export function AutoPage({
                 <small>当前选中设备 · {selectedDevice?.displayName ?? "—"}</small>
                 <b>{selectedRuntime?.targetLabel ?? "保持当前"}</b>
                 <span>
-                  {selectedRuntime?.matchedRuleId ? `命中场景 ${selectedRuntime.matchedRuleId}` : "未命中场景时使用本设备默认目标"}
+                  {selectedRuntime?.matchedRuleId ? `命中目标应用 ${selectedRuntime.matchedRuleId}` : "当前应用不是自动切换目标，原选择配置生效"}
                 </span>
               </div>
             </div>
@@ -371,7 +355,7 @@ export function AutoPage({
             </select>
           </label>
           <p className="v2-control-note">
-            手动切换只锁定当前设备；切成其他前台应用后，该设备自动恢复规则匹配。
+            自动目标只在目标应用前台时生效。手动切换只作用于当前设备，并成为该设备新的原选择配置；离开目标后仍保持手动选择。
           </p>
         </aside>
       </section>
@@ -457,6 +441,14 @@ export function AutoPage({
             })}
             <button
               type="button"
+              className="demo-app-btn demo-release demo-other-app"
+              onClick={() => void simulate("NotATarget.exe")}
+              disabled={simulating !== null}
+            >
+              <AppWindow size={13} /> 非目标应用
+            </button>
+            <button
+              type="button"
               className="demo-app-btn demo-release"
               onClick={() => void simulate(null)}
               disabled={simulating !== null}
@@ -530,28 +522,8 @@ export function AutoPage({
             <div className="rules-hint">
               <span className="rules-hint-icon"><Radar size={15} /></span>
               <span>
-                {selectedDevice
-                  ? <>正在为 <b>{selectedDevice.displayName}</b> 设置未命中时的默认行为；其他设备的默认目标各自保存。</>
-                  : "没有可用设备。"}
+                离开目标应用、未命中规则或暂停自动切换时，立即恢复进入前的原选择配置；不再使用额外的“未命中默认配置”。
               </span>
-            </div>
-            <div className="rule-footer-controls">
-              <label className="fallback-select">
-                <span>当前设备未命中时</span>
-                <select
-                  aria-label="未命中规则时的默认配置"
-                  value={targetValue(selectedDevice?.fallback)}
-                  onChange={(event) => void updateFallback(event.target.value)}
-                >
-                  <option value="keep">保持当前配置</option>
-                  {Array.from({ length: selectedDevice?.profileCount ?? 3 }, (_, i) => i + 1).map((slot) => (
-                    <option key={slot} value={`onboard:${slot}`}>切换到板载配置 {slot}</option>
-                  ))}
-                  {selectedDevice?.fallback.kind === "local" && selectedLocals.some((p) => p.id === (selectedDevice.fallback as { profileId: string }).profileId) && (
-                    <option value={targetValue(selectedDevice.fallback)}>{targetLabel(selectedDevice.fallback, localProfiles, selectedDevice.id)}</option>
-                  )}
-                </select>
-              </label>
             </div>
           </div>
         </section>
@@ -566,7 +538,7 @@ export function AutoPage({
               <span className="v2-count-badge">{selectedLocals.length}</span>
             </div>
             <p className="v2-side-desc">
-              当前设备：<b>{selectedDevice?.displayName ?? "—"}</b>。没有额外板载槽的型号，也能用本地配置按应用切换；应用时会备份并回读，离开本地配置后恢复原始板载快照。
+              当前设备：<b>{selectedDevice?.displayName ?? "—"}</b>。没有额外板载槽的型号，也能用本地配置按目标应用临时切换；应用前备份并回读，离开目标后恢复进入前的完整板载快照。
             </p>
             <div className="v2-local-create">
               <input
@@ -615,10 +587,10 @@ export function AutoPage({
               <li><b>指定设备目标</b><span>本场景为这台设备单独选择的配置</span></li>
               <li><b>型号目标</b><span>如 model:ying，覆盖同型号的未单独指定设备</span></li>
               <li><b>规则默认目标</b><span>新接入设备或未单独设置的设备</span></li>
-              <li><b>设备自己的未命中策略</b><span>没有场景命中时按当前设备设置处理</span></li>
+              <li><b>离开目标后的恢复</b><span>未命中或离开目标应用时，恢复进入自动覆盖前的原选择配置</span></li>
             </ol>
             <div className="v2-guide-footnote">
-              <AlertTriangle size={14} /> 页面级“本地配置”只在场景指向它时写入，不替代板载配置编辑。
+              <AlertTriangle size={14} /> 自动切换是临时覆盖：只有目标应用在前台时才生效；手动切换会成为新的原选择配置。
             </div>
           </section>
         </aside>
@@ -639,7 +611,7 @@ export function AutoPage({
         title="删除应用场景"
         message={
           deleteTarget
-            ? `确定删除「${deleteTarget.processName}」的场景吗？删除后，该应用在前台时各设备将回到各自默认目标或保持当前。`
+            ? `确定删除「${deleteTarget.processName}」的场景吗？删除后，该应用不再触发自动切换；若设备正被该应用临时覆盖，将恢复原选择配置。`
             : ""
         }
         confirmLabel="删除场景"

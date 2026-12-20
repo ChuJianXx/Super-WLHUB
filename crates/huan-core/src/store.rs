@@ -52,6 +52,11 @@ struct PersistedState {
     local_profiles: Vec<LocalProfile>,
     #[serde(default)]
     software_sessions: BTreeMap<String, SoftwareSession>,
+    /// Original onboard slot to restore after leaving an automatic override.
+    /// Runtime-only state is persisted so a HUB restart during a target app
+    /// cannot strand the device on the temporary configuration.
+    #[serde(default)]
+    auto_origins: BTreeMap<String, u8>,
     #[serde(default)]
     activity: Vec<ActivityEvent>,
     #[serde(default)]
@@ -69,6 +74,7 @@ impl Default for PersistedState {
             device_meta: BTreeMap::new(),
             local_profiles: Vec::new(),
             software_sessions: BTreeMap::new(),
+            auto_origins: BTreeMap::new(),
             activity: Vec::new(),
             migrated_from_v1: false,
         };
@@ -495,6 +501,24 @@ impl Store {
         })
     }
 
+    pub fn auto_origin(&self, device_id: &str) -> Option<u8> {
+        self.inner.lock().unwrap().auto_origins.get(device_id).copied()
+    }
+
+    pub fn set_auto_origin(&self, device_id: &str, origin: Option<u8>) -> Result<(), String> {
+        self.mutate(|state| {
+            if let Some(slot) = origin {
+                if !(1..=3).contains(&slot) {
+                    return Err("自动恢复原配置槽位必须在 1..=3 之间".into());
+                }
+                state.auto_origins.insert(device_id.to_string(), slot);
+            } else {
+                state.auto_origins.remove(device_id);
+            }
+            Ok(())
+        })
+    }
+
     /// v1 compatibility: project onboard scenes for the selected device.
     pub fn rules(&self) -> Vec<AppRule> {
         let state = self.inner.lock().unwrap();
@@ -588,6 +612,48 @@ impl Store {
             state.activity.clear();
             Ok(())
         })
+    }
+
+    /// One-time upgrade recovery for data written before automatic overrides
+    /// tracked their restore point. Activity is newest-first. Only an unbroken
+    /// chain of legacy automatic onboard switches is inferred; a later manual
+    /// choice or a successful restore means no recovery is needed.
+    pub fn infer_legacy_auto_origin(&self, device_id: &str) -> Option<u8> {
+        let state = self.inner.lock().unwrap();
+        let display = state
+            .devices
+            .iter()
+            .find(|device| device.id == device_id)?
+            .display_name
+            .clone();
+        let mut automatic_chain = false;
+        let mut candidate = None;
+        for event in &state.activity {
+            if !event.title.contains(&display) {
+                continue;
+            }
+            if event.title.starts_with("退出目标应用 · ")
+                || (event.source == "auto" && event.title.starts_with("已恢复 "))
+            {
+                return None;
+            }
+            if event.title.starts_with("手动切换 · ") {
+                return if automatic_chain { event.profile } else { None };
+            }
+            if event.title.starts_with("自动切换 · ") && event.profile.is_some() {
+                automatic_chain = true;
+                // A device-connect event between two automatic switches only
+                // observed an intermediate target, not the original selection.
+                candidate = None;
+                continue;
+            }
+            if automatic_chain && event.kind == "device" {
+                if let Some(profile) = event.profile {
+                    candidate = Some(profile);
+                }
+            }
+        }
+        candidate
     }
 
     pub fn create_backup(
@@ -865,6 +931,7 @@ impl Store {
             device_meta: config.device_meta.clone(),
             local_profiles: config.local_profiles.clone(),
             software_sessions: BTreeMap::new(),
+            auto_origins: BTreeMap::new(),
             activity: Vec::new(),
             migrated_from_v1: false,
         };
@@ -918,6 +985,7 @@ fn migrate_v1(old: PersistedStateV1) -> PersistedState {
         device_meta: BTreeMap::new(),
         local_profiles: Vec::new(),
         software_sessions: BTreeMap::new(),
+        auto_origins: BTreeMap::new(),
         activity: old.activity,
         migrated_from_v1: true,
     };
@@ -1585,5 +1653,31 @@ mod tests {
         assert_eq!(reopened.software_session(DEFAULT_REAL_DEVICE_ID), Some(session));
         reopened.clear_software_session(DEFAULT_REAL_DEVICE_ID).unwrap();
         assert!(reopened.software_session(DEFAULT_REAL_DEVICE_ID).is_none());
+    }
+
+    #[test]
+    fn recovers_legacy_auto_origin_from_activity_and_persists_restore_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let display = store.active_devices(false)[0].display_name.clone();
+        let event = |kind: &str, title: String, profile: Option<u8>, source: &str| {
+            ActivityEvent::new(kind, title, "upgrade fixture", profile, None, source)
+        };
+        // Oldest first; add_activity inserts each at the front.
+        store.add_activity(event("manual", format!("手动切换 · {display} → 配置 1"), Some(1), "manual"));
+        store.add_activity(event("auto-switch", format!("自动切换 · {display} → 配置 2"), Some(2), "auto"));
+        store.add_activity(event("device", format!("已连接{display}"), Some(2), "system"));
+        store.add_activity(event("auto-switch", format!("自动切换 · {display} → 配置 3"), Some(3), "auto"));
+        assert_eq!(store.infer_legacy_auto_origin(DEFAULT_REAL_DEVICE_ID), Some(1));
+        // A successful modern restore is newer than the legacy chain and must
+        // prevent the inference from resurrecting an already-finished session.
+        store.add_activity(event("auto-switch", format!("退出目标应用 · {display} → 恢复原配置 1"), Some(1), "auto"));
+        assert_eq!(store.infer_legacy_auto_origin(DEFAULT_REAL_DEVICE_ID), None);
+
+        store.set_auto_origin(DEFAULT_REAL_DEVICE_ID, Some(2)).unwrap();
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(reopened.auto_origin(DEFAULT_REAL_DEVICE_ID), Some(2));
+        reopened.set_auto_origin(DEFAULT_REAL_DEVICE_ID, None).unwrap();
+        assert_eq!(Store::open(dir.path()).unwrap().auto_origin(DEFAULT_REAL_DEVICE_ID), None);
     }
 }

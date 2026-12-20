@@ -47,6 +47,8 @@ struct BackendDevice {
     error: Option<String>,
     manual_suppressed_process: Option<String>,
     software_session: Option<SoftwareSession>,
+    /// Original onboard selection captured before the first automatic override.
+    auto_origin_profile: Option<u8>,
     /// Demo-mode macro storage; real devices always read macros over HID.
     macros: Vec<MacroSlot>,
     /// Demo-mode receiver state; real devices always read receiver state over report type 0.
@@ -86,6 +88,20 @@ impl BackendState {
             } else {
                 store.software_session(&record.id)
             };
+            let mut auto_origin_profile = if record.demo {
+                None
+            } else {
+                store.auto_origin(&record.id)
+            };
+            if !record.demo
+                && auto_origin_profile.is_none()
+                && software_session.is_none()
+            {
+                if let Some(inferred) = store.infer_legacy_auto_origin(&record.id) {
+                    auto_origin_profile = Some(inferred);
+                    let _ = store.set_auto_origin(&record.id, Some(inferred));
+                }
+            }
             devices.push(BackendDevice {
                 record,
                 mock,
@@ -93,6 +109,7 @@ impl BackendState {
                 error: None,
                 manual_suppressed_process: None,
                 software_session,
+                auto_origin_profile,
                 macros: empty_macro_slots(),
                 receiver_lcd: true,
                 receiver_mic: true,
@@ -176,11 +193,11 @@ struct DeviceInput {
     error: Option<String>,
     suppressed: Option<String>,
     software_profile: Option<(String, u8)>,
+    auto_origin_profile: Option<u8>,
 }
 
 #[derive(Clone)]
 enum DeviceAction {
-    Restore,
     Onboard(u8),
     Local { profile_id: String },
 }
@@ -661,6 +678,7 @@ impl HubService {
                 .ok_or_else(|| "虚拟设备不可用".to_string())?
                 .replace_snapshot(session.baseline.clone())?;
             device.software_session = None;
+            device.auto_origin_profile = None;
             drop(backend);
             let _ = self.store.clear_software_session(device_id);
             log_event(
@@ -721,10 +739,12 @@ impl HubService {
                         device.real_snapshot = Some(restored.clone());
                         device.error = None;
                         device.software_session = None;
+                        device.auto_origin_profile = None;
                     }
                     backend.last_scan = Some(Instant::now());
                 }
                 self.store.clear_software_session(device_id)?;
+                self.store.set_auto_origin(device_id, None)?;
                 log_event(
                     &self.store,
                     "auto-switch",
@@ -755,6 +775,81 @@ impl HubService {
         }
     }
 
+    /// Leave a temporary automatic override. This never applies a fallback
+    /// profile: it restores the selection captured before automation acted.
+    fn restore_auto_override(
+        &self,
+        device_id: &str,
+        app: Option<&ForegroundApp>,
+        reason: &str,
+    ) -> Result<Option<LastSwitch>, String> {
+        let record = self.record_for(device_id)?;
+        let (software_session, origin) = {
+            let backend = self.backend.lock().unwrap();
+            let device = backend
+                .find(device_id)
+                .ok_or_else(|| "找不到指定设备".to_string())?;
+            (device.software_session.is_some(), device.auto_origin_profile)
+        };
+        if !software_session && origin.is_none() {
+            return Ok(None);
+        }
+        if software_session {
+            self.restore_software_baseline_if_needed(device_id)?;
+        } else if let Some(slot) = origin {
+            let active = {
+                let backend = self.backend.lock().unwrap();
+                backend
+                    .find(device_id)
+                    .and_then(|device| device.snapshot())
+                    .map(|snapshot| snapshot.active_profile)
+            };
+            if active == Some(slot) {
+                {
+                    let mut backend = self.backend.lock().unwrap();
+                    if let Some(device) = backend.find_mut(device_id) {
+                        device.auto_origin_profile = None;
+                    }
+                }
+                if !record.demo {
+                    self.store.set_auto_origin(device_id, None)?;
+                }
+                return Ok(None);
+            }
+            self.perform_switch(
+                slot,
+                device_id,
+                None,
+                app.cloned(),
+                "restore",
+            )?;
+        }
+        let profile = {
+            let backend = self.backend.lock().unwrap();
+            backend
+                .find(device_id)
+                .and_then(|device| device.snapshot())
+                .map(|snapshot| snapshot.active_profile)
+                .unwrap_or(origin.unwrap_or(1))
+        };
+        let process_name = app
+            .map(|item| item.process_name.clone())
+            .unwrap_or_else(|| "当前前台".into());
+        let message = format!(
+            "{} {}，{} 已恢复原选择配置 {profile}",
+            process_name, reason, record.display_name
+        );
+        Ok(Some(LastSwitch {
+            timestamp: now_iso(),
+            process_name,
+            profile,
+            rule_id: None,
+            source: "auto".into(),
+            success: true,
+            message,
+        }))
+    }
+
     fn perform_switch(
         &self,
         profile: u8,
@@ -774,6 +869,14 @@ impl HubService {
         }
         // Leaving local-profile mode always restores the untouched board state first.
         self.restore_software_baseline_if_needed(device_id)?;
+        let before_profile = {
+            let backend = self.backend.lock().unwrap();
+            backend
+                .find(device_id)
+                .and_then(|device| device.snapshot())
+                .map(|snapshot| snapshot.active_profile)
+                .unwrap_or(profile)
+        };
         let demo = self.store.settings().demo_mode;
         if demo {
             let mut backend = self.backend.lock().unwrap();
@@ -802,6 +905,31 @@ impl HubService {
             }
             backend.last_scan = Some(Instant::now());
         }
+        let persisted_origin = {
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(device_id)
+                .ok_or_else(|| "找不到指定设备".to_string())?;
+            if source == "auto" {
+                let origin = device.auto_origin_profile.or(Some(before_profile));
+                // Returning to the original onboard slot needs no future restore.
+                device.auto_origin_profile = if device.software_session.is_none()
+                    && origin == Some(profile)
+                {
+                    None
+                } else {
+                    origin
+                };
+            } else {
+                // A manual selection becomes the new original; an explicit
+                // restore has just consumed the previous temporary origin.
+                device.auto_origin_profile = None;
+            }
+            device.auto_origin_profile
+        };
+        if !demo {
+            self.store.set_auto_origin(device_id, persisted_origin)?;
+        }
         let process_name = app.as_ref().map(|item| item.process_name.clone());
         let detail = match (&app, &rule_id, source) {
             (Some(app), Some(rule), "auto") => {
@@ -812,16 +940,22 @@ impl HubService {
             }
             (Some(app), _, "manual") => {
                 format!(
-                    "当前前台：{}（手动选择，仅本设备保持，切换应用后恢复自动）",
+                    "当前前台：{}（手动选择，成为本设备新的原选择配置，离开应用后仍保持）",
                     app.process_name
                 )
             }
+            (Some(app), _, "restore") => {
+                format!("{} 已不是自动切换目标，立即恢复原选择配置 {profile}", app.process_name)
+            }
+            (_, _, "restore") => format!("已离开目标应用，立即恢复原选择配置 {profile}"),
             _ => "手动切换配置".into(),
         };
         log_event(
             &self.store,
             "auto-switch",
-            if source == "auto" {
+            if source == "restore" {
+                format!("退出目标应用 · {} → 恢复原配置 {profile}", record.display_name)
+            } else if source == "auto" {
                 format!("自动切换 · {} → 配置 {profile}", record.display_name)
             } else {
                 format!("手动切换 · {} → 配置 {profile}", record.display_name)
@@ -829,7 +963,7 @@ impl HubService {
             detail,
             Some(profile),
             process_name,
-            source,
+            if source == "restore" { "auto" } else { source },
         );
         Ok(())
     }
@@ -1330,11 +1464,13 @@ impl HubService {
                 .and_then(|device| device.snapshot())
                 .ok_or_else(|| "设备离线，无法应用本地配置".to_string())?
         };
-        let existing_session = {
+        let (existing_session, existing_auto_origin) = {
             let backend = self.backend.lock().unwrap();
-            backend
-                .find(device_id)
-                .and_then(|device| device.software_session.clone())
+            let device = backend.find(device_id);
+            (
+                device.and_then(|device| device.software_session.clone()),
+                device.and_then(|device| device.auto_origin_profile),
+            )
         };
         // For a real device, capture the baseline from a fresh HID read rather
         // than a snapshot that may be up to one monitor interval old.
@@ -1360,9 +1496,17 @@ impl HubService {
             .map_err(|err| format!("本地配置“{}”不适用于该设备：{err}", local.name))?;
         let mut backup_id: Option<String> = None;
         if existing_session.is_none() {
+            // A local profile may replace an onboard automatic target
+            // directly (target app A -> target app B). The board is currently
+            // on A's override, but the software baseline must still remember
+            // the user's original selection for the eventual exit restore.
+            let mut baseline = current.clone();
+            if let Some(origin) = existing_auto_origin {
+                baseline.active_profile = origin;
+            }
             let backup = self.store.create_backup_for(
                 Some(device_id),
-                &current,
+                &baseline,
                 "应用本地配置前自动备份",
             )?;
             backup_id = Some(backup.id);
@@ -1370,7 +1514,7 @@ impl HubService {
                 device_id: device_id.to_string(),
                 profile_id: profile_id.to_string(),
                 workspace_slot,
-                baseline: current.clone(),
+                baseline,
                 started_at: now_iso(),
             };
             if !demo {
@@ -1378,6 +1522,9 @@ impl HubService {
             }
             let mut backend = self.backend.lock().unwrap();
             if let Some(device) = backend.find_mut(device_id) {
+                if device.auto_origin_profile.is_none() {
+                    device.auto_origin_profile = Some(session.baseline.active_profile);
+                }
                 device.software_session = Some(session);
             }
         } else {
@@ -1452,15 +1599,18 @@ impl HubService {
             return Err(format!("{} 应用本地配置“{}”失败：{err}", display_name, local.name));
         }
         if !demo {
-            let session = self
-                .backend
-                .lock()
-                .unwrap()
-                .find(device_id)
-                .and_then(|device| device.software_session.clone());
+            let (session, origin) = {
+                let backend = self.backend.lock().unwrap();
+                let device = backend.find(device_id);
+                (
+                    device.and_then(|device| device.software_session.clone()),
+                    device.and_then(|device| device.auto_origin_profile),
+                )
+            };
             if let Some(session) = session {
                 self.store.set_software_session(session)?;
             }
+            self.store.set_auto_origin(device_id, origin)?;
         }
         let process_name = app.as_ref().map(|item| item.process_name.clone());
         let detail = match (&app, &rule_id) {
@@ -2758,7 +2908,6 @@ fn scene_summary(scene: &SceneRule) -> String {
 
 fn action_key(action: &DeviceAction) -> String {
     match action {
-        DeviceAction::Restore => "keep:restore-baseline".into(),
         DeviceAction::Onboard(slot) => format!("onboard:{slot}"),
         DeviceAction::Local { profile_id, .. } => format!("local:{profile_id}"),
     }
@@ -2903,6 +3052,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                         .software_session
                         .as_ref()
                         .map(|session| (session.profile_id.clone(), session.workspace_slot)),
+                    auto_origin_profile: device.auto_origin_profile,
                 })
                 .collect::<Vec<_>>();
             (inputs, override_app)
@@ -2956,6 +3106,9 @@ fn auto_switch_loop(weak: Weak<HubService>) {
 
             let Some(app_ref) = app.as_ref() else {
                 reset_candidate(state);
+                if restore_auto_override_now(&service, state, input, None, "已离开目标应用") {
+                    continue;
+                }
                 state.last_failure = None;
                 state.view.state = "observing".into();
                 state.view.message = if settings.demo_mode {
@@ -2971,6 +3124,15 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             };
             if !settings.auto_switch_enabled {
                 reset_candidate(state);
+                if restore_auto_override_now(
+                    &service,
+                    state,
+                    input,
+                    app.as_ref(),
+                    "自动切换已暂停",
+                ) {
+                    continue;
+                }
                 state.view.state = "disabled".into();
                 state.view.message = "自动切换已暂停；仍可手动切换或编辑配置".into();
                 state.view.target = None;
@@ -2981,6 +3143,15 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             }
             if is_self {
                 reset_candidate(state);
+                if restore_auto_override_now(
+                    &service,
+                    state,
+                    input,
+                    app.as_ref(),
+                    "已切换到 HUAN HUB Local",
+                ) {
+                    continue;
+                }
                 state.view.state = "observing".into();
                 state.view.message = "正在使用 HUAN HUB Local 调整设备，保持当前配置".into();
                 state.view.target = None;
@@ -2990,7 +3161,12 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 continue;
             }
 
-            let (rule_id, target) = rules::desired_target_for_device(&scenes, app_ref, &input.record);
+            let (rule_id, mut target) = rules::desired_target_for_device(&scenes, app_ref, &input.record);
+            // Device fallback is retained only for data compatibility. Outside
+            // a matched target app the original manual selection wins.
+            if rule_id.is_none() {
+                target = TargetSpec::Keep;
+            }
             let label = target_label(&target, &local_profiles, &id);
             state.view.target = Some(target.clone());
             state.view.target_label = label.clone();
@@ -2999,7 +3175,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 reset_candidate(state);
                 state.view.state = "manual_hold".into();
                 state.view.message = format!(
-                    "已手动选择配置 {}；仅 {} 保持，切换前台应用后恢复自动",
+                    "已手动选择配置 {}，并作为 {} 新的原选择配置；当前应用期间不再自动覆盖，离开后仍保持",
                     input.snapshot.as_ref().map(|s| s.active_profile).unwrap_or(1),
                     input.record.display_name
                 );
@@ -3023,16 +3199,26 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             let mut action: Option<DeviceAction> = None;
             let mut already_message: Option<String> = None;
             let mut action_error: Option<String> = None;
+            let mut keep_original = false;
             match &target {
                 TargetSpec::Keep => {
-                    if input.software_profile.is_some() {
-                        action = Some(DeviceAction::Restore);
-                    } else {
+                    keep_original = true;
+                    let reason = format!("{} 不是自动切换目标", app_ref.process_name);
+                    if restore_auto_override_now(
+                        &service,
+                        state,
+                        input,
+                        Some(app_ref),
+                        &reason,
+                    ) {
+                        continue;
+                    }
+                    {
                         already_message = Some(if rule_id.is_some() {
-                            format!("{} 对此设备保持当前配置 {}", app_ref.process_name, snapshot.active_profile)
+                            format!("{} 的目标为保持原配置，{} 保持配置 {}", app_ref.process_name, input.record.display_name, snapshot.active_profile)
                         } else {
                             format!(
-                                "{} 未命中场景，{} 保持配置 {}",
+                                "{} 不是自动切换目标，{} 保持原选择配置 {}",
                                 app_ref.process_name, input.record.display_name, snapshot.active_profile
                             )
                         });
@@ -3109,7 +3295,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             if let Some(message) = already_message {
                 reset_candidate(state);
                 state.last_failure = None;
-                state.view.state = "observing".into();
+                state.view.state = if keep_original { "restored" } else { "observing" }.into();
                 state.view.message = message;
                 state.view.error = None;
                 state.view.candidate_since = None;
@@ -3164,32 +3350,6 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             }
 
             let outcome: Result<LastSwitch, String> = match &action {
-                DeviceAction::Restore => match service.restore_software_baseline_if_needed(&id) {
-                    Ok(_) => {
-                        let profile = service
-                            .backend
-                            .lock()
-                            .unwrap()
-                            .find(&id)
-                            .and_then(|device| device.snapshot())
-                            .map(|snapshot| snapshot.active_profile)
-                            .unwrap_or(snapshot.active_profile);
-                        let message = format!(
-                            "已为 {} 恢复 {} 的原始板载配置",
-                            app_ref.process_name, input.record.display_name
-                        );
-                        Ok(LastSwitch {
-                            timestamp: now_iso(),
-                            process_name: app_ref.process_name.clone(),
-                            profile,
-                            rule_id: rule_id.clone(),
-                            source: "auto".into(),
-                            success: true,
-                            message,
-                        })
-                    }
-                    Err(err) => Err(err),
-                },
                 DeviceAction::Onboard(slot) => match service.perform_switch(
                     *slot,
                     &id,
@@ -3326,6 +3486,124 @@ fn auto_switch_loop(weak: Weak<HubService>) {
         runtime.current_app = app;
         runtime.demo_mode = settings.demo_mode;
         mirror_selected(&mut runtime, selected_id.as_deref());
+    }
+}
+
+/// Immediately undo a temporary automatic target. Returns true when this
+/// device had an override (including a failed restore that is in backoff).
+fn restore_auto_override_now(
+    service: &HubService,
+    state: &mut DeviceLoopState,
+    input: &DeviceInput,
+    app: Option<&ForegroundApp>,
+    reason: &str,
+) -> bool {
+    if input.software_profile.is_none() && input.auto_origin_profile.is_none() {
+        return false;
+    }
+    state.candidate_key = None;
+    state.candidate_since = None;
+    state.candidate_iso = None;
+    state.view.candidate_since = None;
+    let key = "restore-auto-origin".to_string();
+    if let Some((failure_key, at)) = &state.last_failure {
+        if failure_key == &key && at.elapsed() < AUTO_FAILURE_RETRY {
+            let remaining = AUTO_FAILURE_RETRY
+                .saturating_sub(at.elapsed())
+                .as_millis()
+                .max(1);
+            state.view.state = "error".into();
+            state.view.message = format!(
+                "{} 恢复原选择配置失败，{} ms 后重试",
+                input.record.display_name, remaining
+            );
+            return true;
+        }
+    }
+    match service.restore_auto_override(&input.record.id, app, reason) {
+        Ok(Some(last)) => {
+            state.last_failure = None;
+            state.last_switch = Some(last.clone());
+            state.view.last_switch = Some(last.clone());
+            state.view.state = "restored".into();
+            state.view.message = last.message.clone();
+            state.view.error = None;
+            state.view.target = Some(TargetSpec::Onboard { slot: last.profile });
+            state.view.target_label = format!("原配置 {}", last.profile);
+            state.view.matched_rule_id = None;
+            state.view.suppressed_process = None;
+            let backend = service.backend.lock().unwrap();
+            if let Some(device) = backend.find(&input.record.id) {
+                if let Some(snapshot) = device.snapshot() {
+                    state.view.active_profile = snapshot.active_profile;
+                    state.view.connected = snapshot.connected;
+                }
+                state.view.active_local_profile_id = device
+                    .software_session
+                    .as_ref()
+                    .map(|session| session.profile_id.clone());
+            }
+            true
+        }
+        Ok(None) => {
+            state.last_failure = None;
+            state.view.state = "observing".into();
+            state.view.error = None;
+            state.view.target = None;
+            state.view.target_label = "保持当前".into();
+            state.view.matched_rule_id = None;
+            let backend = service.backend.lock().unwrap();
+            if let Some(device) = backend.find(&input.record.id) {
+                if let Some(snapshot) = device.snapshot() {
+                    state.view.active_profile = snapshot.active_profile;
+                    state.view.connected = snapshot.connected;
+                    state.view.message = format!(
+                        "{} {}，{} 保持原选择配置 {}",
+                        app.map(|item| item.process_name.as_str()).unwrap_or("当前前台"),
+                        reason,
+                        input.record.display_name,
+                        snapshot.active_profile
+                    );
+                }
+                state.view.active_local_profile_id = device
+                    .software_session
+                    .as_ref()
+                    .map(|session| session.profile_id.clone());
+            }
+            true
+        }
+        Err(err) => {
+            state.last_failure = Some((key.clone(), Instant::now()));
+            let message = format!("{} 恢复原选择配置失败：{err}", input.record.display_name);
+            let should_log = match &state.last_logged_failure {
+                Some((logged_key, at))
+                    if logged_key == &key && at.elapsed() < Duration::from_secs(15) => false,
+                _ => true,
+            };
+            if should_log {
+                log_event(
+                    &service.store,
+                    "error",
+                    format!("恢复原选择配置失败 · {}", input.record.display_name),
+                    message.clone(),
+                    input.auto_origin_profile,
+                    app.map(|item| item.process_name.clone()),
+                    "auto",
+                );
+                state.last_logged_failure = Some((key, Instant::now()));
+            }
+            state.view.state = "error".into();
+            state.view.message = message.clone();
+            state.view.error = Some(message);
+            state.view.target = input.auto_origin_profile.map(|slot| TargetSpec::Onboard { slot });
+            state.view.target_label = input
+                .auto_origin_profile
+                .map(|slot| format!("原配置 {slot}"))
+                .unwrap_or_else(|| "保持当前".into());
+            state.view.matched_rule_id = None;
+            state.view.candidate_since = None;
+            true
+        }
     }
 }
 
@@ -3473,6 +3751,158 @@ mod tests {
                 && ying.active_profile == 3
                 && beast.active_local_profile_id.as_deref() == Some("local-demo-beastx-aim")
         }));
+        service.shutdown();
+    }
+
+    #[test]
+    fn auto_override_restores_original_immediately_on_leave_without_debounce() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        service.start_background();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), Some("工作计划".into()))
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+                && live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile == 3
+                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_local_profile_id.as_deref()
+                    == Some("local-demo-beastx-office")
+        }));
+        {
+            let backend = service.backend.lock().unwrap();
+            assert_eq!(backend.find(DEMO_HUAN_ID).unwrap().auto_origin_profile, Some(1));
+            assert_eq!(backend.find(DEMO_YING_ID).unwrap().auto_origin_profile, Some(1));
+            assert_eq!(backend.find(DEMO_BEASTX_ID).unwrap().auto_origin_profile, Some(1));
+        }
+        // The configured debounce applies to entering target apps, not to
+        // returning the user's original selection.
+        let mut settings = service.store.settings();
+        settings.debounce_ms = 3000;
+        service.update_settings(settings).unwrap();
+        let started = Instant::now();
+        service
+            .set_demo_foreground(Some("Explorer.exe".into()), Some("桌面".into()))
+            .unwrap();
+        assert!(wait_until(Duration::from_millis(1100), || {
+            let live = service.live_state();
+            let huan = live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap();
+            let ying = live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap();
+            let beast = live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap();
+            huan.active_profile == 1
+                && ying.active_profile == 1
+                && beast.active_profile == 1
+                && beast.active_local_profile_id.is_none()
+        }), "离开目标应用后未在防抖时长内恢复原配置");
+        assert!(started.elapsed() < Duration::from_millis(1500));
+        let restored = service.live_state();
+        let huan = device_state(&restored, DEMO_HUAN_ID);
+        assert!(huan.last_switch.as_ref().is_some_and(|last| last.profile == 1
+            && last.message.contains("恢复原选择配置 1")));
+        {
+            let backend = service.backend.lock().unwrap();
+            for id in [DEMO_HUAN_ID, DEMO_YING_ID, DEMO_BEASTX_ID] {
+                let device = backend.find(id).unwrap();
+                assert_eq!(device.auto_origin_profile, None);
+                assert!(device.software_session.is_none());
+            }
+        }
+        assert!(service.store.activity().iter().any(|event| event.title.contains("退出目标应用")
+            && event.title.contains("恢复原配置 1")));
+        // Stable after the restore: no fallback profile is applied later.
+        sleep(Duration::from_millis(550));
+        assert!(service.live_state().devices.iter().all(|device| device.active_profile == 1));
+        service.shutdown();
+    }
+
+    #[test]
+    fn direct_target_to_target_keeps_the_first_original_until_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        service.start_background();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            service.live_state().devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+        }));
+        // Direct A -> B without an unrelated app in between. B targets
+        // profile 3, but the original profile 1 remains the restore point.
+        service
+            .set_demo_foreground(Some("HuanDemo-Music.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 3
+                && live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_local_profile_id.as_deref()
+                    == Some("local-demo-ying-movie")
+                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_profile == 3
+        }));
+        assert_eq!(service.backend.lock().unwrap().find(DEMO_HUAN_ID).unwrap().auto_origin_profile, Some(1));
+        service
+            .set_demo_foreground(Some("NotATarget.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(2), || {
+            let live = service.live_state();
+            live.devices.iter().all(|device| device.active_profile == 1 && device.active_local_profile_id.is_none())
+        }), "连续切换目标应用后未恢复最初的配置 1");
+        assert!(service.backend.lock().unwrap().find(DEMO_HUAN_ID).unwrap().software_session.is_none());
+        service.shutdown();
+    }
+
+    #[test]
+    fn manual_selection_during_override_replaces_the_restore_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        service.start_background();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            service.live_state().devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+        }));
+        let manual = service.switch_profile_manual(3, Some(DEMO_HUAN_ID)).unwrap();
+        assert_eq!(manual.device.as_ref().unwrap().active_profile, 3);
+        assert_eq!(service.backend.lock().unwrap().find(DEMO_HUAN_ID).unwrap().auto_origin_profile, None);
+        service
+            .set_demo_foreground(Some("Explorer.exe".into()), None)
+            .unwrap();
+        sleep(Duration::from_millis(650));
+        let live = service.live_state();
+        assert_eq!(live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile, 3);
+        assert_eq!(device_state(&live, DEMO_HUAN_ID).suppressed_process, None);
+        service.shutdown();
+    }
+
+    #[test]
+    fn pausing_auto_restores_origin_and_reenabling_overrides_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        service.start_background();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            service.live_state().devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+        }));
+        let mut settings = service.store.settings();
+        settings.auto_switch_enabled = false;
+        settings.debounce_ms = 3000;
+        service.update_settings(settings.clone()).unwrap();
+        assert!(wait_until(Duration::from_millis(1300), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 1
+                && device_state(&live, DEMO_HUAN_ID).state == "disabled"
+        }), "暂停自动后未恢复原选择配置");
+        assert_eq!(service.backend.lock().unwrap().find(DEMO_HUAN_ID).unwrap().auto_origin_profile, None);
+        settings.auto_switch_enabled = true;
+        service.update_settings(settings).unwrap();
+        assert!(wait_until(Duration::from_secs(6), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+                && device_state(&live, DEMO_HUAN_ID).state == "switched"
+        }), "重新开启自动后未再次应用目标应用配置");
+        assert_eq!(service.backend.lock().unwrap().find(DEMO_HUAN_ID).unwrap().auto_origin_profile, Some(1));
         service.shutdown();
     }
 
@@ -3632,7 +4062,8 @@ mod tests {
             created_at: now_iso(),
         };
         service.upsert_scene(scene.clone()).unwrap();
-        // Scope only YING: HUAN and BEAST X keep their fallback (also set one for BEAST X).
+        // Scope only YING. Even a legacy explicit fallback on BEAST X must not
+        // rewrite the original selection outside a matched target app.
         service
             .set_device_fallback(DEMO_BEASTX_ID, TargetSpec::Onboard { slot: 3 })
             .unwrap();
@@ -3643,15 +4074,15 @@ mod tests {
         assert!(wait_until(Duration::from_secs(4), || {
             let live = service.live_state();
             live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile == 2
-                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_profile == 3
         }));
         let live = service.live_state();
         let ying = device_state(&live, DEMO_YING_ID);
         assert_eq!(ying.matched_rule_id.as_deref(), Some("code-scene"));
         let beast = device_state(&live, DEMO_BEASTX_ID);
         assert!(beast.matched_rule_id.is_none());
-        assert_eq!(beast.target, Some(TargetSpec::Onboard { slot: 3 }));
-        // HUAN fallback is keep, so its profile stays 1.
+        assert_eq!(beast.target, Some(TargetSpec::Keep));
+        assert_eq!(live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_profile, 1);
+        // HUAN is not targeted either, so its original profile stays 1.
         assert_eq!(live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile, 1);
 
         // All-device scene with per-device overrides and model/default resolution.

@@ -155,6 +155,7 @@ interface MockDevice {
   fallback: TargetSpec;
   snapshot: DeviceSnapshot;
   software: { profileId: string; workspaceSlot: number; baseline: DeviceSnapshot } | null;
+  autoOrigin: number | null;
   suppressedProcess: string | null;
   view: DeviceRuntimeView;
   candidateKey: string | null;
@@ -259,6 +260,7 @@ function createInitialState(): MockState {
     fallback: { kind: "keep" },
     snapshot: makeSnapshot("HUAN 8K · 演示设备", 0xa863, 0xa864, 86, true),
     software: null,
+    autoOrigin: null,
     suppressedProcess: null,
     view: initialView("demo-huan", "幻 HUAN 8K", "huan", makeSnapshot("HUAN 8K · 演示设备", 0xa863, 0xa864, 86, true)),
     candidateKey: null,
@@ -274,6 +276,7 @@ function createInitialState(): MockState {
     fallback: { kind: "keep" },
     snapshot: makeSnapshot("影 / YING · 演示设备", 0xa874, 0xa875, 92, true),
     software: null,
+    autoOrigin: null,
     suppressedProcess: null,
     view: initialView("demo-ying", "影 YING", "ying", makeSnapshot("影 / YING · 演示设备", 0xa874, 0xa875, 92, true)),
     candidateKey: null,
@@ -289,6 +292,7 @@ function createInitialState(): MockState {
     fallback: { kind: "keep" },
     snapshot: makeSnapshot("花•兽 X / BEAST X · 演示设备", 0xa883, 0xa884, 74, true),
     software: null,
+    autoOrigin: null,
     suppressedProcess: null,
     view: initialView("demo-beastx", "花•兽 X", "beast-x", makeSnapshot("花•兽 X / BEAST X · 演示设备", 0xa883, 0xa884, 74, true)),
     candidateKey: null,
@@ -691,7 +695,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.22.0-mock",
+    appVersion: "0.22.1-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -734,6 +738,7 @@ function restoreBaseline(dev: MockDevice) {
   if (!dev.software) return false;
   dev.snapshot = clone(dev.software.baseline);
   dev.software = null;
+  dev.autoOrigin = null;
   log(
     "auto-switch",
     `已恢复 ${dev.displayName} 的原始板载配置`,
@@ -748,10 +753,15 @@ function restoreBaseline(dev: MockDevice) {
 function applyLocal(dev: MockDevice, profile: LocalProfile, appName: string, ruleId: string | null) {
   if (!dev.software) {
     backup(dev, "应用本地配置前自动备份");
+    const baseline = clone(dev.snapshot);
+    // A local target may directly replace an onboard target. The temporary
+    // onboard slot must not become the baseline to restore on exit.
+    if (dev.autoOrigin !== null) baseline.activeProfile = dev.autoOrigin;
+    if (dev.autoOrigin === null) dev.autoOrigin = dev.snapshot.activeProfile;
     dev.software = {
       profileId: profile.id,
       workspaceSlot: dev.snapshot.activeProfile,
-      baseline: clone(dev.snapshot),
+      baseline,
     };
   }
   const slot = dev.software.workspaceSlot;
@@ -787,7 +797,15 @@ function applyLocal(dev: MockDevice, profile: LocalProfile, appName: string, rul
 
 function switchOnboard(dev: MockDevice, slot: number, appName: string, ruleId: string | null, source: string) {
   restoreBaseline(dev);
+  const beforeProfile = dev.snapshot.activeProfile;
   dev.snapshot.activeProfile = slot;
+  if (source === "auto") {
+    const origin = dev.autoOrigin ?? beforeProfile;
+    dev.autoOrigin = origin === slot ? null : origin;
+  } else {
+    // Manual choice becomes the new original; restore has consumed it.
+    dev.autoOrigin = null;
+  }
   dev.snapshot.readAt = nowIso();
   const last: LastSwitch = {
     timestamp: nowIso(),
@@ -799,23 +817,66 @@ function switchOnboard(dev: MockDevice, slot: number, appName: string, ruleId: s
     message:
       source === "auto"
         ? `已为 ${appName} 将 ${dev.displayName} 切换到配置 ${slot}`
+        : source === "restore"
+          ? `${appName} 已不是自动切换目标，${dev.displayName} 已恢复原选择配置 ${slot}`
         : `已手动将 ${dev.displayName} 切换到配置 ${slot}`,
   };
   dev.view.activeProfile = slot;
   dev.view.activeLocalProfileId = null;
   dev.view.lastSwitch = last;
-  dev.view.state = source === "manual" ? "manual_hold" : "switched";
+  dev.view.state = source === "manual" ? "manual_hold" : source === "restore" ? "restored" : "switched";
   dev.view.message = last.message;
   log(
     "auto-switch",
-    `${source === "auto" ? "自动" : "手动"}切换 · ${dev.displayName} → 配置 ${slot}`,
+    `${source === "restore" ? "退出目标应用 · 恢复原配置" : source === "auto" ? "自动切换" : "手动切换"} · ${dev.displayName} → 配置 ${slot}`,
     source === "auto"
       ? `${appName}${ruleId ? ` 命中场景 ${ruleId}` : " 使用设备默认目标"}`
-      : `当前前台：${appName}（仅本设备保持）`,
+          : source === "restore"
+            ? `已离开目标应用，立即恢复原选择配置 ${slot}`
+            : `当前前台：${appName}（手动选择，成为新的原选择配置，离开后仍保持）`,
     slot,
     appName,
     source,
   );
+}
+
+function restoreAutoOverride(dev: MockDevice, appName: string | null, reason: string): boolean {
+  if (!dev.software && dev.autoOrigin === null) return false;
+  const process = appName ?? "当前前台";
+  if (dev.software) {
+    restoreBaseline(dev);
+  } else {
+    const slot = dev.autoOrigin!;
+    if (dev.snapshot.activeProfile !== slot) {
+      switchOnboard(dev, slot, process, null, "restore");
+    } else {
+      dev.autoOrigin = null;
+    }
+  }
+  const profile = dev.snapshot.activeProfile;
+  const message = `${process} ${reason}，${dev.displayName} 已恢复原选择配置 ${profile}`;
+  const last: LastSwitch = {
+    timestamp: nowIso(),
+    processName: process,
+    profile,
+    ruleId: null,
+    source: "auto",
+    success: true,
+    message,
+  };
+  dev.candidateKey = null;
+  dev.candidateSince = null;
+  dev.view.state = "restored";
+  dev.view.message = message;
+  dev.view.error = null;
+  dev.view.lastSwitch = last;
+  dev.view.target = { kind: "onboard", slot: profile };
+  dev.view.targetLabel = `原配置 ${profile}`;
+  dev.view.matchedRuleId = null;
+  dev.view.candidateSince = null;
+  dev.view.activeProfile = profile;
+  dev.view.activeLocalProfileId = null;
+  return true;
 }
 
 function tick() {
@@ -829,6 +890,7 @@ function tick() {
     if (!app) {
       dev.candidateKey = null;
       dev.candidateSince = null;
+      if (restoreAutoOverride(dev, null, "已离开目标应用")) continue;
       dev.view.state = "observing";
       dev.view.message = "演示模式：选择模拟前台应用以验证规则引擎";
       dev.view.target = null;
@@ -837,6 +899,7 @@ function tick() {
       continue;
     }
     if (!state.settings.autoSwitchEnabled) {
+      if (restoreAutoOverride(dev, app.processName, "自动切换已暂停")) continue;
       dev.view.state = "disabled";
       dev.view.message = "自动切换已暂停；仍可手动切换或编辑配置";
       dev.candidateKey = null;
@@ -855,7 +918,9 @@ function tick() {
         (!item.windowTitleContains.trim() ||
           app.windowTitle.toLowerCase().includes(item.windowTitleContains.trim().toLowerCase())),
     );
-    const target: TargetSpec = scene ? resolveTarget(scene, dev) : clone(dev.fallback);
+    // Legacy fallback data is retained, but never applied outside a matched
+    // target app: the user's original manual selection is restored instead.
+    const target: TargetSpec = scene ? resolveTarget(scene, dev) : { kind: "keep" };
     const label = targetLabel(target, state.localProfiles, dev.id);
     dev.view.target = clone(target);
     dev.view.targetLabel = label;
@@ -864,20 +929,18 @@ function tick() {
       dev.candidateKey = null;
       dev.candidateSince = null;
       dev.view.state = "manual_hold";
-      dev.view.message = `已手动选择配置 ${dev.snapshot.activeProfile}；仅 ${dev.displayName} 保持，切换前台应用后恢复自动`;
+      dev.view.message = `已手动选择配置 ${dev.snapshot.activeProfile}，并作为 ${dev.displayName} 新的原选择配置；当前应用期间不再自动覆盖，离开后仍保持`;
       continue;
     }
-    let action: "restore" | "onboard" | "local" | null = null;
+    let action: "onboard" | "local" | null = null;
     let actingSlot = 0;
     let actingLocal: LocalProfile | null = null;
     let alreadyMessage = "";
     if (target.kind === "keep") {
-      if (dev.software) action = "restore";
-      else {
-        alreadyMessage = scene
-          ? `${app.processName} 对此设备保持当前配置 ${dev.snapshot.activeProfile}`
-          : `${app.processName} 未命中场景，${dev.displayName} 保持配置 ${dev.snapshot.activeProfile}`;
-      }
+      if (restoreAutoOverride(dev, app.processName, "不是自动切换目标")) continue;
+      alreadyMessage = scene
+        ? `${app.processName} 的目标为保持原配置，${dev.displayName} 保持配置 ${dev.snapshot.activeProfile}`
+        : `${app.processName} 不是自动切换目标，${dev.displayName} 保持原选择配置 ${dev.snapshot.activeProfile}`;
     } else if (target.kind === "onboard") {
       actingSlot = target.slot;
       if (dev.software || dev.snapshot.activeProfile !== target.slot) action = "onboard";
@@ -907,13 +970,13 @@ function tick() {
     if (alreadyMessage) {
       dev.candidateKey = null;
       dev.candidateSince = null;
-      dev.view.state = "observing";
+      dev.view.state = target.kind === "keep" ? "restored" : "observing";
       dev.view.message = alreadyMessage;
       dev.view.error = null;
       continue;
     }
     if (!action) continue;
-    const actionKey = action === "onboard" ? `onboard:${actingSlot}` : action === "local" ? `local:${actingLocal!.id}` : "restore";
+    const actionKey = action === "onboard" ? `onboard:${actingSlot}` : `local:${actingLocal!.id}`;
     const key = `${processKey}|${actionKey}|${scene?.id ?? "fallback"}`;
     if (dev.candidateKey !== key) {
       dev.candidateKey = key;
@@ -928,21 +991,7 @@ function tick() {
       continue;
     }
     try {
-      if (action === "restore") {
-        restoreBaseline(dev);
-        dev.view.state = "switched";
-        dev.view.message = `已为 ${app.processName} 恢复 ${dev.displayName} 的原始板载配置`;
-        dev.view.activeProfile = dev.snapshot.activeProfile;
-        dev.view.lastSwitch = {
-          timestamp: nowIso(),
-          processName: app.processName,
-          profile: dev.snapshot.activeProfile,
-          ruleId: scene?.id ?? null,
-          source: "auto",
-          success: true,
-          message: dev.view.message,
-        };
-      } else if (action === "onboard") {
+      if (action === "onboard") {
         switchOnboard(dev, actingSlot, app.processName, scene?.id ?? null, "auto");
       } else {
         applyLocal(dev, actingLocal!, app.processName, scene?.id ?? null);
@@ -1003,7 +1052,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.22.0-mock",
+      appVersion: "0.22.1-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],

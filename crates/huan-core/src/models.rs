@@ -1118,7 +1118,7 @@ pub struct DeviceRuntimeView {
     pub device_id: String,
     pub display_name: String,
     pub model_key: String,
-    /// disabled, observing, candidate, switched, manual_hold, error, offline.
+    /// disabled, observing, candidate, switched, restored, manual_hold, error, offline.
     pub state: String,
     pub message: String,
     pub matched_rule_id: Option<String>,
@@ -1342,7 +1342,7 @@ pub struct LastSwitch {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoRuntime {
-    /// idle, disabled, observing, candidate, switched, no_device, manual_hold, error.
+    /// idle, disabled, observing, candidate, switched, restored, no_device, manual_hold, error.
     pub state: String,
     pub message: String,
     pub current_app: Option<ForegroundApp>,

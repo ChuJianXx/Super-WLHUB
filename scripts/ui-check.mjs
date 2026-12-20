@@ -101,6 +101,44 @@ await step("auto-multi-device", async () => {
   const workRow = page.locator(".v2-scene-row", { hasText: "HuanDemo-Work.exe" });
   const workText = await workRow.innerText();
   check("场景行展示每设备不同目标", workText.includes("幻 HUAN 8K") && workText.includes("配置 2") && workText.includes("影 YING") && workText.includes("配置 3") && workText.includes("本地配置 · 办公低延迟"), workText.replace(/\s+/g, " "));
+  // Leaving the target app must undo every temporary override immediately,
+  // including the local software overlay, instead of keeping a fallback.
+  await page.locator(".demo-app-btn", { hasText: "非目标应用" }).click();
+  const restoredByOther = await waitFor(async () => {
+    const huan = await runtimeCard("幻 HUAN 8K").innerText();
+    const ying = await runtimeCard("影 YING").innerText();
+    const beast = await runtimeCard("花•兽 X").innerText();
+    return huan.includes("板载 1") && ying.includes("板载 1") && beast.includes("板载 1") && !beast.includes("本地 · 办公低延迟") && huan.includes("原选择配置已生效") && beast.includes("已恢复原选择配置 1");
+  }, 20, 100);
+  check("切到非目标应用后三台设备恢复各自原配置并退出本地覆盖", restoredByOther, [
+    (await runtimeCard("幻 HUAN 8K").innerText()).replace(/\s+/g, " "),
+    (await runtimeCard("影 YING").innerText()).replace(/\s+/g, " "),
+    (await runtimeCard("花•兽 X").innerText()).replace(/\s+/g, " "),
+  ].join(" || "));
+  await page.locator(".demo-app-btn", { hasText: "HuanDemo-Work" }).click();
+  const reapplied = await waitFor(async () => {
+    const huan = await runtimeCard("幻 HUAN 8K").innerText();
+    const ying = await runtimeCard("影 YING").innerText();
+    const beast = await runtimeCard("花•兽 X").innerText();
+    return huan.includes("板载 2") && ying.includes("板载 3") && beast.includes("本地 · 办公低延迟") && beast.includes("自动");
+  }, 30, 140);
+  check("重新进入目标应用再次应用临时配置", reapplied);
+  await page.locator(".demo-app-btn", { hasText: "释放前台模拟" }).click();
+  const restoredOnRelease = await waitFor(async () => {
+    const huan = await runtimeCard("幻 HUAN 8K").innerText();
+    const ying = await runtimeCard("影 YING").innerText();
+    const beast = await runtimeCard("花•兽 X").innerText();
+    return huan.includes("板载 1") && ying.includes("板载 1") && beast.includes("板载 1") && !beast.includes("本地 · 办公低延迟") && huan.includes("已恢复原选择配置 1");
+  }, 20, 100);
+  check("释放前台模拟后也恢复原配置而不是停留在最后一次自动目标", restoredOnRelease, (await runtimeCard("幻 HUAN 8K").innerText()).replace(/\s+/g, " "));
+  await page.locator(".demo-app-btn", { hasText: "HuanDemo-Work" }).click();
+  const activeForManual = await waitFor(async () => {
+    const huan = await runtimeCard("幻 HUAN 8K").innerText();
+    const ying = await runtimeCard("影 YING").innerText();
+    const beast = await runtimeCard("花•兽 X").innerText();
+    return huan.includes("板载 2") && ying.includes("板载 3") && beast.includes("本地 · 办公低延迟");
+  }, 30, 140);
+  check("退出再进入后可继续正常自动切换", activeForManual);
 });
 
 await step("manual-override-per-device", async () => {

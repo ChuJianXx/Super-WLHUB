@@ -102,7 +102,7 @@ export function RuleDialog({
   }, [apps, search]);
 
   const defaultSpec = parseTargetValue(defaultTarget);
-  const defaultLabel = defaultSpec.kind === "onboard" ? `配置 ${defaultSpec.slot}` : "保持当前";
+  const defaultLabel = defaultSpec.kind === "onboard" ? `配置 ${defaultSpec.slot}` : "保持原选择";
   const toggleDevice = (id: string, checked: boolean) => {
     setSelectedDevices((current) =>
       checked ? [...new Set([...current, id])] : current.filter((item) => item !== id),
@@ -156,7 +156,7 @@ export function RuleDialog({
       open={open}
       onClose={onClose}
       title={scene ? "编辑应用场景" : "新增应用场景"}
-      subtitle="同一前台应用，可以为每台设备分别选择板载配置、本地软件配置或保持当前"
+      subtitle="仅在目标应用位于前台时临时切换配置；离开后自动恢复原选择。可为每台设备分别选择板载配置或本地软件配置。"
       size="xl"
       footer={
         <>
@@ -337,7 +337,7 @@ export function RuleDialog({
                       }
                     >
                       <option value="">跟随规则默认（{defaultLabel}）</option>
-                      <option value="keep">保持当前配置</option>
+                      <option value="keep">保持原选择配置（不覆盖）</option>
                       {DEFAULT_SLOTS.slice(0, device.profileCount).map((slot) => (
                         <option key={slot} value={`onboard:${slot}`}>
                           板载配置 {slot}
@@ -360,7 +360,7 @@ export function RuleDialog({
           <label className="field rule-default-target">
             <span>规则默认目标（设备未单独指定时）</span>
             <select value={defaultTarget} onChange={(event) => setDefaultTarget(event.target.value)}>
-              <option value="keep">保持当前配置</option>
+              <option value="keep">不切换（保持原选择配置）</option>
               {DEFAULT_SLOTS.map((slot) => (
                 <option key={slot} value={`onboard:${slot}`}>
                   切换到板载配置 {slot}

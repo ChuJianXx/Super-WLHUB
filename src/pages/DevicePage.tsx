@@ -48,12 +48,14 @@ function runtimeHeadline(runtime: AutoRuntime) {
       return "准备切换配置";
     case "switched":
       return "已自动切换配置";
+    case "restored":
+      return "已恢复原选择配置";
     case "no_device":
       return "等待设备连接";
     case "error":
       return "切换需要处理";
     case "observing":
-      return runtime.targetProfile ? "自动切换运行中" : "正在观察前台应用";
+      return runtime.targetProfile ? "目标应用的临时配置生效中" : "保持原选择配置";
     default:
       return "自动切换引擎";
   }
@@ -208,7 +210,7 @@ export function DevicePage({
         <div className="disconnect-feature-grid">
           <div className="mini-feature panel">
             <span className="mini-feature-icon"><AppWindow size={20} /></span>
-            <div><b>按应用自动切换</b><p>监听 Windows 前台进程，规则命中后切换三档板载配置。</p></div>
+            <div><b>按应用自动切换</b><p>仅在目标应用位于前台时临时切换；退出目标应用后恢复原选择配置。</p></div>
           </div>
           <div className="mini-feature panel">
             <span className="mini-feature-icon"><SlidersHorizontal size={20} /></span>
@@ -377,11 +379,11 @@ export function DevicePage({
             {targetMeta ? (
               <ProfilePill meta={targetMeta} active compact />
             ) : (
-              <div className="flow-keep"><span>保持当前配置</span><small>未指定目标</small></div>
+              <div className="flow-keep"><span>原选择配置生效</span><small>非目标应用 / 未指定切换</small></div>
             )}
           </div>
           <button type="button" className="text-link" onClick={() => onNavigate("auto")}>
-            管理 {profileMeta.length ? "应用规则与默认配置" : "自动切换"} <ChevronRight size={15} />
+            管理 {profileMeta.length ? "应用规则与恢复行为" : "自动切换"} <ChevronRight size={15} />
           </button>
         </section>
 

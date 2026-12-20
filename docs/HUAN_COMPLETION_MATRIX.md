@@ -1,4 +1,4 @@
-# HUAN（幻）官方功能完成度矩阵（v0.22.0，2026-12-21）
+# HUAN（幻）官方功能完成度矩阵（v0.22.1，2026-12-21）
 
 范围：只对幻 HUAN 8K 承诺完整功能；其他型号保留统一接口/能力门禁，由使用者自行编辑代码适配；不实现 1K 接收器。
 
@@ -38,12 +38,12 @@
 | 项目 | 状态 |
 |---|---|
 | GitHub 公开仓库 | https://github.com/ChuJianXx/HUAN-HUB-Local |
-| 最新同步提交 | 以 `git ls-remote origin refs/heads/main` 为准（v0.22.0 新增官方式宏录制） |
+| 最新同步提交 | 以 `git ls-remote origin refs/heads/main` 为准（v0.22.1 修正自动切换临时覆盖与退出恢复） |
 | 许可证 | MIT；THIRD-PARTY-NOTICES |
 | 构建脚本本地路径 | 工具链/目标目录改环境变量，探针路径参数化/临时目录 |
-| 发布产物 | release/ 下 v0.22.0 EXE、NSIS、portable ZIP、source ZIP、SHA256SUMS |
-| Rust 测试 | 66 项通过（v0.22.0 后端协议与编码未改动；新增录制在前端复用既有宏写入） |
-| Playwright | 102 项通过、0 控制台错误（v0.22.0 新增宏录制9项断言） |
+| 发布产物 | release/ 下 v0.22.1 EXE、NSIS、portable ZIP、source ZIP、SHA256SUMS |
+| Rust 测试 | 71 项通过（v0.22.1 新增4项自动切换状态机测试与1项旧状态升级恢复测试） |
+| Playwright | 106 项通过、0 控制台错误（v0.22.1 新增退出目标恢复、重新进入与释放前台断言） |
 | TypeScript | typecheck 通过 |
 
 ## 仍需的外部条件
