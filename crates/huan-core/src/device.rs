@@ -1,0 +1,1684 @@
+//! Real HUAN 8K transport and read/write codec.
+//!
+//! The transport only keeps a handle during one logical operation. This makes
+//! reconnects trivial and prevents stale handles when the mouse changes between
+//! wired USB and its 8K receiver.
+
+use crate::models::{
+    now_iso, parse_hex_color, ButtonMapping, DeviceSnapshot, DpiStage, ProfileSettings, ReceiverImageInfo,
+    WheelLighting, DPI_MAX, DPI_MIN, MAX_DPI_STAGES, PROFILE_COUNT, STANDARD_BUTTON_CODES,
+};
+use crate::protocol::{build_request, parse_response, ProtocolError};
+use crate::receiver_image::build_type1_program_packets;
+use crate::{PID_RECEIVER, PID_WIRED, VENDOR_ID};
+use encoding_rs::{GBK, UTF_16LE};
+use hidapi::{HidApi, HidDevice};
+use std::thread::sleep;
+use std::time::Duration;
+use thiserror::Error;
+
+const COMMON_DELAY: Duration = Duration::from_millis(42);
+const RETRY_DELAY: Duration = Duration::from_millis(22);
+const HID_BUFFER_LEN: usize = 65;
+
+#[derive(Debug, Error)]
+pub enum DeviceError {
+    #[error(transparent)]
+    Protocol(#[from] ProtocolError),
+    #[error("HID 通信失败：{0}")]
+    Hid(#[from] hidapi::HidError),
+    #[error("未检测到万灵幻 HUAN 8K 设备（36A7:A864 有线或已配对的 36A7:A863 接收器）")]
+    NoDevice,
+    #[error("{0}")]
+    Unavailable(String),
+    #[error("设备回读校验失败：{0}")]
+    Verification(String),
+    #[error("设备返回了不兼容的数据：{0}")]
+    InvalidData(String),
+}
+
+#[derive(Debug, Clone)]
+struct Handshake {
+    firmware: String,
+    device_pid: u16,
+}
+
+pub struct HuanHid {
+    device: HidDevice,
+    report_type: u8,
+    transport_pid: u16,
+    firmware: String,
+    device_pid: u16,
+    receiver_firmware: Option<String>,
+    receiver_available: bool,
+    pub interface_description: String,
+}
+
+impl HuanHid {
+    fn new(device: HidDevice, transport_pid: u16, interface_description: String) -> Self {
+        Self {
+            device,
+            report_type: 2,
+            transport_pid,
+            firmware: "0.0.0.0".into(),
+            device_pid: 0,
+            receiver_firmware: None,
+            receiver_available: false,
+            interface_description,
+        }
+    }
+
+    /// Open the best available HUAN link. Wired USB is preferred when both the
+    /// cable and the receiver are present; otherwise a paired 8K receiver is used.
+    pub fn open_best() -> Result<Self, DeviceError> {
+        let api = HidApi::new()?;
+        let mut candidates: Vec<_> = api
+            .device_list()
+            .filter(|info| {
+                info.vendor_id() == VENDOR_ID
+                    && (info.product_id() == PID_WIRED || info.product_id() == PID_RECEIVER)
+                    && info.usage_page() == 0xFFFF
+                    && info.usage() == 0
+            })
+            .collect();
+        candidates.sort_by_key(|info| if info.product_id() == PID_WIRED { 0 } else { 1 });
+
+        let mut wired: Option<Self> = None;
+        let mut wireless: Option<Self> = None;
+        let mut receiver_firmware: Option<String> = None;
+
+        for info in candidates {
+            let dev = match info.open_device(&api) {
+                Ok(dev) => dev,
+                Err(_) => continue,
+            };
+            let description = format!(
+                "{}:{:04X} / interface {} / usage page 0x{:04X}",
+                info.vendor_id(),
+                info.product_id(),
+                info.interface_number(),
+                info.usage_page()
+            );
+            let mut link = Self::new(dev, info.product_id(), description);
+
+            // First ask the mouse-facing channel (report type 2).
+            if let Ok(data) = link.exchange_with_type(0, 0x81, &[], 2, 2) {
+                if let Ok(handshake) = parse_handshake(&data) {
+                    if handshake.device_pid == PID_WIRED {
+                        link.firmware = handshake.firmware;
+                        link.device_pid = handshake.device_pid;
+                        if info.product_id() == PID_WIRED {
+                            wired = Some(link);
+                        } else {
+                            wireless = Some(link);
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            // The 8K receiver answers its own firmware query even while the mouse
+            // is charging over USB and the wireless mouse channel is temporarily busy.
+            if info.product_id() == PID_RECEIVER {
+                if let Ok(data) = link.exchange_with_type(0, 0x81, &[], 0, 1) {
+                    if let Ok(handshake) = parse_handshake(&data) {
+                        if handshake.device_pid == PID_RECEIVER {
+                            receiver_firmware = Some(handshake.firmware);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut chosen = if let Some(link) = wired {
+            link
+        } else if let Some(link) = wireless {
+            link
+        } else {
+            return Err(DeviceError::Unavailable(match receiver_firmware {
+                Some(version) => format!(
+                    "检测到 HUAN 8K 接收器（固件 {version}），但未检测到已配对的 HUAN 鼠标。请确认鼠标已开机并切换到 2.4GHz，或改用数据线直连"
+                ),
+                None => "未检测到 HUAN 8K 鼠标。请确认型号为万灵幻 HUAN 8K，并已退出其他鼠标驱动".into(),
+            }));
+        };
+        chosen.report_type = 2;
+        chosen.receiver_available = receiver_firmware.is_some();
+        chosen.receiver_firmware = receiver_firmware;
+        Ok(chosen)
+    }
+
+    pub fn connection(&self) -> &'static str {
+        if self.transport_pid == PID_RECEIVER {
+            "receiver"
+        } else {
+            "wired"
+        }
+    }
+
+    pub fn connection_label(&self) -> &'static str {
+        if self.transport_pid == PID_RECEIVER {
+            "2.4GHz · 8K 接收器"
+        } else {
+            "USB 有线直连"
+        }
+    }
+
+    fn exchange(&mut self, group: u8, cmd: u8, data: &[u8]) -> Result<Vec<u8>, DeviceError> {
+        let report_type = self.report_type;
+        self.exchange_with_type_len(group, cmd, data, report_type, 3, None)
+    }
+
+    /// Low-level read-only access used by protocol diagnostics and feature
+    /// bring-up binaries. Normal application code uses typed feature methods.
+    pub fn raw_read(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        declared_len: Option<u8>,
+    ) -> Result<Vec<u8>, DeviceError> {
+        match declared_len {
+            Some(len) => self.exchange_sized(group, cmd, data, len),
+            None => self.exchange(group, cmd, data),
+        }
+    }
+
+    /// Diagnostic variant of `raw_read` with an explicit HID report type,
+    /// needed by receiver-side key tables whose device ID doubles as report type.
+    pub fn raw_read_with_type(
+        &mut self,
+        report_type: u8,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        declared_len: Option<u8>,
+    ) -> Result<Vec<u8>, DeviceError> {
+        self.exchange_with_type_len(group, cmd, data, report_type, 3, declared_len)
+    }
+
+    /// Receiver-only LCD/image state: report type 0, group 5, cmd 0x86.
+    pub fn read_dongle_lcd_state(&mut self) -> Result<Option<bool>, DeviceError> {
+        if self.connection() != "receiver" {
+            return Ok(None);
+        }
+        match self.exchange_with_type_len(5, 0x86, &[], 0, 3, Some(1)) {
+            Ok(data) => Ok(data.first().map(|value| *value != 0)),
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn set_dongle_lcd_state(&mut self, enabled: bool) -> Result<(), DeviceError> {
+        self.exchange_with_type_len(5, 0x06, &[bool_byte(enabled)], 0, 3, Some(1))
+            .map_err(|err| annotate_write_error("接收器 LCD 状态", err))?;
+        sleep(Duration::from_millis(260));
+        Ok(())
+    }
+
+    /// Receiver-only microphone/audio state: report type 0, group 6, cmd 0x80/0x00.
+    pub fn read_audio_mic_state(&mut self) -> Result<Option<bool>, DeviceError> {
+        if self.connection() != "receiver" {
+            return Ok(None);
+        }
+        match self.exchange_with_type_len(6, 0x80, &[], 0, 3, Some(1)) {
+            Ok(data) => Ok(data.first().map(|value| *value != 0)),
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn set_audio_mic_state(&mut self, enabled: bool) -> Result<(), DeviceError> {
+        self.exchange_with_type_len(6, 0x00, &[bool_byte(enabled)], 0, 3, Some(1))
+            .map_err(|err| annotate_write_error("接收器麦克风状态", err))?;
+        sleep(Duration::from_millis(320));
+        Ok(())
+    }
+
+    /// Read-only metadata inventory of user LCD images stored on the receiver.
+    /// Official UI reads a picture count then metadata records; it does not
+    /// transfer or modify image bytes here.
+    pub fn read_receiver_images(&mut self) -> Result<Vec<ReceiverImageInfo>, DeviceError> {
+        if self.connection() != "receiver" {
+            return Ok(Vec::new());
+        }
+        let count_data = match self.raw_read_with_type(0, 5, 0x07, &[2], Some(1)) {
+            Ok(data) => data,
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let count = count_data.first().copied().unwrap_or(0);
+        if count == 0 || count == 0xFF {
+            return Ok(Vec::new());
+        }
+        let mut images = Vec::new();
+        for index in 1..=count.min(8) {
+            let info = self.raw_read_with_type(0, 5, 0x88, &[0, index], Some(11))?;
+            if info.len() < 11 {
+                return Err(DeviceError::InvalidData(format!("接收器图片 {index} 元数据过短")));
+            }
+            images.push(ReceiverImageInfo {
+                index: info[1],
+                size: u32::from_be_bytes([info[2], info[3], info[4], info[5]]),
+                width: u16::from_be_bytes([info[6], info[7]]),
+                height: u16::from_be_bytes([info[8], info[9]]),
+                kind: info[10],
+            });
+        }
+        Ok(images)
+    }
+
+    /// Read one stored receiver LCD image's raw bytes in official 51-byte chunks.
+    pub fn read_receiver_image(&mut self, index: u8) -> Result<(ReceiverImageInfo, Vec<u8>), DeviceError> {
+        if self.connection() != "receiver" { return Err(DeviceError::InvalidData("仅接收器通道可读取已存图片".into())); }
+        let info = self.raw_read_with_type(0, 5, 0x88, &[0, index], Some(11))?;
+        if info.len() < 11 { return Err(DeviceError::InvalidData("接收器图片元数据过短".into())); }
+        let meta = ReceiverImageInfo {
+            index: info[1],
+            size: u32::from_be_bytes([info[2], info[3], info[4], info[5]]),
+            width: u16::from_be_bytes([info[6], info[7]]),
+            height: u16::from_be_bytes([info[8], info[9]]),
+            kind: info[10],
+        };
+        if meta.size > 2 * 1024 * 1024 { return Err(DeviceError::InvalidData(format!("接收器图片大小异常：{} 字节", meta.size))); }
+        let chunk_size = 51usize;
+        let mut payload = Vec::with_capacity(meta.size as usize);
+        let mut offset = 0usize;
+        while offset < meta.size as usize {
+            let len = (meta.size as usize - offset).min(chunk_size);
+            let mut data = vec![1u8, index];
+            data.extend_from_slice(&(offset as u32).to_be_bytes());
+            let response = match self.receiver_chunk_fast(index, offset as u32, len as u8) {
+                Ok(chunk) => chunk,
+                Err(_) => self.raw_read_with_type(0, 5, 0x88, &data, Some((len + 6) as u8))?,
+            };
+            if response.len() < 6 + len {
+                return Err(DeviceError::InvalidData(format!("图片 {index} 偏移 {offset} 数据块过短：{}", response.len())));
+            }
+            payload.extend_from_slice(&response[6..6 + len]);
+            offset += len;
+        }
+        Ok((meta, payload))
+    }
+
+    /// Fast path for receiver image chunks: one feature report request followed
+    /// by short polls. Response header [1,index,offset_u32_be] rejects stale
+    /// chunks from previous offsets. Falls back to the conservative exchange in
+    /// `read_receiver_image` if no matching response arrives promptly.
+    fn receiver_chunk_fast(&mut self, index: u8, offset: u32, len: u8) -> Result<Vec<u8>, DeviceError> {
+        let declared = len + 6;
+        let mut data = vec![1u8, index];
+        data.extend_from_slice(&offset.to_be_bytes());
+        let mut packet = build_request(5, 0x88, &data)?;
+        packet[2] = 0;
+        packet[3] = declared;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        self.device.send_feature_report(&tx)?;
+        for _ in 0..40 {
+            sleep(Duration::from_millis(1));
+            let mut rx = [0u8; HID_BUFFER_LEN];
+            let read = self.device.get_feature_report(&mut rx)?;
+            if let Ok(response) = parse_response(&rx[..read], 5, 0x88) {
+                let chunk = response.data;
+                if chunk.len() >= 6 + len as usize
+                    && chunk[0] == 1
+                    && chunk[1] == index
+                    && chunk[2..6] == offset.to_be_bytes()
+                {
+                    return Ok(chunk);
+                }
+            }
+        }
+        Err(ProtocolError::Busy.into())
+    }
+
+    fn send_receiver_image_command(&mut self, cmd: u8, data: &[u8], declared: u8, wait_ms: u64) -> Result<(), DeviceError> {
+        let mut packet = build_request(5, cmd, data)?;
+        packet[2] = 0;
+        packet[3] = declared;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        self.device.send_feature_report(&tx)?;
+        sleep(Duration::from_millis(wait_ms));
+        let mut rx = [0u8; HID_BUFFER_LEN];
+        let _ = self.device.get_feature_report(&mut rx)?;
+        Ok(())
+    }
+
+    fn program_receiver_image_packet(&mut self, packet: &[u8; 64]) -> Result<(), DeviceError> {
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(packet);
+        for _ in 0..3 {
+            self.device.send_feature_report(&tx)?;
+            for _ in 0..30 {
+                sleep(Duration::from_millis(1));
+                let mut rx = [0u8; HID_BUFFER_LEN];
+                let read = self.device.get_feature_report(&mut rx)?;
+                if rx[..read.min(3)].contains(&0xA1) {
+                    return Ok(());
+                }
+            }
+        }
+        Err(ProtocolError::Busy.into())
+    }
+
+    /// Program one raw receiver image using the official packet layout. The
+    /// caller is responsible for holding a verified offline backup first.
+    pub fn program_receiver_image_raw(&mut self, width: u16, height: u16, kind: u8, data: &[u8]) -> Result<usize, DeviceError> {
+        if self.connection() != "receiver" {
+            return Err(DeviceError::InvalidData("仅接收器通道可写入 LCD 图片".into()));
+        }
+        let packets = build_type1_program_packets(width, height, kind, data)
+            .map_err(DeviceError::InvalidData)?;
+        // Official UI: setLocateImageLCD(2), then program all 32-byte chunks.
+        self.send_receiver_image_command(0x04, &[2], 1, COMMON_DELAY.as_millis() as u64)?;
+        for packet in &packets {
+            self.program_receiver_image_packet(packet)?;
+        }
+        // Official UI drains the image command, then signals update completion.
+        self.send_receiver_image_command(0x80, &[0, 0, 0, 0, 9], 5, COMMON_DELAY.as_millis() as u64)?;
+        self.send_receiver_image_command(0x05, &[], 1, COMMON_DELAY.as_millis() as u64)?;
+        Ok(packets.len())
+    }
+
+    /// Some HUAN read commands echo the requested total size in byte [3] while
+    /// only two data bytes precede the returned payload (wheel effect/brightness).
+    fn exchange_sized(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        declared_len: u8,
+    ) -> Result<Vec<u8>, DeviceError> {
+        let report_type = self.report_type;
+        self.exchange_with_type_len(group, cmd, data, report_type, 3, Some(declared_len))
+    }
+
+    fn exchange_with_type(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        report_type: u8,
+        attempts: usize,
+    ) -> Result<Vec<u8>, DeviceError> {
+        self.exchange_with_type_len(group, cmd, data, report_type, attempts, None)
+    }
+
+    fn exchange_with_type_len(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        report_type: u8,
+        attempts: usize,
+        declared_len: Option<u8>,
+    ) -> Result<Vec<u8>, DeviceError> {
+        let mut packet = build_request(group, cmd, data)?;
+        packet[2] = report_type;
+        if let Some(len) = declared_len {
+            packet[3] = len;
+        }
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+
+        let mut last_error: Option<DeviceError> = None;
+        for attempt in 0..attempts.max(1) {
+            self.device.send_feature_report(&tx)?;
+            sleep(if group == 0 && cmd == 0x81 {
+                Duration::from_millis(68)
+            } else {
+                COMMON_DELAY
+            });
+            for _ in 0..4 {
+                let mut rx = [0u8; HID_BUFFER_LEN];
+                let read = self.device.get_feature_report(&mut rx)?;
+                match parse_response(&rx[..read], group, cmd) {
+                    Ok(response) => return Ok(response.data),
+                    Err(ProtocolError::Busy) => {
+                        sleep(RETRY_DELAY);
+                        last_error = Some(ProtocolError::Busy.into());
+                        continue;
+                    }
+                    Err(ProtocolError::Unavailable) => {
+                        return Err(ProtocolError::Unavailable.into())
+                    }
+                    Err(ProtocolError::CommandMismatch { .. })
+                    | Err(ProtocolError::BadStatus(_))
+                    | Err(ProtocolError::BadReportType(_)) => {
+                        // A late response to an earlier command may still be queued.
+                        sleep(Duration::from_millis(8));
+                        last_error = Some(ProtocolError::UnexpectedResponse(
+                            "收到上一条命令的迟到响应".into(),
+                        )
+                        .into());
+                        continue;
+                    }
+                    Err(err) => {
+                        last_error = Some(err.into());
+                        break;
+                    }
+                }
+            }
+            if attempt + 1 < attempts {
+                sleep(Duration::from_millis(28));
+            }
+        }
+        Err(last_error.unwrap_or(ProtocolError::Busy.into()))
+    }
+
+    fn optional_read_sized(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        declared_len: u8,
+    ) -> Result<Option<Vec<u8>>, DeviceError> {
+        match self.exchange_sized(group, cmd, data, declared_len) {
+            Ok(payload) => Ok(Some(payload)),
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn read_active_profile(&mut self) -> Result<u8, DeviceError> {
+        let data = self.exchange(0, 0x85, &[])?;
+        let value = *data
+            .first()
+            .ok_or_else(|| DeviceError::InvalidData("当前配置响应为空".into()))?;
+        if !(1..=PROFILE_COUNT).contains(&value) {
+            return Err(DeviceError::InvalidData(format!(
+                "当前配置号异常：{value}"
+            )));
+        }
+        Ok(value)
+    }
+
+    /// Official protocol `getProfileList`: group 0 command 0x86.
+    pub fn read_profile_count(&mut self) -> Result<u8, DeviceError> {
+        let data = self.exchange(0, 0x86, &[])?;
+        data.first()
+            .copied()
+            .ok_or_else(|| DeviceError::InvalidData("配置数量响应为空".into()))
+    }
+
+    /// Official protocol `getProfileName`: group 0 command 0x8E, declared length 58.
+    pub fn read_profile_name(&mut self, profile: u8) -> Result<String, DeviceError> {
+        validate_profile_id(profile)?;
+        let data = self.exchange_sized(0, 0x8E, &[profile], 58)?;
+        parse_profile_name_payload(&data).map_err(DeviceError::InvalidData)
+    }
+
+    /// Official protocol `setProfileName`: group 0 command 0x0E. Names are sent
+    /// as GBK (the vendor UI limits by encoded bytes); readback may be GBK or
+    /// UTF-16LE depending on the firmware build.
+    pub fn write_profile_name(&mut self, profile: u8, name: &str) -> Result<(), DeviceError> {
+        validate_profile_id(profile)?;
+        let encoded = encode_profile_name_gbk(name).map_err(DeviceError::InvalidData)?;
+        let mut data = Vec::with_capacity(encoded.len() + 2);
+        data.push(profile);
+        data.push(encoded.len() as u8);
+        data.extend_from_slice(&encoded);
+        self.exchange(0, 0x0E, &data)?;
+        sleep(Duration::from_millis(140));
+        Ok(())
+    }
+
+    /// Official protocol `resetProfile`: group 0 command 0x0D. Resets one
+    /// onboard profile slot to firmware defaults. Callers must back up first.
+    pub fn reset_profile(&mut self, profile: u8) -> Result<(), DeviceError> {
+        validate_profile_id(profile)?;
+        self.exchange(0, 0x0D, &[profile])?;
+        sleep(Duration::from_millis(260));
+        Ok(())
+    }
+
+    /// Official protocol `GetDPIStageColors`: group 2 command 0x81, declared
+    /// length 19. Response data = [profile, r,g,b × 6].
+    pub fn read_dpi_colors(&mut self, profile: u8) -> Result<Vec<String>, DeviceError> {
+        validate_profile_id(profile)?;
+        let data = self.exchange_sized(2, 0x81, &[profile], 19)?;
+        parse_dpi_colors_payload(&data).map_err(DeviceError::InvalidData)
+    }
+
+    /// Official protocol `SetDPIStageColors`: group 2 command 0x01, data =
+    /// [profile, r,g,b × 6].
+    pub fn write_dpi_colors(&mut self, profile: u8, colors: &[String]) -> Result<(), DeviceError> {
+        validate_profile_id(profile)?;
+        if colors.len() != MAX_DPI_STAGES {
+            return Err(DeviceError::InvalidData(format!(
+                "DPI 阶段颜色必须为 {MAX_DPI_STAGES} 个"
+            )));
+        }
+        let mut data = Vec::with_capacity(19);
+        data.push(profile);
+        for color in colors {
+            let rgb = parse_hex_color(color).map_err(DeviceError::InvalidData)?;
+            data.extend_from_slice(&rgb);
+        }
+        self.exchange(2, 0x01, &data)
+            .map_err(|err| annotate_write_error("DPI 阶段指示灯色", err))?;
+        sleep(Duration::from_millis(100));
+        Ok(())
+    }
+
+    /// Official protocol `getDPIIndicator`: group 2 command 0x84. Firmware that
+    /// does not support it returns A3, mapped to Ok(None).
+    pub fn read_dpi_indicator(&mut self, profile: u8) -> Result<Option<bool>, DeviceError> {
+        validate_profile_id(profile)?;
+        match self.exchange(2, 0x84, &[profile]) {
+            Ok(data) => Ok(data.get(1).map(|value| *value == 1)),
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn write_dpi_indicator(&mut self, profile: u8, enabled: bool) -> Result<(), DeviceError> {
+        validate_profile_id(profile)?;
+        self.exchange(2, 0x04, &[profile, bool_byte(enabled)])
+            .map_err(|err| annotate_write_error("DPI 指示灯", err))?;
+        sleep(Duration::from_millis(80));
+        Ok(())
+    }
+
+    /// Official GetButton: group 3 command 0x80, declared length 15, read
+    /// query [profile, buttonCode, 0, 0xFF, 10].
+    pub fn read_button(&mut self, profile: u8, button_code: u8) -> Result<ButtonMapping, DeviceError> {
+        validate_profile_id(profile)?;
+        if !STANDARD_BUTTON_CODES.contains(&button_code) {
+            return Err(DeviceError::InvalidData(format!("不支持的物理按键槽位：{button_code}")));
+        }
+        let data = self.exchange_sized(3, 0x80, &[profile, button_code, 0, 0xFF, 10], 15)?;
+        ButtonMapping::from_wire_response(button_code, &data).map_err(DeviceError::InvalidData)
+    }
+
+    pub fn read_buttons(&mut self, profile: u8) -> Result<Vec<ButtonMapping>, DeviceError> {
+        let mut buttons = Vec::with_capacity(STANDARD_BUTTON_CODES.len());
+        for code in STANDARD_BUTTON_CODES {
+            buttons.push(self.read_button(profile, code)?);
+        }
+        Ok(buttons)
+    }
+
+    /// Official SetButton: group 3 command 0x00, data
+    /// [profile, buttonCode, 0, typeCode, payloadLen, payload...].
+    pub fn write_button(&mut self, profile: u8, mapping: &ButtonMapping) -> Result<(), DeviceError> {
+        validate_profile_id(profile)?;
+        let (_, data) = mapping.to_wire_request(profile).map_err(DeviceError::InvalidData)?;
+        self.exchange(3, 0x00, &data)
+            .map_err(|err| annotate_write_error("按键映射", err))?;
+        sleep(Duration::from_millis(120));
+        Ok(())
+    }
+
+    /// Official macro storage protocol (group 4). Slots are 1..=4.
+    pub fn read_macro_size(&mut self, slot: u8) -> Result<u32, DeviceError> {
+        validate_macro_slot(slot)?;
+        match self.exchange_sized(4, 0x81, &[0, slot], 6) {
+            Ok(data) if data.len() >= 6 => {
+                Ok(u32::from_be_bytes([data[2], data[3], data[4], data[5]]))
+            }
+            Ok(_) => Err(DeviceError::InvalidData("宏容量响应过短".into())),
+            // Observed on an empty HUAN macro slot: firmware answers busy.
+            Err(DeviceError::Protocol(ProtocolError::Busy)) => Ok(0),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn read_macro_name(&mut self, slot: u8) -> Result<String, DeviceError> {
+        validate_macro_slot(slot)?;
+        let data = self.exchange_sized(4, 0x86, &[slot, 56], 58)?;
+        parse_macro_name_payload(&data).map_err(DeviceError::InvalidData)
+    }
+
+    pub fn write_macro_name(&mut self, slot: u8, name: &str) -> Result<(), DeviceError> {
+        validate_macro_slot(slot)?;
+        let encoded = encode_profile_name_gbk(name).map_err(DeviceError::InvalidData)?;
+        let mut data = Vec::with_capacity(encoded.len() + 2);
+        data.push(slot);
+        data.push(encoded.len() as u8);
+        data.extend_from_slice(&encoded);
+        self.exchange(4, 0x06, &data)
+            .map_err(|err| annotate_write_error("宏名称", err))?;
+        sleep(Duration::from_millis(120));
+        Ok(())
+    }
+
+    pub fn allocate_macro(&mut self, slot: u8, size: u32) -> Result<(), DeviceError> {
+        validate_macro_slot(slot)?;
+        let mut data = vec![0, slot];
+        data.extend_from_slice(&size.to_be_bytes());
+        self.exchange(4, 0x01, &data)
+            .map_err(|err| annotate_write_error("宏容量分配", err))?;
+        sleep(Duration::from_millis(90));
+        Ok(())
+    }
+
+    pub fn write_macro_chunk(&mut self, slot: u8, offset: u32, chunk: &[u8]) -> Result<(), DeviceError> {
+        validate_macro_slot(slot)?;
+        if chunk.is_empty() || chunk.len() > 50 {
+            return Err(DeviceError::InvalidData("宏分块长度必须为 1..=50 字节".into()));
+        }
+        let mut data = vec![0, slot];
+        data.extend_from_slice(&offset.to_be_bytes());
+        data.push(chunk.len() as u8);
+        data.extend_from_slice(chunk);
+        self.exchange(4, 0x03, &data)
+            .map_err(|err| annotate_write_error("宏数据分块", err))?;
+        sleep(Duration::from_millis(45));
+        Ok(())
+    }
+
+    pub fn read_macro_chunk(&mut self, slot: u8, offset: u32, len: u8) -> Result<Vec<u8>, DeviceError> {
+        validate_macro_slot(slot)?;
+        if len == 0 || len > 50 {
+            return Err(DeviceError::InvalidData("宏读取分块长度必须为 1..=50 字节".into()));
+        }
+        let mut data = vec![0, slot];
+        data.extend_from_slice(&offset.to_be_bytes());
+        data.push(len);
+        let response = self.exchange_sized(4, 0x83, &data, len + 7)?;
+        if response.len() < 7 + len as usize {
+            return Err(DeviceError::InvalidData(format!(
+                "宏读取响应过短：期望 {} 字节，实际 {} 字节",
+                7 + len as usize,
+                response.len()
+            )));
+        }
+        Ok(response[7..7 + len as usize].to_vec())
+    }
+
+    pub fn read_macro_raw(&mut self, slot: u8) -> Result<(String, Vec<u8>), DeviceError> {
+        let name = self.read_macro_name(slot)?;
+        let size = self.read_macro_size(slot)?;
+        let mut payload = Vec::with_capacity(size as usize);
+        let mut offset = 0u32;
+        while offset < size {
+            let chunk_len = (size - offset).min(50) as u8;
+            let chunk = self.read_macro_chunk(slot, offset, chunk_len)?;
+            payload.extend_from_slice(&chunk);
+            offset += chunk_len as u32;
+        }
+        Ok((name, payload))
+    }
+
+    pub fn write_macro_raw(&mut self, slot: u8, name: &str, payload: &[u8]) -> Result<(), DeviceError> {
+        validate_macro_slot(slot)?;
+        let encoded_name = encode_profile_name_gbk(name).map_err(DeviceError::InvalidData)?;
+        let _ = encoded_name;
+        if payload.is_empty() || payload.len() > 2040 {
+            return Err(DeviceError::InvalidData("宏数据长度必须在 1..=2040 字节之间".into()));
+        }
+        self.allocate_macro(slot, payload.len() as u32)?;
+        let mut offset = 0usize;
+        while offset < payload.len() {
+            let end = (offset + 50).min(payload.len());
+            self.write_macro_chunk(slot, offset as u32, &payload[offset..end])?;
+            offset = end;
+        }
+        sleep(Duration::from_millis(120));
+        self.write_macro_name(slot, name)?;
+        Ok(())
+    }
+
+    pub fn delete_macro(&mut self, slot: u8) -> Result<(), DeviceError> {
+        validate_macro_slot(slot)?;
+        self.exchange(4, 0x02, &[0, slot])
+            .map_err(|err| annotate_write_error("删除宏", err))?;
+        sleep(Duration::from_millis(180));
+        Ok(())
+    }
+
+    fn read_profile(&mut self, id: u8, warnings: &mut Vec<String>) -> ProfileSettings {
+        let mut profile = ProfileSettings::default_for(id);
+        // Read-only optional metadata. Firmware not exposing one of these
+        // fields keeps the catalog default instead of raising a read warning.
+        if let Ok(Some(data)) = self.optional_read_sized(0, 0x8E, &[id], 58) {
+            match parse_profile_name_payload(&data) {
+                Ok(name) if !name.trim().is_empty() => profile.device_name = name,
+                Ok(_) => {}
+                Err(err) => warnings.push(format!("配置 {id} 的板载名称解析失败：{err}")),
+            }
+        }
+        if let Ok(Some(data)) = self.optional_read_sized(2, 0x81, &[id], 19) {
+            match parse_dpi_colors_payload(&data) {
+                Ok(colors) => profile.dpi_stage_colors = colors,
+                Err(err) => warnings.push(format!("配置 {id} 的 DPI 阶段指示灯色解析失败：{err}")),
+            }
+        }
+        if let Ok(Some(enabled)) = self.read_dpi_indicator(id) {
+            profile.dpi_indicator = enabled;
+        }
+        match self.read_buttons(id) {
+            Ok(buttons) => profile.buttons = buttons,
+            Err(err) => {
+                // Unknown button state must never be mistaken for defaults:
+                // an empty vector makes write_profile_diff leave it untouched.
+                profile.buttons.clear();
+                warnings.push(format!("配置 {id} 的按键映射读取失败：{err}"));
+            }
+        }
+
+        // --- DPI stages and active stage ---
+        match self.exchange(1, 0x81, &[id, MAX_DPI_STAGES as u8]) {
+            Ok(data) => match parse_dpi_stages(&data) {
+                Ok((count, stages)) => {
+                    profile.dpi_stage_count = count;
+                    profile.dpi_stages = stages;
+                }
+                Err(err) => warn_into(warnings, id, "DPI 阶段", err),
+            },
+            Err(err) => warn_into(warnings, id, "DPI 阶段", err),
+        }
+        match self.exchange(1, 0x82, &[id]) {
+            Ok(data) => {
+                if let Some(value) = data.get(1).copied() {
+                    if (1..=MAX_DPI_STAGES as u8).contains(&value) {
+                        profile.active_dpi_stage = value.min(profile.dpi_stage_count.max(1));
+                    } else {
+                        warnings.push(format!("配置 {id} 的当前 DPI 阶段超出范围：{value}"));
+                    }
+                }
+            }
+            Err(err) => warn_into(warnings, id, "当前 DPI 阶段", err),
+        }
+        profile.independent_xy = match self.exchange(1, 0x8D, &[id, 0]) {
+            Ok(data) => data.get(1).copied().unwrap_or(0) != 0,
+            Err(err) => {
+                warn_into(warnings, id, "XY 独立灵敏度", err);
+                false
+            }
+        };
+        if !profile.independent_xy {
+            for stage in &mut profile.dpi_stages {
+                stage.y = stage.x;
+            }
+        }
+        let active_index = (profile.active_dpi_stage.saturating_sub(1) as usize)
+            .min(MAX_DPI_STAGES - 1);
+        profile.active_dpi_x = profile.dpi_stages[active_index].x;
+        profile.active_dpi_y = profile.dpi_stages[active_index].y;
+        // HUAN exposes an optional "audio DPI" override. Preserve awareness of it,
+        // but do not overwrite it when editing the regular six stages.
+        if let Ok(Some(data)) = self.optional_read_sized(1, 0x97, &[id], 5) {
+            if data.len() >= 6 && data[5] != 0 {
+                profile.special_dpi_active = true;
+                profile.active_dpi_x = u16::from_be_bytes([data[1], data[2]]);
+                profile.active_dpi_y = u16::from_be_bytes([data[3], data[4]]);
+            }
+        }
+
+        // --- Performance switches ---
+        profile.polling_rate = match self.exchange(1, 0x80, &[id, 0])
+            .ok()
+            .and_then(|data| data.get(1).copied())
+            .and_then(decode_polling_rate)
+        {
+            Some(rate) => rate,
+            None => {
+                warnings.push(format!("配置 {id} 的回报率读取失败或返回未知档位，已使用默认值"));
+                1000
+            }
+        };
+        match self.exchange(1, 0x88, &[id, 0])
+            .ok()
+            .and_then(|data| data.get(1).copied())
+            .and_then(decode_lod)
+        {
+            Some(lod) => profile.lod_mm = lod,
+            None => warnings.push(format!("配置 {id} 的静默高度读取失败或返回未知档位，已使用默认值")),
+        }
+        profile.debounce_ms = match self.exchange(0, 0x88, &[id])
+            .ok()
+            .and_then(|data| data.get(1).copied())
+        {
+            Some(ms) => ms,
+            None => {
+                warnings.push(format!("配置 {id} 的按键消抖读取失败，已使用默认值"));
+                4
+            }
+        };
+        profile.sleep_seconds = match self.exchange(0, 0x87, &[id, 0, 0]) {
+            Ok(data) if data.len() >= 3 => u16::from_be_bytes([data[1], data[2]]),
+            _ => {
+                warnings.push(format!("配置 {id} 的休眠时间读取失败，已使用默认值"));
+                300
+            }
+        };
+        profile.angle_tune_deg = match self.exchange(1, 0x94, &[id, 0])
+            .ok()
+            .and_then(|data| data.get(1).copied())
+        {
+            Some(raw) => decode_angle_tune(raw),
+            None => {
+                warnings.push(format!("配置 {id} 的角度调整读取失败，已使用默认值"));
+                0
+            }
+        };
+        profile.angle_snap = self.read_bool(1, 0x84, &[id, 0], "直线修正", warnings);
+        profile.motion_sync = self.read_bool(1, 0x89, &[id, 0], "移动同步", warnings);
+        profile.button_combine = self.read_bool(3, 0x81, &[id, 0], "按键组合", warnings);
+        profile.hyper_mode = self.read_bool(1, 0x8B, &[id, 0], "高速模式", warnings);
+        profile.ripple_control = self.read_bool(1, 0x8A, &[id, 0], "波纹控制", warnings);
+        profile.tracking_mode = self.read_bool(1, 0x93, &[id, 0], "极速模式", warnings);
+
+        // --- Wheel lighting (zone 0), the bug fixed by the original repository ---
+        match self.exchange_sized(2, 0x80, &[id, 0], 26) {
+            Ok(data) if data.len() >= 26 => {
+                let raw_effect = data[2..26].to_vec();
+                profile.lighting = wheel_from_raw(raw_effect, 255);
+                // In normal steady/breathing modes the first RGB bytes are 0x00,0xFF,0xB7.
+                let brightness = self.exchange_sized(2, 0x82, &[id, 1], 3).ok();
+                if let Some(b) = brightness.and_then(|d| d.get(2).copied()) {
+                    profile.lighting.brightness = b;
+                } else {
+                    warnings.push(format!("配置 {id} 的滚轮亮度读取失败，已使用 255"));
+                }
+            }
+            Ok(_) => warnings.push(format!("配置 {id} 的滚轮灯效响应长度异常，已禁止直接写入")),
+            Err(err) => warn_into(warnings, id, "滚轮灯效", err),
+        }
+        profile
+    }
+
+    fn read_bool(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        label: &str,
+        warnings: &mut Vec<String>,
+    ) -> bool {
+        match self.exchange(group, cmd, data) {
+            Ok(payload) => payload.get(1).copied().unwrap_or(0) != 0,
+            Err(err) => {
+                warnings.push(format!("{label}读取失败：{err}"));
+                false
+            }
+        }
+    }
+
+    pub fn read_snapshot(&mut self) -> Result<DeviceSnapshot, DeviceError> {
+        let mut warnings = Vec::new();
+        let active = self.read_active_profile()?;
+        let count = self
+            .exchange(0, 0x86, &[])?
+            .first()
+            .copied()
+            .unwrap_or(0);
+        if count != PROFILE_COUNT {
+            return Err(DeviceError::InvalidData(format!(
+                "设备报告配置数量为 {count}，此程序只支持三档配置的 HUAN 8K"
+            )));
+        }
+
+        let mut profiles = Vec::with_capacity(PROFILE_COUNT as usize);
+        for id in 1..=PROFILE_COUNT {
+            profiles.push(self.read_profile(id, &mut warnings));
+        }
+
+        // Official getBatPer: group 0 command 0x83 declared length 2. Response
+        // [charging, percent]; over a wired-only link the command may return A3.
+        // The vendor UI maps 100% while charging to 99% to distinguish "full
+        // while plugged in"; we preserve the device's literal value.
+        let (battery_percent, charging) = match self.exchange_sized(0, 0x83, &[], 2) {
+            Ok(data) => parse_battery_response(&data),
+            _ => (None, false),
+        };
+
+        let active_after = self.read_active_profile()?;
+        if active_after != active {
+            warnings.push(format!(
+                "读取期间配置从 {active} 切换到 {active_after}，请刷新后核对"
+            ));
+        }
+
+        Ok(DeviceSnapshot {
+            model: "HUAN 8K".into(),
+            connection: self.connection().into(),
+            connection_label: self.connection_label().into(),
+            vendor_id: VENDOR_ID,
+            product_id: self.transport_pid,
+            device_pid: self.device_pid,
+            firmware: self.firmware.clone(),
+            receiver_firmware: self.receiver_firmware.clone(),
+            receiver_available: self.receiver_available,
+            battery_percent,
+            charging,
+            active_profile: active_after,
+            profile_count: count,
+            profiles,
+            connected: true,
+            demo: false,
+            read_at: now_iso(),
+            warnings,
+        })
+    }
+
+    pub fn switch_profile(&mut self, profile: u8) -> Result<(), DeviceError> {
+        validate_profile_id(profile)?;
+        let _ = self.exchange(0, 0x05, &[profile])?;
+        sleep(Duration::from_millis(90));
+        let actual = self.read_active_profile()?;
+        if actual != profile {
+            return Err(DeviceError::Verification(format!(
+                "已发送切换配置 {profile}，但设备回读为配置 {actual}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Send only the fields that differ between `current` and `target`.
+    /// The caller must validate/normalize both profiles first.
+    pub fn write_profile_diff(
+        &mut self,
+        current: &ProfileSettings,
+        target: &ProfileSettings,
+    ) -> Result<(), DeviceError> {
+        let id = target.id;
+        validate_profile_id(id)?;
+
+        if current.independent_xy != target.independent_xy {
+            self.exchange(1, 0x0D, &[id, bool_byte(target.independent_xy)])?;
+        }
+        let dpi_payload_changed = current.dpi_stage_count != target.dpi_stage_count
+            || current.independent_xy != target.independent_xy
+            || {
+                let active = target.dpi_stage_count as usize;
+                current.dpi_stages[..active] != target.dpi_stages[..active]
+            };
+        if dpi_payload_changed {
+            let mut data = Vec::with_capacity(26);
+            data.extend_from_slice(&[id, target.dpi_stage_count]);
+            for stage in &target.dpi_stages {
+                data.extend_from_slice(&stage.x.to_be_bytes());
+                data.extend_from_slice(&stage.y.to_be_bytes());
+            }
+            self.exchange(1, 0x01, &data)?;
+        }
+        if current.active_dpi_stage != target.active_dpi_stage {
+            self.exchange(1, 0x02, &[id, target.active_dpi_stage])?;
+        }
+        if current.polling_rate != target.polling_rate {
+            let key = encode_polling_rate(target.polling_rate).ok_or_else(|| {
+                DeviceError::InvalidData(format!("不支持的回报率：{}", target.polling_rate))
+            })?;
+            self.exchange(1, 0x00, &[id, key])?;
+        }
+        if (current.lod_mm - target.lod_mm).abs() >= 0.005 {
+            self.exchange(1, 0x08, &[id, encode_lod(target.lod_mm)])?;
+        }
+        if current.debounce_ms != target.debounce_ms {
+            self.exchange(0, 0x08, &[id, target.debounce_ms])?;
+        }
+        if current.sleep_seconds != target.sleep_seconds {
+            let [hi, lo] = target.sleep_seconds.to_be_bytes();
+            self.exchange(0, 0x07, &[id, hi, lo])?;
+        }
+        if current.angle_tune_deg != target.angle_tune_deg {
+            self.exchange(1, 0x14, &[id, encode_angle_tune(target.angle_tune_deg)])?;
+        }
+        let bool_writes: [(bool, bool, u8, u8, &str); 6] = [
+            (current.angle_snap, target.angle_snap, 1, 0x04, "直线修正"),
+            (current.motion_sync, target.motion_sync, 1, 0x09, "移动同步"),
+            (
+                current.button_combine,
+                target.button_combine,
+                3,
+                0x01,
+                "按键组合",
+            ),
+            (current.hyper_mode, target.hyper_mode, 1, 0x0B, "高速模式"),
+            (
+                current.ripple_control,
+                target.ripple_control,
+                1,
+                0x0A,
+                "波纹控制",
+            ),
+            (
+                current.tracking_mode,
+                target.tracking_mode,
+                1,
+                0x13,
+                "极速模式",
+            ),
+        ];
+        for (old, new, group, cmd, label) in bool_writes {
+            if old != new {
+                self.exchange(group, cmd, &[id, bool_byte(new)])
+                    .map_err(|err| annotate_write_error(label, err))?;
+            }
+        }
+        if current.lighting.raw_effect != target.lighting.raw_effect {
+            let mut data = Vec::with_capacity(26);
+            data.extend_from_slice(&[id, 0]);
+            data.extend_from_slice(&target.lighting.raw_effect);
+            self.exchange(2, 0x00, &data)
+                .map_err(|err| annotate_write_error("滚轮灯效", err))?;
+        }
+        if current.lighting.brightness != target.lighting.brightness {
+            self.exchange(2, 0x02, &[id, 1, target.lighting.brightness])
+                .map_err(|err| annotate_write_error("滚轮亮度", err))?;
+        }
+        if current.dpi_stage_colors != target.dpi_stage_colors {
+            self.write_dpi_colors(id, &target.dpi_stage_colors)?;
+        }
+        if current.dpi_indicator != target.dpi_indicator {
+            self.write_dpi_indicator(id, target.dpi_indicator)?;
+        }
+        // Empty target.buttons means a legacy backup/local profile captured
+        // before button support; leave hardware mappings untouched.
+        if !target.buttons.is_empty() {
+            for target_mapping in &target.buttons {
+                let unchanged = current
+                    .buttons
+                    .iter()
+                    .find(|old| old.button_code == target_mapping.button_code)
+                    .map(|old| old.action == target_mapping.action)
+                    .unwrap_or(false);
+                if !unchanged {
+                    self.write_button(id, target_mapping)?;
+                }
+            }
+        }
+        sleep(Duration::from_millis(180));
+        Ok(())
+    }
+
+    pub fn read_profile_only(&mut self, id: u8) -> Result<(ProfileSettings, Vec<String>), DeviceError> {
+        validate_profile_id(id)?;
+        let mut warnings = Vec::new();
+        let profile = self.read_profile(id, &mut warnings);
+        Ok((profile, warnings))
+    }
+}
+
+fn decode_profile_name_bytes(bytes: &[u8]) -> Result<String, String> {
+    // Observed firmware returns UTF-16LE for built-in ASCII names, while
+    // vendor-written localized names are GBK. Prefer UTF-16LE when the UTF-16
+    // NUL/interleaving pattern is present or GBK cannot be decoded cleanly.
+    let looks_utf16 = bytes.len() % 2 == 0
+        && bytes.chunks_exact(2).any(|pair| pair[1] == 0);
+    let decode_utf16 = || {
+        UTF_16LE
+            .decode_without_bom_handling_and_without_replacement(bytes)
+            .map(|text| text.trim_end_matches('\0').to_string())
+    };
+    if looks_utf16 {
+        if let Some(text) = decode_utf16() {
+            return Ok(text);
+        }
+    }
+    if let Some(text) = GBK.decode_without_bom_handling_and_without_replacement(bytes) {
+        let text = text.into_owned();
+        if !text.contains('\0') && !text.chars().any(|ch| ch.is_control()) {
+            return Ok(text);
+        }
+    }
+    if bytes.len() % 2 == 0 {
+        if let Some(text) = decode_utf16() {
+            if !text.contains('\0') {
+                return Ok(text);
+            }
+        }
+    }
+    Err("板载配置名既不是有效 GBK 也不是有效 UTF-16LE".into())
+}
+
+const MACRO_SLOT_COUNT: u8 = 4;
+
+fn validate_macro_slot(slot: u8) -> Result<(), DeviceError> {
+    if (1..=MACRO_SLOT_COUNT).contains(&slot) {
+        Ok(())
+    } else {
+        Err(DeviceError::InvalidData(format!("宏槽位必须在 1..=4 之间，收到 {slot}")))
+    }
+}
+
+/// Official getMacroName response: `[slot, buffer_len, GBK bytes padded with 0]`.
+pub fn parse_macro_name_payload(data: &[u8]) -> Result<String, String> {
+    if data.len() < 2 {
+        return Err("宏名称响应过短".into());
+    }
+    let declared = data[1] as usize;
+    let available = data.len().saturating_sub(2).min(declared.max(0));
+    if available == 0 {
+        return Ok(String::new());
+    }
+    let raw = &data[2..2 + available];
+    let end = raw.iter().rposition(|byte| *byte != 0).map(|index| index + 1).unwrap_or(0);
+    if end == 0 {
+        return Ok(String::new());
+    }
+    decode_profile_name_bytes(&raw[..end])
+}
+
+pub fn parse_profile_name_payload(data: &[u8]) -> Result<String, String> {
+    if data.len() < 2 {
+        return Err("配置名响应过短".into());
+    }
+    let length = data[1] as usize;
+    if length == 0 || length > 56 || data.len() < 2 + length {
+        return Err(format!(
+            "配置名响应长度异常：声明 {length} 字节，实际 {} 字节",
+            data.len()
+        ));
+    }
+    decode_profile_name_bytes(&data[2..2 + length])
+}
+
+pub fn encode_profile_name_gbk(name: &str) -> Result<Vec<u8>, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("板载配置名称不能为空".into());
+    }
+    if trimmed.chars().count() > 24 {
+        return Err("板载配置名称最多 24 个字符".into());
+    }
+    if trimmed.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err("板载配置名称不能包含控制字符".into());
+    }
+    let (encoded, _, had_errors) = GBK.encode(trimmed);
+    if had_errors {
+        return Err("板载配置名称包含 GBK 无法表示的字符".into());
+    }
+    let bytes = encoded.into_owned();
+    if bytes.is_empty() || bytes.len() > 56 {
+        return Err(format!(
+            "板载配置名称编码后为 {} 字节，超过 56 字节上限",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
+}
+
+pub fn parse_dpi_colors_payload(data: &[u8]) -> Result<Vec<String>, String> {
+    if data.len() != 19 {
+        return Err(format!(
+            "DPI 阶段颜色响应应为 19 字节，收到 {} 字节",
+            data.len()
+        ));
+    }
+    if !(1..=PROFILE_COUNT).contains(&data[0]) {
+        return Err(format!("DPI 阶段颜色响应配置号异常：{}", data[0]));
+    }
+    let mut colors = Vec::with_capacity(MAX_DPI_STAGES);
+    for index in 0..MAX_DPI_STAGES {
+        let start = 1 + index * 3;
+        colors.push(format!(
+            "#{:02X}{:02X}{:02X}",
+            data[start],
+            data[start + 1],
+            data[start + 2]
+        ));
+    }
+    Ok(colors)
+}
+
+/// Official getBatPer payload: `[charging_flag, percent]` (group 0 command 0x83).
+pub fn parse_battery_response(data: &[u8]) -> (Option<u8>, bool) {
+    match data {
+        [charging, percent, ..] if *percent <= 100 => (Some(*percent), *charging == 1),
+        _ => (None, false),
+    }
+}
+
+fn annotate_write_error(label: &str, err: DeviceError) -> DeviceError {
+    match err {
+        DeviceError::Unavailable(_) => DeviceError::Unavailable(format!(
+            "写入{label}时设备返回不可用，可能已部分写入；请刷新并核对备份"
+        )),
+        other => DeviceError::Protocol(ProtocolError::Transport(format!(
+            "写入{label}失败：{other}"
+        ))),
+    }
+}
+
+fn warn_into(warnings: &mut Vec<String>, id: u8, field: &str, err: DeviceError) {
+    warnings.push(format!(
+        "配置 {id} 的{field}读取失败：{err}（已使用默认值，写入前请重新读取）"
+    ));
+}
+
+fn parse_handshake(data: &[u8]) -> Result<Handshake, DeviceError> {
+    if data.len() < 6 {
+        return Err(DeviceError::InvalidData(format!(
+            "固件握手响应长度不足：{data:?}"
+        )));
+    }
+    if data[..4].iter().all(|b| *b == 0 || *b == 0xFF) {
+        return Err(DeviceError::InvalidData("固件版本为空".into()));
+    }
+    Ok(Handshake {
+        firmware: format!("{}.{}.{}.{}", data[0], data[1], data[2], data[3]),
+        device_pid: u16::from_be_bytes([data[4], data[5]]),
+    })
+}
+
+fn validate_profile_id(id: u8) -> Result<(), DeviceError> {
+    if (1..=PROFILE_COUNT).contains(&id) {
+        Ok(())
+    } else {
+        Err(DeviceError::InvalidData(format!(
+            "配置槽位必须在 1..=3 之间，收到 {id}"
+        )))
+    }
+}
+
+fn bool_byte(value: bool) -> u8 {
+    if value { 1 } else { 0 }
+}
+
+/// Parse the device response for group 1, command 0x81.
+/// Layout: `[profile, stage_count, x0_hi, x0_lo, y0_hi, y0_lo, ...]`.
+pub fn parse_dpi_stages(data: &[u8]) -> Result<(u8, Vec<DpiStage>), DeviceError> {
+    if data.len() < 2 {
+        return Err(DeviceError::InvalidData("DPI 阶段响应过短".into()));
+    }
+    let count = data[1];
+    if !(1..=MAX_DPI_STAGES as u8).contains(&count) {
+        return Err(DeviceError::InvalidData(format!(
+            "DPI 阶段数量异常：{count}"
+        )));
+    }
+    let count_usize = count as usize;
+    if data.len() < 2 + count_usize * 4 {
+        return Err(DeviceError::InvalidData(format!(
+            "DPI 阶段响应只有 {} 字节，无法容纳 {} 个阶段",
+            data.len(),
+            count
+        )));
+    }
+    let mut stages = Vec::with_capacity(MAX_DPI_STAGES);
+    for index in 0..count_usize {
+        let offset = 2 + index * 4;
+        let x = u16::from_be_bytes([data[offset], data[offset + 1]]);
+        let y = u16::from_be_bytes([data[offset + 2], data[offset + 3]]);
+        if x == 0 && y == 0 {
+            return Err(DeviceError::InvalidData(format!(
+                "DPI 阶段 {} 的响应值为 0",
+                index + 1
+            )));
+        }
+        stages.push(DpiStage { x, y });
+    }
+    // Inactive stage slots are not sent by the device. Fill them with values
+    // mirroring the vendor UI so a user can enable more stages without zeros.
+    let fallback = [800u16, 1600, 3200, 6400, 12000, 24000];
+    for value in &fallback[count_usize..] {
+        let v = (*value).min(DPI_MAX).max(DPI_MIN);
+        stages.push(DpiStage { x: v, y: v });
+    }
+    Ok((count, stages))
+}
+
+pub fn decode_polling_rate(key: u8) -> Option<u16> {
+    match key {
+        8 => Some(125),
+        4 => Some(250),
+        2 => Some(500),
+        1 | 16 => Some(1000),
+        32 => Some(2000),
+        64 => Some(4000),
+        128 => Some(8000),
+        _ => None,
+    }
+}
+
+pub fn encode_polling_rate(rate: u16) -> Option<u8> {
+    match rate {
+        125 => Some(8),
+        250 => Some(4),
+        500 => Some(2),
+        1000 => Some(1),
+        2000 => Some(32),
+        4000 => Some(64),
+        8000 => Some(128),
+        _ => None,
+    }
+}
+
+pub fn decode_lod(value: u8) -> Option<f32> {
+    if value >= 128 {
+        Some((value - 128) as f32 / 10.0)
+    } else if value == 1 || value == 2 {
+        Some(value as f32)
+    } else if value <= 0x99 && (value & 0x0F) <= 9 {
+        Some(((value >> 4) * 10 + (value & 0x0F)) as f32 / 10.0)
+    } else {
+        None
+    }
+}
+
+pub fn encode_lod(value: f32) -> u8 {
+    let whole = value.floor() as u8;
+    let fraction = ((value - value.floor()) * 10.0).round() as u8;
+    if (0.0..1.0).contains(&value) {
+        fraction | 0x80
+    } else if fraction == 0 {
+        whole
+    } else {
+        (whole << 4) | fraction.min(9)
+    }
+}
+
+pub fn decode_angle_tune(raw: u8) -> i8 {
+    if raw <= 30 {
+        raw as i8
+    } else {
+        (raw as i16 - 256) as i8
+    }
+}
+
+pub fn encode_angle_tune(degrees: i8) -> u8 {
+    if degrees >= 0 {
+        degrees as u8
+    } else {
+        (256 + degrees as i16) as u8
+    }
+}
+
+pub fn wheel_from_raw(raw_effect: Vec<u8>, brightness: u8) -> WheelLighting {
+    let mode = raw_effect.first().copied().unwrap_or(0);
+    let speed = raw_effect.get(2).copied().unwrap_or(0);
+    let color = if raw_effect.len() >= 6 {
+        format!("#{:02X}{:02X}{:02X}", raw_effect[3], raw_effect[4], raw_effect[5])
+    } else {
+        "#FFFFFF".into()
+    };
+    WheelLighting {
+        mode,
+        color,
+        brightness,
+        speed,
+        raw_effect,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{decode_macro_steps, encode_macro_steps, ButtonAction, MacroMouseButton, MacroStep};
+
+    #[test]
+    fn parses_real_receiver_dpi_payload() {
+        let data = [0x01, 0x02, 0x01, 0xF4, 0x01, 0xF4, 0x04, 0x4C, 0x04, 0x4C];
+        let (count, stages) = parse_dpi_stages(&data).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(stages.len(), 6);
+        assert_eq!(stages[0], DpiStage { x: 500, y: 500 });
+        assert_eq!(stages[1], DpiStage { x: 1100, y: 1100 });
+    }
+
+    #[test]
+    fn polling_rate_round_trip_matches_vendor_keys() {
+        let pairs = [
+            (125u16, 8u8),
+            (250, 4),
+            (500, 2),
+            (1000, 1),
+            (2000, 32),
+            (4000, 64),
+            (8000, 128),
+        ];
+        for (rate, key) in pairs {
+            assert_eq!(encode_polling_rate(rate), Some(key));
+            assert_eq!(decode_polling_rate(key), Some(rate));
+        }
+        assert_eq!(decode_polling_rate(16), Some(1000));
+        assert_eq!(decode_polling_rate(7), None);
+    }
+
+    #[test]
+    fn lod_round_trip_for_huan_options() {
+        for lod in [0.7f32, 1.0, 2.0] {
+            let raw = encode_lod(lod);
+            assert!((decode_lod(raw).unwrap() - lod).abs() < 0.001, "{lod} -> {raw}");
+        }
+        assert_eq!(decode_lod(0x13), Some(1.3));
+    }
+
+    #[test]
+    fn angle_tune_is_signed_twos_complement() {
+        for degrees in -30i8..=30 {
+            assert_eq!(decode_angle_tune(encode_angle_tune(degrees)), degrees);
+        }
+        assert_eq!(decode_angle_tune(0xFB), -5);
+        assert_eq!(encode_angle_tune(-5), 0xFB);
+    }
+
+    #[test]
+    fn wheel_payload_keeps_vendor_palette_untouched() {
+        let raw: Vec<u8> = [
+            0x04, 0x00, 0x06, 0x00, 0xFF, 0xB7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ]
+        .to_vec();
+        let mut light = wheel_from_raw(raw.clone(), 0xFE);
+        light.mode = 5;
+        light.speed = 0;
+        light.color = "#3366cc".into();
+        light.validate_and_normalize().unwrap();
+        assert_eq!(light.speed, 6);
+        assert_eq!(&light.raw_effect[3..6], &[0x33, 0x66, 0xCC]);
+        assert_eq!(&light.raw_effect[6..], &raw[6..]);
+    }
+
+    #[test]
+    fn inactive_dpi_slots_do_not_cause_false_readback_mismatch() {
+        let mut a = ProfileSettings::default_for(1);
+        a.dpi_stage_count = 5;
+        a.dpi_stages[5].x = 30_000;
+        a.dpi_stages[5].y = 30_000;
+        let mut b = a.clone();
+        // After reducing the active stage count, the device stops returning slot 6,
+        // so the reader fills a default; it must not be treated as a failed write.
+        b.dpi_stages[5].x = 24_000;
+        b.dpi_stages[5].y = 24_000;
+        assert!(a.active_dpi_stages_equal(&b));
+        assert!(a.semantically_equal(&b));
+        b.dpi_stages[4].x = 12_050;
+        b.dpi_stages[4].y = 12_050;
+        assert!(!a.active_dpi_stages_equal(&b));
+        assert!(!a.semantically_equal(&b));
+    }
+
+    #[test]
+    fn parses_observed_utf16le_and_gbk_profile_names() {
+        let utf16 = [
+            0x01, 0x12, 0x50, 0x00, 0x72, 0x00, 0x6F, 0x00, 0x66, 0x00, 0x69, 0x00, 0x6C, 0x00,
+            0x65, 0x00, 0x20, 0x00, 0x31, 0x00,
+        ];
+        assert_eq!(parse_profile_name_payload(&utf16).unwrap(), "Profile 1");
+        let gbk = [0x03, 0x09, 0xB2, 0xE2, 0xCA, 0xD4, 0x2D, 0x54, 0x65, 0x6D, 0x70];
+        assert_eq!(parse_profile_name_payload(&gbk).unwrap(), "测试-Temp");
+        assert_eq!(
+            encode_profile_name_gbk("测试-Temp").unwrap(),
+            vec![0xB2, 0xE2, 0xCA, 0xD4, 0x2D, 0x54, 0x65, 0x6D, 0x70]
+        );
+        assert!(parse_profile_name_payload(&[0x01, 0x00]).is_err());
+        assert!(parse_profile_name_payload(&[0x01, 0x10, 0x41]).is_err());
+        assert!(encode_profile_name_gbk("   ").is_err());
+        assert!(encode_profile_name_gbk(&"a".repeat(25)).is_err());
+        assert!(encode_profile_name_gbk("bad\nname").is_err());
+    }
+
+    #[test]
+    fn parses_observed_dpi_color_payload_and_validates_profile_colors() {
+        let raw = [
+            0x01, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0xFF, 0x00, 0x00,
+            0xFF, 0xFF, 0xFF, 0x00, 0xFF,
+        ];
+        let colors = parse_dpi_colors_payload(&raw).unwrap();
+        assert_eq!(
+            colors,
+            vec!["#FF0000", "#0000FF", "#00FF00", "#FFFF00", "#00FFFF", "#FF00FF"]
+        );
+        assert!(parse_dpi_colors_payload(&raw[..18]).is_err());
+        let mut bad_profile = raw;
+        bad_profile[0] = 0;
+        assert!(parse_dpi_colors_payload(&bad_profile).is_err());
+
+        let mut profile = ProfileSettings::default_for(1);
+        profile.dpi_stage_colors = ["#112233", "#445566", "#778899", "#aabbcc", "#ddeeff", "#123456"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        profile.validate_and_normalize().unwrap();
+        assert_eq!(profile.dpi_stage_colors[3], "#AABBCC");
+        let mut changed = profile.clone();
+        changed.dpi_stage_colors[0] = "#FFFFFF".into();
+        assert!(!profile.semantically_equal(&changed));
+        profile.dpi_stage_colors.pop();
+        assert!(profile.validate_and_normalize().is_err());
+    }
+
+    #[test]
+    fn catalog_indicator_capability_is_enforced() {
+        let model = crate::catalog::find_by_key("huan").unwrap();
+        assert!(!model.capabilities.dpi_indicator);
+        assert!(model.capabilities.profile_names);
+        assert!(model.capabilities.dpi_stage_colors);
+        let mut profile = ProfileSettings::default_for(1);
+        profile.dpi_indicator = true;
+        let err = crate::catalog::validate_profile_for_model(model, &mut profile, "wired").unwrap_err();
+        assert!(err.contains("DPI 指示灯"));
+    }
+
+    #[test]
+    fn parses_official_battery_payload() {
+        // Observed on HUAN 8K over 2.4GHz receiver: [charging=false, 100%].
+        assert_eq!(parse_battery_response(&[0x00, 0x64]), (Some(100), false));
+        assert_eq!(parse_battery_response(&[0x01, 0x64]), (Some(100), true));
+        assert_eq!(parse_battery_response(&[0x00, 0x3C]), (Some(60), false));
+        assert_eq!(parse_battery_response(&[0x01, 101]), (None, false));
+        assert_eq!(parse_battery_response(&[0x00]), (None, false));
+        assert_eq!(parse_battery_response(&[]), (None, false));
+    }
+
+    #[test]
+    fn parses_official_button_responses_and_preserves_unknown_actions() {
+        let raw: [u8; 15] = [0x01, 0x04, 0x00, 0x01, 0x01, 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mapping = ButtonMapping::from_wire_response(4, &raw).unwrap();
+        assert_eq!(mapping.action, ButtonAction::MouseButton { code: 4 });
+        assert_eq!(mapping.action.to_wire().unwrap(), (1, vec![4]));
+        let (_, request) = mapping.to_wire_request(3).unwrap();
+        assert_eq!(request, vec![3, 4, 0, 1, 1, 4]);
+
+        let unsupported = [0x01, 0x06, 0x00, 0xFF, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(ButtonMapping::from_wire_response(6, &unsupported).is_err());
+
+        let keyboard = [0x02, 0x04, 0x00, 0x04, 0x02, 0x01, 0x06, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            ButtonMapping::from_wire_response(4, &keyboard).unwrap().action,
+            ButtonAction::Keyboard { modifiers: 1, key: 0x06 }
+        );
+        let consumer = [0x02, 0x04, 0x00, 0x05, 0x02, 0x00, 0xCD, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            ButtonMapping::from_wire_response(4, &consumer).unwrap().action,
+            ButtonAction::Consumer { usage: 205 }
+        );
+        let dpi_lock = [0x02, 0x04, 0x00, 0x07, 0x03, 0x05, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            ButtonMapping::from_wire_response(4, &dpi_lock).unwrap().action,
+            ButtonAction::Dpi { function: 5, stage: Some(2) }
+        );
+        let macro_binding = [0x02, 0x04, 0x00, 0x10, 0x03, 0x00, 0x01, 0x03, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            ButtonMapping::from_wire_response(4, &macro_binding).unwrap().action,
+            ButtonAction::Macro { mode: 1, slot: 1, repeats: 3 }
+        );
+        // A future double-click encoding is preserved byte-for-byte.
+        let double_click = [0x02, 0x04, 0x00, 0x02, 0x05, 0x01, 0x01, 0x02, 0x00, 0x64, 0, 0, 0, 0, 0];
+        let preserved = ButtonMapping::from_wire_response(4, &double_click).unwrap();
+        assert_eq!(preserved.action, ButtonAction::Unknown { type_code: 2, payload: vec![1, 1, 2, 0, 100] });
+        assert_eq!(preserved.action.to_wire().unwrap(), (2, vec![1, 1, 2, 0, 100]));
+    }
+
+    #[test]
+    fn button_mapping_validation_enforces_left_click_and_complete_slots() {
+        let mut profile = ProfileSettings::default_for(1);
+        assert_eq!(profile.buttons.len(), 5);
+        profile.validate_and_normalize().unwrap();
+        profile.buttons[3].action = ButtonAction::Keyboard { modifiers: 1, key: 0x06 };
+        profile.validate_and_normalize().unwrap();
+        assert_eq!(
+            profile.buttons[3].to_wire_request(2).unwrap().1,
+            vec![2, 4, 0, 4, 2, 1, 6]
+        );
+        let mut no_left = ProfileSettings::default_for(1);
+        no_left.buttons[0].action = ButtonAction::MouseButton { code: 2 };
+        no_left.buttons[1].action = ButtonAction::MouseButton { code: 3 };
+        assert!(no_left.validate_and_normalize().unwrap_err().contains("左键"));
+        let mut missing_slot = ProfileSettings::default_for(1);
+        missing_slot.buttons.pop();
+        assert!(missing_slot.validate_and_normalize().is_err());
+        let mut duplicate = ProfileSettings::default_for(1);
+        duplicate.buttons[4].button_code = 4;
+        assert!(duplicate.validate_and_normalize().is_err());
+        let mut dpi = ButtonAction::Dpi { function: 5, stage: None };
+        assert!(dpi.validate_and_normalize().is_err());
+        dpi = ButtonAction::Dpi { function: 5, stage: Some(2) };
+        dpi.validate_and_normalize().unwrap();
+        assert_eq!(dpi.to_wire().unwrap(), (7, vec![5, 0, 2]));
+        let mut unknown = ButtonAction::Unknown { type_code: 2, payload: vec![1, 2, 3] };
+        assert_eq!(unknown.to_wire().unwrap(), (2, vec![1, 2, 3]));
+        if let ButtonAction::Unknown { payload, .. } = &mut unknown {
+            *payload = vec![0; 33];
+        }
+        assert!(unknown.validate_and_normalize().is_err());
+    }
+
+    #[test]
+    fn macro_event_codec_matches_official_opcodes() {
+        let steps = vec![
+            MacroStep::KeyDown { key: 0x06 },
+            MacroStep::Delay { ms: 50 },
+            MacroStep::KeyUp { key: 0x06 },
+            MacroStep::Delay { ms: 300 },
+            MacroStep::Delay { ms: 60_000 },
+            MacroStep::ScrollUp,
+            MacroStep::ScrollDown,
+            MacroStep::MouseDown { button: MacroMouseButton::Left },
+            MacroStep::MouseDown { button: MacroMouseButton::Right },
+            MacroStep::MouseUp { button: MacroMouseButton::Left },
+            MacroStep::MouseUp { button: MacroMouseButton::Right },
+        ];
+        let encoded = encode_macro_steps(&steps).unwrap();
+        assert_eq!(
+            encoded,
+            vec![
+                2, 0x06, 32, 50, 3, 0x06, 33, 0x01, 0x2C, 33, 0xEA, 0x60, 16, 1, 16, 0,
+                1, 1, 1, 3, 1, 2, 1, 0,
+            ]
+        );
+        assert_eq!(decode_macro_steps(&encoded).unwrap(), steps);
+        assert_eq!(
+            decode_macro_steps(&[34, 0x01, 0x00, 0x00]).unwrap(),
+            vec![MacroStep::Delay { ms: 65_536 }]
+        );
+        assert_eq!(decode_macro_steps(&[16, 1, 16, 0]).unwrap(), vec![MacroStep::ScrollUp, MacroStep::ScrollDown]);
+        assert_eq!(
+            decode_macro_steps(&[1, 1, 1, 0]).unwrap(),
+            vec![
+                MacroStep::MouseDown { button: MacroMouseButton::Left },
+                MacroStep::MouseUp { button: MacroMouseButton::Left },
+            ]
+        );
+        // Unbalanced, simultaneous-change or unknown-bit mouse masks are rejected.
+        assert!(decode_macro_steps(&[1, 1]).is_err());
+        assert!(decode_macro_steps(&[1, 0]).is_err());
+        assert!(decode_macro_steps(&[1, 1, 1, 2]).is_err());
+        assert!(decode_macro_steps(&[1, 0x20, 1, 0]).is_err());
+        assert!(encode_macro_steps(&[MacroStep::MouseDown { button: MacroMouseButton::Left }]).is_err());
+        assert!(encode_macro_steps(&[
+            MacroStep::MouseUp { button: MacroMouseButton::Left },
+        ]).is_err());
+        assert!(encode_macro_steps(&[]).is_err());
+        assert!(encode_macro_steps(&[MacroStep::Delay { ms: 0 }]).is_err());
+        assert!(encode_macro_steps(&[MacroStep::Delay { ms: 60_001 }]).is_err());
+        assert!(encode_macro_steps(&[MacroStep::KeyDown { key: 0 }]).is_err());
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "huan-hub-local"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HUAN 8K local configuration hub with per-application automatic profile switching"
+
+[lib]
+name = "huan_hub_local_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "HUAN-HUB-Local"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+huan-core = { path = "../crates/huan-core" }

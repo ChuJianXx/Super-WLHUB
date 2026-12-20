@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.tools/
+*.log
+src-tauri/gen/
+src-tauri/target/
+crates/**/target/
+.huan-hub-local/
+screenshots/debug-*.png
+screenshots/error-*.png
+release/
+.toolchain/
+target/
+*.pdb

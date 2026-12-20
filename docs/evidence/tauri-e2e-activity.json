@@ -1,0 +1,42 @@
+[
+    {
+        "id":  "evt-18f2f7284812dbd0",
+        "timestamp":  "2026-12-20T12:49:13.6541979Z",
+        "kind":  "auto-switch",
+        "title":  "自动切换到配置 1",
+        "detail":  "HuanAutoTarget.exe 命中规则 e2e-target（HUAN Auto Switch Test Target）",
+        "profile":  1,
+        "process":  "HuanAutoTarget.exe",
+        "source":  "auto"
+    },
+    {
+        "id":  "evt-18f2f72751efc970",
+        "timestamp":  "2026-12-20T12:49:09.5247097Z",
+        "kind":  "device",
+        "title":  "已连接万灵幻 HUAN 8K",
+        "detail":  "USB 有线直连 · 固件 0.1.1.4 · 当前配置 2",
+        "profile":  2,
+        "process":  null,
+        "source":  "system"
+    },
+    {
+        "id":  "evt-18f2f722b7f2cac4",
+        "timestamp":  "2026-12-20T12:48:49.7613415Z",
+        "kind":  "auto-switch",
+        "title":  "自动切换到配置 2",
+        "detail":  "HuanAutoTarget.exe 命中规则 e2e-target（HUAN Auto Switch Test Target）",
+        "profile":  2,
+        "process":  "HuanAutoTarget.exe",
+        "source":  "auto"
+    },
+    {
+        "id":  "evt-18f2f71a2c8fb580",
+        "timestamp":  "2026-12-20T12:48:13.0630859Z",
+        "kind":  "device",
+        "title":  "已连接万灵幻 HUAN 8K",
+        "detail":  "USB 有线直连 · 固件 0.1.1.4 · 当前配置 1",
+        "profile":  1,
+        "process":  null,
+        "source":  "system"
+    }
+]

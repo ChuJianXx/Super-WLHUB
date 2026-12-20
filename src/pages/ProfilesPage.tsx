@@ -1,0 +1,1007 @@
+import {
+  ArrowRight,
+  Check,
+  CircleDot,
+  Clock3,
+  Crosshair,
+  FlaskConical,
+  Gauge,
+  Layers3,
+  Lightbulb,
+  MousePointer2,
+  Palette,
+  Pencil,
+  Plus,
+  Radio,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+  Sparkles,
+  Target,
+  Trash2,
+  Waves,
+  Zap,
+} from "lucide-react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { api, errorMessage } from "../lib/api";
+import { formatPolling } from "../lib/format";
+import type {
+  DeviceSnapshot,
+  DpiStage,
+  LiveState,
+  PageKey,
+  ProfileMeta,
+  ProfileSettings,
+  WheelLighting,
+} from "../types";
+import {
+  DPI_STAGE_COLORS,
+  LIGHT_COLORS,
+  LOD_VALUES,
+  POLLING_RATES,
+  PROFILE_COLORS,
+  SLEEP_DISABLED,
+  clamp,
+  clone,
+  normalizeHex,
+  normalizeLighting,
+  withAlpha,
+} from "../types";
+import { ProfileMetaDialog } from "../components/ProfileMetaDialog";
+import { ButtonMapper, validateButtonMappings } from "../components/ButtonMapper";
+import { MacroEditor } from "../components/MacroEditor";
+import {
+  Button,
+  ConfirmDialog,
+  PageHeader,
+  ProfileIcon,
+  Segmented,
+  Switch,
+  ToggleTile,
+  useToast,
+} from "../components/ui";
+
+function rangeStyle(value: number, min: number, max: number): CSSProperties {
+  const percent = max === min ? 0 : clamp(((value - min) / (max - min)) * 100, 0, 100);
+  return { ["--range-percent" as string]: `${percent}%` };
+}
+
+function lightModeLabel(mode: number): string {
+  switch (mode) {
+    case 0: return "关闭";
+    case 1: return "频谱";
+    case 2: return "波浪";
+    case 4: return "常亮";
+    case 5: return "呼吸";
+    case 6: return "电量指示";
+    default: return `未知 0x${mode.toString(16).padStart(2, "0")}`;
+  }
+}
+
+function RangeField({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  unit,
+  onChange,
+  ends,
+  accent,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit: string;
+  onChange: (value: number) => void;
+  ends?: [string, string, string?];
+  accent?: string;
+}) {
+  return (
+    <div className="range-field" style={{ ["--field-accent" as string]: accent ?? "var(--mint)" }}>
+      <div className="range-head">
+        <label>{label}</label>
+        <span className="range-value">
+          {value}
+          <small>{unit}</small>
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-label={label}
+        style={rangeStyle(value, min, max)}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+      <div className="range-ends">
+        <span>{ends?.[0] ?? `${min} ${unit}`}</span>
+        <span>{ends?.[1] ?? `${max} ${unit}`}</span>
+      </div>
+    </div>
+  );
+}
+
+function validateDraft(draft: ProfileSettings, supportedEffects: number[]): string | null {
+  if (draft.dpiStages.length !== 6) return "DPI 阶段必须保留 6 个槽位";
+  if (draft.dpiStageCount < 1 || draft.dpiStageCount > 6) return "DPI 阶段数必须在 1–6 之间";
+  for (let index = 0; index < 6; index++) {
+    const stage = draft.dpiStages[index];
+    const x = Number(stage.x);
+    const y = Number(stage.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return `第 ${index + 1} 阶段 DPI 不是有效数字`;
+    if (x < 50 || x > 30000 || x % 50 !== 0) return `第 ${index + 1} 阶段 X 轴 DPI 须为 50 的倍数且在 50–30000 之间`;
+    if (draft.independentXy && (y < 50 || y > 30000 || y % 50 !== 0)) return `第 ${index + 1} 阶段 Y 轴 DPI 须为 50 的倍数且在 50–30000 之间`;
+    if (!draft.independentXy && y !== x) return `第 ${index + 1} 阶段关闭独立 XY 时 Y 轴应等于 X 轴`;
+  }
+  if (draft.activeDpiStage < 1 || draft.activeDpiStage > draft.dpiStageCount) return "当前 DPI 阶段必须落在启用阶段内";
+  if (draft.lighting.mode !== 0 && !supportedEffects.includes(draft.lighting.mode)) return "当前灯效模式不在该型号官方能力表范围内";
+  if (draft.lighting.speed < 0 || draft.lighting.speed > 6) return "滚轮灯效速度须在 0–6 之间";
+  const buttonError = validateButtonMappings(draft.buttons ?? []);
+  if (buttonError) return buttonError;
+  return null;
+}
+
+export function ProfilesPage({
+  live,
+  profileMeta,
+  onLive,
+  onRefreshAll,
+  onNavigate,
+}: {
+  live: LiveState;
+  profileMeta: ProfileMeta[];
+  onLive: (live: LiveState) => void;
+  onRefreshAll: () => Promise<void>;
+  onNavigate: (page: PageKey) => void;
+}) {
+  const { notify } = useToast();
+  const device = live.device;
+  const [selected, setSelected] = useState<number>(() => device?.activeProfile ?? 1);
+  const [draft, setDraft] = useState<ProfileSettings | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [pendingSelect, setPendingSelect] = useState<number | null>(null);
+  const [reverting, setReverting] = useState(false);
+  const [boardName, setBoardName] = useState("");
+  const [resetOpen, setResetOpen] = useState(false);
+
+  const sourceProfile = useMemo(
+    () => device?.profiles.find((profile) => profile.id === selected) ?? null,
+    [device?.profiles, selected],
+  );
+
+  useEffect(() => {
+    if (!sourceProfile) {
+      setDraft(null);
+      return;
+    }
+    if (!dirty) setDraft(clone(sourceProfile));
+  }, [sourceProfile, dirty]);
+
+  useEffect(() => {
+    if (sourceProfile && !dirty) setBoardName(sourceProfile.deviceName ?? "");
+  }, [sourceProfile?.id, sourceProfile?.deviceName, dirty]);
+
+  // Keep the selected slot valid when connecting/disconnecting or changing modes.
+  useEffect(() => {
+    if (device && !dirty) {
+      const exists = device.profiles.some((profile) => profile.id === selected);
+      if (!exists) setSelected(device.activeProfile);
+    }
+  }, [device, dirty, selected]);
+
+  if (!device || !sourceProfile) {
+    return (
+      <div className="page page-profiles">
+        <PageHeader
+          eyebrow="PROFILE STUDIO"
+          title="配置中心"
+          subtitle="精细调整每个板载配置，保存前自动备份，写入后逐项回读验证。"
+        />
+        <section className="profiles-empty panel">
+          <span className="profiles-empty-icon"><SlidersHorizontal size={30} /></span>
+          <h2>连接设备后即可编辑三档配置</h2>
+            <p>当前没有读取到所选万灵设备。可以切换设备、重新扫描，或前往设备页开启多设备演示模式体验完整编辑与自动切换流程。</p>
+          <div>
+            <Button variant="primary" icon={<ArrowRight size={16} />} onClick={() => onNavigate("device")}>
+              前往设备页
+            </Button>
+            <Button variant="secondary" icon={<FlaskConical size={16} />} onClick={() => onNavigate("settings")}>
+              设置演示模式
+            </Button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const working = draft ?? sourceProfile;
+  const meta = profileMeta.find((item) => item.slot === selected) ?? profileMeta[0];
+  const activeMeta = profileMeta.find((item) => item.slot === device.activeProfile) ?? profileMeta[0];
+  const stageCount = working.dpiStageCount;
+  const activeStageIndex = clamp(working.activeDpiStage - 1, 0, 5);
+  const activeStage = working.dpiStages[activeStageIndex] ?? { x: 800, y: 800 };
+  const sleepDisabled = working.sleepSeconds === SLEEP_DISABLED || working.sleepSeconds === 0;
+  const sleepMinutes = sleepDisabled ? 5 : clamp(Math.round(working.sleepSeconds / 60) || 1, 1, 30);
+  const selectedInfo = live.devices.find((item) => item.id === live.selectedDeviceId);
+  const supportedEffects = selectedInfo?.capabilities.lightEffects ?? [4, 5];
+  const catalogOnlyEffects = Boolean(selectedInfo?.demo && supportedEffects.some((mode) => mode === 1 || mode === 2));
+  const lightModeOptions = [...[1, 2, 4, 5, 6].filter((mode) => supportedEffects.includes(mode)), 0].map((mode) => ({ value: mode, label: lightModeLabel(mode) }));
+  const lightModeValid = working.lighting.mode === 0 || supportedEffects.includes(working.lighting.mode);
+  const boardNameChanged = Boolean(sourceProfile && boardName.trim() !== (sourceProfile.deviceName ?? ""));
+  const hasUnsaved = dirty || boardNameChanged;
+
+  const patch = (changes: Partial<ProfileSettings>) => {
+    setDraft((current) => (current ? { ...current, ...changes } : current));
+    setDirty(true);
+  };
+
+  const patchLighting = (changes: Partial<WheelLighting>) => {
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            lighting: normalizeLighting({ ...current.lighting, ...changes }),
+          }
+        : current,
+    );
+    setDirty(true);
+  };
+
+  const updateStage = (index: number, part: Partial<DpiStage>) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const stages = current.dpiStages.map((stage, stageIndex) => {
+        if (stageIndex !== index) return stage;
+        const next = { ...stage, ...part };
+        if (!current.independentXy && part.x !== undefined) next.y = part.x;
+        return next;
+      });
+      return { ...current, dpiStages: stages };
+    });
+    setDirty(true);
+  };
+
+  const updateStageColor = (index: number, value: string) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const colors = current.dpiStageColors?.length === 6 ? [...current.dpiStageColors] : [...DPI_STAGE_COLORS];
+      colors[index] = normalizeHex(value);
+      return { ...current, dpiStageColors: colors };
+    });
+    setDirty(true);
+  };
+
+  const changeIndependentXy = (enabled: boolean) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const stages = enabled
+        ? current.dpiStages
+        : current.dpiStages.map((stage) => ({ ...stage, y: stage.x }));
+      return { ...current, independentXy: enabled, dpiStages: stages };
+    });
+    setDirty(true);
+  };
+
+  const addStage = () => {
+    if (stageCount >= 6) return;
+    patch({ dpiStageCount: stageCount + 1 });
+  };
+
+  const removeStage = () => {
+    if (stageCount <= 1) return;
+    const nextCount = stageCount - 1;
+    patch({
+      dpiStageCount: nextCount,
+      activeDpiStage: Math.min(working.activeDpiStage, nextCount),
+    });
+  };
+
+  const selectProfile = (slot: number) => {
+    if (slot === selected) return;
+    if (dirty) {
+      setPendingSelect(slot);
+      return;
+    }
+    setSelected(slot);
+    setDirty(false);
+    const nextSource = device.profiles.find((profile) => profile.id === slot);
+    if (nextSource) {
+      setDraft(clone(nextSource));
+      setBoardName(nextSource.deviceName ?? "");
+    }
+  };
+
+  const discardChanges = () => {
+    if (!sourceProfile) return;
+    setDraft(clone(sourceProfile));
+    setBoardName(sourceProfile.deviceName ?? "");
+    setDirty(false);
+    notify("已还原为设备当前读取值", "info");
+  };
+
+  const revertAndSelect = () => {
+    if (pendingSelect === null) return;
+    const slot = pendingSelect;
+    setPendingSelect(null);
+    setDirty(false);
+    setSelected(slot);
+    const nextSource = device.profiles.find((profile) => profile.id === slot);
+    setDraft(nextSource ? clone(nextSource) : null);
+    if (nextSource) setBoardName(nextSource.deviceName ?? "");
+    setReverting(false);
+  };
+
+  const save = async () => {
+    if (!lightModeValid) {
+      notify("当前滚轮灯效模式未验证，已阻止写入", "error");
+      return;
+    }
+    const normalizedLighting = normalizeLighting(working.lighting);
+    const stages = working.dpiStages.map((stage) => ({
+      x: clamp(Math.round(Number(stage.x) / 50) * 50, 50, 30000),
+      y: working.independentXy ? clamp(Math.round(Number(stage.y) / 50) * 50, 50, 30000) : clamp(Math.round(Number(stage.x) / 50) * 50, 50, 30000),
+    }));
+    const activeIndex = clamp(working.activeDpiStage, 1, working.dpiStageCount) - 1;
+    const next: ProfileSettings = {
+      ...clone(working),
+      dpiStages: stages,
+      activeDpiStage: activeIndex + 1,
+      activeDpiX: stages[activeIndex].x,
+      activeDpiY: stages[activeIndex].y,
+      dpiStageColors: (working.dpiStageColors?.length === 6 ? working.dpiStageColors : DPI_STAGE_COLORS).map(normalizeHex),
+      dpiIndicator: Boolean(working.dpiIndicator),
+      buttons: clone(working.buttons ?? []),
+      lighting: normalizedLighting,
+    };
+    const error = validateDraft(next, supportedEffects);
+    if (error) {
+      notify(error, "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      if (boardNameChanged) {
+        if (!boardName.trim()) {
+          notify("板载配置名称不能为空", "error");
+          return;
+        }
+        const renamed = await api.renameProfile(next.id, boardName.trim(), live.selectedDeviceId);
+        onLive(renamed);
+      }
+      const nextLive = await api.applyProfile(next, live.selectedDeviceId);
+      onLive(nextLive);
+      const updated = nextLive.device?.profiles.find((profile) => profile.id === next.id);
+      if (updated) {
+        setDraft(clone(updated));
+        setBoardName(updated.deviceName ?? "");
+      }
+      setDirty(false);
+      notify(`配置 ${next.id}「${meta.alias}」已保存并通过回读校验`);
+      await onRefreshAll();
+    } catch (failure) {
+      notify(errorMessage(failure), "error");
+      await onRefreshAll();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resetProfile = async () => {
+    setSaving(true);
+    try {
+      const nextLive = await api.resetProfile(selected, live.selectedDeviceId);
+      onLive(nextLive);
+      const updated = nextLive.device?.profiles.find((profile) => profile.id === selected);
+      if (updated) {
+        setDraft(clone(updated));
+        setBoardName(updated.deviceName ?? "");
+      }
+      setDirty(false);
+      setResetOpen(false);
+      notify(`板载配置 ${selected} 已恢复默认并通过回读校验`);
+      await onRefreshAll();
+    } catch (failure) {
+      notify(errorMessage(failure), "error");
+      await onRefreshAll();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const dpiPresets = [400, 800, 1600, 3200, 6400];
+
+  return (
+    <div className="page page-profiles">
+      <PageHeader
+        eyebrow="PROFILE STUDIO"
+        title="配置中心"
+        subtitle="精细调整每个板载配置，保存前自动备份，写入后逐项回读验证。"
+        actions={
+          <>
+            <Button variant="secondary" icon={<Palette size={16} />} onClick={() => setMetaOpen(true)}>
+              名称与外观
+            </Button>
+            <Button
+              variant="primary"
+              icon={<Save size={16} />}
+              onClick={() => void save()}
+              loading={saving}
+              disabled={!hasUnsaved}
+            >
+              保存并应用到设备
+            </Button>
+          </>
+        }
+      />
+
+      <div className="profiles-layout">
+        <aside className="profile-rail">
+          {profileMeta.map((item) => {
+            const profile = device.profiles.find((entry) => entry.id === item.slot);
+            const isSelected = item.slot === selected;
+            const isActive = item.slot === device.activeProfile;
+            if (!profile) return null;
+            return (
+              <button
+                key={item.slot}
+                type="button"
+                className={`profile-tab ${isSelected ? "is-selected" : ""}`}
+                style={{ ["--tab-color" as string]: item.color }}
+                onClick={() => selectProfile(item.slot)}
+              >
+                <span className="profile-tab-bar" style={{ background: item.color }} />
+                <span className="profile-tab-icon" style={{ background: withAlpha(item.color, 0.14), color: item.color }}>
+                  <ProfileIcon icon={item.icon} size={21} />
+                </span>
+                <span className="profile-tab-copy">
+                  <span className="profile-tab-top">
+                    <b>{item.alias}</b>
+                    {isActive && <i>使用中</i>}
+                  </span>
+                  <small>板载配置 {item.slot} · {item.note || "未填写说明"}</small>
+                  <span className="profile-tab-specs">
+                    {profile.dpiStages[Math.min(profile.activeDpiStage - 1, 5)]?.x ?? profile.activeDpiX} DPI
+                    <em>·</em>
+                    {formatPolling(profile.pollingRate)}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+          <button type="button" className="profile-rail-edit" onClick={() => setMetaOpen(true)}>
+            <Palette size={15} /> 编辑名字、配色与图标
+          </button>
+          <div className="rail-tip">
+            <span className="rail-tip-icon"><Sparkles size={16} /></span>
+            <div>
+              <b>本地展示信息</b>
+              <p>名称、颜色与图标仅保存在本机，不会写入设备，也不会影响板载配置本身。</p>
+            </div>
+          </div>
+        </aside>
+
+        <div className="editor-column">
+          <div className="editor-toolbar panel" style={{ ["--editor-color" as string]: meta.color }}>
+            <div className="editor-identity">
+              <span className="editor-icon" style={{ background: meta.color }}>
+                <ProfileIcon icon={meta.icon} size={24} color="#fff" />
+              </span>
+              <div>
+                <div className="editor-title-row">
+                  <h2>{meta.alias}</h2>
+                  <span className="soft-chip">板载配置 {selected}</span>
+                  {selected === device.activeProfile && <span className="active-chip"><CircleDot size={12} /> 当前使用中</span>}
+                  {hasUnsaved && <span className="dirty-chip">有未保存修改</span>}
+                </div>
+                <div className="board-name-row">
+                  <span>板载名称</span>
+                  <input
+                    className="board-name-input"
+                    aria-label="板载配置名称"
+                    value={boardName}
+                    maxLength={24}
+                    placeholder={sourceProfile.deviceName || `配置 ${selected}`}
+                    onChange={(event) => setBoardName(event.target.value)}
+                  />
+                  <small>保存在设备上；本地别名请用“名称与外观”</small>
+                </div>
+                <p>
+                  当前 DPI <b>{working.specialDpiActive ? "音频 DPI" : working.activeDpiX === working.activeDpiY ? activeStage.x : `${activeStage.x} × ${activeStage.y}`}</b>
+                  <span>·</span> 回报率 <b>{formatPolling(working.pollingRate)}</b>
+                  <span>·</span> 滚轮灯 <b>{lightModeLabel(working.lighting.mode)}</b>
+                </p>
+              </div>
+            </div>
+            <div className="editor-toolbar-actions">
+              <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={discardChanges} disabled={!hasUnsaved || saving}>
+                还原修改
+              </Button>
+              <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={() => setResetOpen(true)} disabled={saving}>
+                恢复默认
+              </Button>
+              <Button variant="primary" size="sm" icon={<Save size={15} />} onClick={() => void save()} loading={saving} disabled={!hasUnsaved}>
+                保存到设备
+              </Button>
+            </div>
+          </div>
+
+          {working.specialDpiActive && (
+            <div className="editor-note warning">
+              <Target size={16} />
+              <span>设备当前启用了音频 DPI 覆盖。常规 DPI 阶段编辑不会改写该特殊值，切回普通阶段后生效。</span>
+            </div>
+          )}
+
+          <section className="edit-card panel">
+            <div className="edit-card-head">
+              <span className="edit-card-icon"><Crosshair size={19} /></span>
+              <div>
+                <h3>DPI 与回报率</h3>
+                <p>六阶段板载 DPI，可指定当前使用的阶段；每项需为 50 的倍数，最高 30000 DPI。</p>
+              </div>
+              <label className="head-toggle">
+                <span>独立 XY 轴</span>
+                <Switch checked={working.independentXy} onChange={changeIndependentXy} label="独立 XY 轴灵敏度" size="sm" />
+              </label>
+            </div>
+            <div className="dpi-grid">
+              {working.dpiStages.slice(0, 5).map((stage, index) => {
+                const enabled = index < stageCount;
+                const active = working.activeDpiStage === index + 1;
+                return (
+                  <div
+                    key={index}
+                    className={`dpi-stage ${active ? "is-active" : ""} ${!enabled ? "is-inactive" : ""}`}
+                    style={{ ["--stage-accent" as string]: meta.color }}
+                  >
+                    <button
+                      type="button"
+                      className="stage-marker"
+                      onClick={() => enabled && patch({ activeDpiStage: index + 1 })}
+                      disabled={!enabled}
+                      title={enabled ? `设为当前 DPI 阶段` : "此阶段未启用"}
+                    >
+                      <span>{index + 1}</span>
+                      {active && <i>当前</i>}
+                    </button>
+                    <div className="stage-inputs">
+                      <label className="dpi-input">
+                        <span>{working.independentXy ? "X 轴" : "灵敏度"}</span>
+                        <input
+                          type="number"
+                          min={50}
+                          max={30000}
+                          step={50}
+                          disabled={!enabled}
+                          value={stage.x}
+                          aria-label={`第 ${index + 1} 阶段 DPI`}
+                          onChange={(event) => updateStage(index, { x: Number(event.target.value) })}
+                        />
+                        <small>DPI</small>
+                      </label>
+                      {working.independentXy && (
+                        <label className="dpi-input">
+                          <span>Y 轴</span>
+                          <input
+                            type="number"
+                            min={50}
+                            max={30000}
+                            step={50}
+                            disabled={!enabled}
+                            value={stage.y}
+                            aria-label={`第 ${index + 1} 阶段 Y 轴 DPI`}
+                            onChange={(event) => updateStage(index, { y: Number(event.target.value) })}
+                          />
+                          <small>DPI</small>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div
+                className={`dpi-stage dpi-stage-sixth ${working.activeDpiStage === 6 ? "is-active" : ""} ${stageCount < 6 ? "is-inactive" : ""}`}
+                style={{ ["--stage-accent" as string]: meta.color }}
+              >
+                <button
+                  type="button"
+                  className="stage-marker"
+                  onClick={() => stageCount >= 6 && patch({ activeDpiStage: 6 })}
+                  disabled={stageCount < 6}
+                  title={stageCount >= 6 ? "设为当前 DPI 阶段" : "此阶段未启用"}
+                >
+                  <span>6</span>
+                  {working.activeDpiStage === 6 && <i>当前</i>}
+                </button>
+                <div className="stage-inputs">
+                  <label className="dpi-input">
+                    <span>{working.independentXy ? "X 轴" : "灵敏度"}</span>
+                    <input
+                      type="number"
+                      min={50}
+                      max={30000}
+                      step={50}
+                      disabled={stageCount < 6}
+                      value={working.dpiStages[5]?.x ?? 24000}
+                      aria-label="第 6 阶段 DPI"
+                      onChange={(event) => updateStage(5, { x: Number(event.target.value) })}
+                    />
+                    <small>DPI</small>
+                  </label>
+                  {working.independentXy && (
+                    <label className="dpi-input">
+                      <span>Y 轴</span>
+                      <input
+                        type="number"
+                        min={50}
+                        max={30000}
+                        step={50}
+                        disabled={stageCount < 6}
+                        value={working.dpiStages[5]?.y ?? 24000}
+                        aria-label="第 6 阶段 Y 轴 DPI"
+                        onChange={(event) => updateStage(5, { y: Number(event.target.value) })}
+                      />
+                      <small>DPI</small>
+                    </label>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="dpi-colors-row">
+              <div className="dpi-colors-label">
+                <Lightbulb size={15} />
+                <span>阶段指示灯色</span>
+                <small>写入板载 DPI 阶段 LED 色表，未启用阶段的颜色同样保留</small>
+              </div>
+              <div className="dpi-color-list">
+                {(working.dpiStageColors?.length === 6 ? working.dpiStageColors : DPI_STAGE_COLORS).map((color, index) => (
+                  <label key={index} className={`dpi-color-item ${index >= stageCount ? "is-inactive" : ""}`}>
+                    <input
+                      type="color"
+                      value={normalizeHex(color)}
+                      aria-label={`第 ${index + 1} 阶段指示灯色`}
+                      onChange={(event) => updateStageColor(index, event.target.value)}
+                    />
+                    <span>{index + 1}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="dpi-footer">
+              <div className="dpi-stage-actions">
+                <button type="button" className="mini-action" onClick={addStage} disabled={stageCount >= 6}>
+                  <Plus size={14} /> 启用下一阶段
+                </button>
+                <button type="button" className="mini-action" onClick={removeStage} disabled={stageCount <= 1}>
+                  <Trash2 size={14} /> 停用最后阶段
+                </button>
+                <span className="dpi-count">已启用 {stageCount} / 6 个阶段</span>
+              </div>
+              <div className="dpi-presets">
+                <span>快速填入当前阶段</span>
+                {dpiPresets.map((preset) => (
+                  <button key={preset} type="button" onClick={() => updateStage(activeStageIndex, { x: preset, y: preset })}>
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="polling-row">
+              <div className="polling-label">
+                <span className="polling-icon"><Radio size={18} /></span>
+                <div>
+                  <strong>回报率</strong>
+                  <small>8K 接收器与有线模式均支持最高 8000 Hz</small>
+                </div>
+              </div>
+              <Segmented
+                options={POLLING_RATES.map((rate) => ({
+                  value: rate,
+                  label: rate >= 1000 ? `${rate / 1000}K` : String(rate),
+                  hint: "Hz",
+                }))}
+                value={working.pollingRate}
+                onChange={(rate) => patch({ pollingRate: rate })}
+                ariaLabel="回报率"
+                className="polling-segmented"
+              />
+            </div>
+          </section>
+
+          <section className="edit-card panel">
+            <div className="edit-card-head">
+              <span className="edit-card-icon"><SlidersHorizontal size={19} /></span>
+              <div>
+                <h3>传感器与按键响应</h3>
+                <p>这些参数会随板载配置一起保存，并在自动切换时立即随配置生效。</p>
+              </div>
+            </div>
+            <div className="sensor-grid">
+              <div className="field-block">
+                <div className="field-block-head">
+                  <span className="field-icon"><Layers3 size={17} /></span>
+                  <div>
+                    <strong>静默高度（LOD）</strong>
+                    <small>传感器离开表面后停止追踪的距离</small>
+                  </div>
+                </div>
+                <Segmented
+                  options={LOD_VALUES.map((value) => ({ value, label: `${value} mm` }))}
+                  value={working.lodMm}
+                  onChange={(value) => patch({ lodMm: value })}
+                  ariaLabel="静默高度"
+                  stretch
+                />
+              </div>
+              <RangeField
+                label="按键消抖"
+                value={working.debounceMs}
+                min={0}
+                max={15}
+                unit="ms"
+                onChange={(value) => patch({ debounceMs: value })}
+                accent={meta.color}
+              />
+              <div className="field-block sleep-block">
+                <div className="field-block-head">
+                  <span className="field-icon"><Clock3 size={17} /></span>
+                  <div>
+                    <strong>休眠时间</strong>
+                    <small>{sleepDisabled ? "关闭自动休眠" : "静止后进入低功耗模式"}</small>
+                  </div>
+                  <Switch
+                    checked={!sleepDisabled}
+                    onChange={(enabled) => patch({ sleepSeconds: enabled ? 300 : SLEEP_DISABLED })}
+                    label="启用休眠计时"
+                    size="sm"
+                  />
+                </div>
+                <div className={`sleep-range ${sleepDisabled ? "is-disabled" : ""}`}>
+                  <RangeField
+                    label="定时时长"
+                    value={sleepMinutes}
+                    min={1}
+                    max={30}
+                    unit="min"
+                    onChange={(minutes) => patch({ sleepSeconds: minutes * 60 })}
+                    ends={["1 min", "30 min"]}
+                    accent={meta.color}
+                  />
+                </div>
+              </div>
+              <div className="field-block angle-block">
+                <div className="field-block-head">
+                  <span className="field-icon"><Crosshair size={17} /></span>
+                  <div>
+                    <strong>角度调整</strong>
+                    <small>按握持习惯微调传感器旋转角度</small>
+                  </div>
+                </div>
+                <RangeField
+                  label="旋转角度"
+                  value={working.angleTuneDeg}
+                  min={-30}
+                  max={30}
+                  unit="°"
+                  onChange={(value) => patch({ angleTuneDeg: value })}
+                  ends={["-30°", "0°", "30°"]}
+                  accent={meta.color}
+                />
+                <div className="angle-scale-marks"><span>-30°</span><span>0°</span><span>30°</span></div>
+              </div>
+            </div>
+
+            <div className="toggle-grid">
+              <ToggleTile
+                title="直线修正"
+                description="辅助修正手部抖动带来的斜向偏移"
+                checked={working.angleSnap}
+                onChange={(checked) => patch({ angleSnap: checked })}
+                icon={<Target size={15} />}
+              />
+              <ToggleTile
+                title="移动同步"
+                description="稳定传感器回报节奏，减少帧间抖动"
+                checked={working.motionSync}
+                onChange={(checked) => patch({ motionSync: checked })}
+                icon={<Waves size={15} />}
+              />
+              <ToggleTile
+                title="按键组合"
+                description="允许使用组合键触发扩展功能"
+                checked={working.buttonCombine}
+                onChange={(checked) => patch({ buttonCombine: checked })}
+                icon={<MousePointer2 size={15} />}
+              />
+              <ToggleTile
+                title="高速模式"
+                description="启用 8K 高速传输通道"
+                checked={working.hyperMode}
+                onChange={(checked) => patch({ hyperMode: checked })}
+                icon={<Gauge size={15} />}
+              />
+              <ToggleTile
+                title="波纹控制"
+                description="降低高速移动时可能出现的轨迹抖动"
+                checked={working.rippleControl}
+                onChange={(checked) => patch({ rippleControl: checked })}
+                icon={<Waves size={15} />}
+              />
+              <ToggleTile
+                title="极速模式"
+                description="降低动态延迟，适合高刷新率竞技场景"
+                checked={working.trackingMode}
+                onChange={(checked) => patch({ trackingMode: checked })}
+                icon={<Zap size={15} />}
+              />
+            </div>
+          </section>
+
+          <section className="edit-card lighting-card panel">
+            <div className="edit-card-head">
+              <span className="edit-card-icon"><Lightbulb size={19} /></span>
+              <div>
+                <h3>滚轮灯效</h3>
+                <p>{catalogOnlyEffects ? "按官方模型目录显示该型号支持的效果码；频谱 / 波浪仅在离线演示设备中保存为预览，不代表真实硬件写入协议。" : "仅编辑滚轮灯区（zone 0），完整保留原厂 21 字节色表中的其余 18 字节。"}</p>
+              </div>
+              <span className="lightzone-chip">ZONE 0 · WHEEL</span>
+            </div>
+            {!lightModeValid ? (
+              <div className="editor-note warning">
+                <Target size={16} /> 检测到未验证的灯效模式 0x{working.lighting.mode.toString(16).padStart(2, "0")}，编辑已暂停以保护设备。
+              </div>
+            ) : (
+              <div className="lighting-layout">
+                <div className="lighting-controls">
+                  <div className="lighting-row">
+                    <span className="lighting-row-label">灯效模式</span>
+                    <Segmented
+                      options={lightModeOptions}
+                      value={working.lighting.mode}
+                      onChange={(mode) => patchLighting({ mode })}
+                      ariaLabel="滚轮灯效模式"
+                    />
+                    <span className={`light-state-tag mode-${working.lighting.mode}`}>
+                      <i style={{ background: working.lighting.mode === 0 ? "var(--text-3)" : working.lighting.color }} />
+                      {working.lighting.mode === 0 ? "已关闭" : working.lighting.mode === 5 ? "呼吸中" : lightModeLabel(working.lighting.mode)}
+                    </span>
+                  </div>
+                  <div className="lighting-row">
+                    <span className="lighting-row-label">主色</span>
+                    <div className="light-colors">
+                      {LIGHT_COLORS.map((color) => {
+                        const selectedColor = normalizeHex(working.lighting.color) === color;
+                        return (
+                          <button
+                            key={color}
+                            type="button"
+                            aria-label={`选择颜色 ${color}`}
+                            title={color}
+                            className={`light-color ${selectedColor ? "is-selected" : ""}`}
+                            style={{ background: color }}
+                            onClick={() => patchLighting({ color })}
+                          >
+                            {selectedColor && <Check size={13} color={color === "#FFFFFF" || color === "#FFE14D" || color === "#7CF05A" ? "#10201c" : "#ffffff"} />}
+                          </button>
+                        );
+                      })}
+                      <label className="light-color-custom" title="自定义颜色">
+                        <input
+                          type="color"
+                          value={normalizeHex(working.lighting.color)}
+                          onChange={(event) => patchLighting({ color: event.target.value.toUpperCase() })}
+                        />
+                        <span>自定义</span>
+                      </label>
+                      <code>{normalizeHex(working.lighting.color)}</code>
+                    </div>
+                  </div>
+                  <div className="lighting-sliders">
+                    <RangeField
+                      label="亮度"
+                      value={working.lighting.brightness}
+                      min={0}
+                      max={255}
+                      unit="/ 255"
+                      onChange={(brightness) => patchLighting({ brightness })}
+                      accent={working.lighting.color === "#FFFFFF" ? meta.color : working.lighting.color}
+                    />
+                    {working.lighting.mode === 5 && (
+                      <RangeField
+                        label="呼吸速度"
+                        value={working.lighting.speed}
+                        min={1}
+                        max={6}
+                        unit="/ 6"
+                        onChange={(speed) => patchLighting({ speed })}
+                        ends={["柔和", "迅捷"]}
+                        accent={working.lighting.color === "#FFFFFF" ? meta.color : working.lighting.color}
+                      />
+                    )}
+                  </div>
+                  <p className="lighting-footnote">
+                    <Sparkles size={14} /> {catalogOnlyEffects ? "离线目录演示：效果选项来自官方模型表；真实 HID 当前仅验证 HUAN 的关闭/常亮/呼吸 21 字节滚轮协议。" : "写入前会完整读回该配置，保留 21 字节色表；仅修改显示模式、速度与首个 RGB 颜色。"}
+                  </p>
+                </div>
+                <div className="wheel-preview-wrap">
+                  <div
+                    className={`wheel-preview ${working.lighting.mode === 5 ? "is-breath" : ""} ${working.lighting.mode === 1 ? "is-spectrum" : ""} ${working.lighting.mode === 2 ? "is-wave" : ""} ${working.lighting.mode === 0 ? "is-off" : ""}`}
+                    style={{
+                      ["--wheel-color" as string]: working.lighting.color,
+                      ["--wheel-opacity" as string]: String(clamp(working.lighting.brightness / 255, 0.12, 1)),
+                      ["--wheel-speed" as string]: `${Math.max(0.6, 3.4 - working.lighting.speed * 0.42)}s`,
+                    }}
+                  >
+                    <div className="wheel-preview-ring" />
+                    <div className="wheel-preview-rim">
+                      <div className="wheel-preview-ticks" />
+                      <div className="wheel-preview-core" />
+                    </div>
+                    <span className="wheel-preview-glow" />
+                  </div>
+                  <div className="wheel-preview-caption">
+                    <b>滚轮灯预览</b>
+                    <span>{working.lighting.mode === 0 ? "关闭" : `${Math.round((working.lighting.brightness / 255) * 100)}% 亮度`}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <ButtonMapper
+            buttons={working.buttons ?? []}
+            onChange={(buttons) => patch({ buttons })}
+            disabled={saving}
+          />
+
+          <MacroEditor deviceId={live.selectedDeviceId} onChanged={() => void onRefreshAll()} />
+
+          <div className="editor-bottom-note">
+            <span><FlaskConical size={15} /> 设备：{device.connectionLabel} · 固件 {device.firmware}</span>
+            <span>配置 {selected} 状态：{selected === device.activeProfile ? "当前活动，修改会立即生效" : "非活动，修改仅保存到该板载配置"}</span>
+          </div>
+        </div>
+      </div>
+
+      <ProfileMetaDialog
+        open={metaOpen}
+        metas={profileMeta}
+        initialSlot={selected}
+        onClose={() => setMetaOpen(false)}
+        onSaved={() => void onRefreshAll()}
+      />
+      <ConfirmDialog
+        open={pendingSelect !== null}
+        title="切换正在编辑的配置"
+        message={
+          pendingSelect !== null
+            ? `配置 ${selected} 还有未保存的修改。切换到配置 ${pendingSelect} 会丢弃这些修改，是否继续？`
+            : ""
+        }
+        confirmLabel="丢弃并切换"
+        danger
+        busy={reverting}
+        onClose={() => setPendingSelect(null)}
+        onConfirm={revertAndSelect}
+      />
+      <ConfirmDialog
+        open={resetOpen}
+        title="恢复板载配置默认值"
+        message={`确定将板载配置 ${selected} 恢复为设备默认值吗？该配置下的 DPI、回报率、传感器开关、灯效、名称与 DPI 指示灯色都会重置。写入前会自动创建完整三档备份。`}
+        confirmLabel="恢复默认"
+        danger
+        busy={saving}
+        onClose={() => setResetOpen(false)}
+        onConfirm={() => void resetProfile()}
+      />
+    </div>
+  );
+}

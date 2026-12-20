@@ -1,0 +1,455 @@
+use huan_core::models::{
+    AppRule, AppSettings, BootstrapState, ExportResult, ForegroundApp, LiveState, LocalProfile,
+    MacroSlot, MacroStep, ProfileMeta, ProfileSettings, ReceiverImageExport, ReceiverImageInfo, ReceiverImageWriteResult, ReceiverState, SceneRule, TargetSpec,
+};
+use huan_core::service::{default_data_dir, HubService};
+use std::sync::Arc;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WindowEvent};
+
+type HubState<'a> = State<'a, Arc<HubService>>;
+
+#[tauri::command]
+fn cmd_bootstrap(state: HubState<'_>) -> BootstrapState {
+    state.bootstrap()
+}
+
+#[tauri::command]
+fn cmd_live_state(state: HubState<'_>) -> LiveState {
+    state.live_state()
+}
+
+#[tauri::command]
+fn cmd_refresh_device(state: HubState<'_>) -> Result<LiveState, String> {
+    state.refresh_device()
+}
+
+#[tauri::command]
+fn cmd_set_demo_mode(state: HubState<'_>, enabled: bool) -> Result<LiveState, String> {
+    state.set_demo_mode(enabled)
+}
+
+#[tauri::command]
+fn cmd_switch_profile(
+    state: HubState<'_>,
+    profile: u8,
+    device_id: Option<String>,
+) -> Result<LiveState, String> {
+    state.switch_profile_manual(profile, device_id.as_deref())
+}
+
+#[tauri::command]
+fn cmd_apply_profile(
+    state: HubState<'_>,
+    profile: ProfileSettings,
+    device_id: Option<String>,
+) -> Result<LiveState, String> {
+    state.apply_profile(profile, device_id.as_deref())
+}
+
+#[tauri::command]
+fn cmd_rename_profile(
+    state: HubState<'_>,
+    device_id: Option<String>,
+    profile: u8,
+    name: String,
+) -> Result<LiveState, String> {
+    state.rename_profile(device_id.as_deref(), profile, name)
+}
+
+#[tauri::command]
+fn cmd_reset_profile(
+    state: HubState<'_>,
+    device_id: Option<String>,
+    profile: u8,
+) -> Result<LiveState, String> {
+    state.reset_profile(device_id.as_deref(), profile)
+}
+
+#[tauri::command]
+fn cmd_read_macros(state: HubState<'_>, device_id: Option<String>) -> Result<Vec<MacroSlot>, String> {
+    state.read_macros(device_id.as_deref())
+}
+
+#[tauri::command]
+fn cmd_write_macro(
+    state: HubState<'_>,
+    device_id: Option<String>,
+    slot: u8,
+    name: String,
+    steps: Vec<MacroStep>,
+) -> Result<Vec<MacroSlot>, String> {
+    state.write_macro(device_id.as_deref(), slot, name, steps)
+}
+
+#[tauri::command]
+fn cmd_delete_macro(
+    state: HubState<'_>,
+    device_id: Option<String>,
+    slot: u8,
+) -> Result<Vec<MacroSlot>, String> {
+    state.delete_macro(device_id.as_deref(), slot)
+}
+
+#[tauri::command]
+fn cmd_detect_official_hub(state: HubState<'_>) -> Option<String> {
+    state.detect_official_hub()
+}
+
+#[tauri::command]
+fn cmd_launch_official_hub(
+    state: HubState<'_>,
+    path: Option<String>,
+) -> Result<String, String> {
+    state.launch_official_hub(path)
+}
+
+#[tauri::command]
+fn cmd_read_receiver_state(
+    state: HubState<'_>,
+    device_id: Option<String>,
+) -> Result<ReceiverState, String> {
+    state.read_receiver_state(device_id.as_deref())
+}
+
+#[tauri::command]
+fn cmd_set_receiver_state(
+    state: HubState<'_>,
+    device_id: Option<String>,
+    kind: String,
+    enabled: bool,
+) -> Result<ReceiverState, String> {
+    state.set_receiver_state(device_id.as_deref(), &kind, enabled)
+}
+
+#[tauri::command]
+fn cmd_read_receiver_images(
+    state: HubState<'_>,
+    device_id: Option<String>,
+) -> Result<Vec<ReceiverImageInfo>, String> {
+    state.read_receiver_images(device_id.as_deref())
+}
+
+#[tauri::command]
+fn cmd_export_receiver_images(
+    state: HubState<'_>,
+    device_id: Option<String>,
+) -> Result<Vec<ReceiverImageExport>, String> {
+    state.export_receiver_images(device_id.as_deref())
+}
+
+#[tauri::command]
+fn cmd_replace_receiver_main_image(
+    state: HubState<'_>,
+    device_id: Option<String>,
+    png: Vec<u8>,
+) -> Result<ReceiverImageWriteResult, String> {
+    state.replace_receiver_main_image(device_id.as_deref(), png)
+}
+
+#[tauri::command]
+fn cmd_select_device(state: HubState<'_>, id: String) -> Result<LiveState, String> {
+    state.select_device(&id)
+}
+
+#[tauri::command]
+fn cmd_upsert_scene(state: HubState<'_>, scene: SceneRule) -> Result<Vec<SceneRule>, String> {
+    state.upsert_scene(scene)
+}
+
+#[tauri::command]
+fn cmd_delete_scene(state: HubState<'_>, id: String) -> Result<Vec<SceneRule>, String> {
+    state.delete_scene(&id)
+}
+
+#[tauri::command]
+fn cmd_reorder_scenes(state: HubState<'_>, ids: Vec<String>) -> Result<Vec<SceneRule>, String> {
+    state.reorder_scenes(ids)
+}
+
+#[tauri::command]
+fn cmd_set_device_fallback(
+    state: HubState<'_>,
+    device_id: String,
+    target: TargetSpec,
+) -> Result<LiveState, String> {
+    state.set_device_fallback(&device_id, target)
+}
+
+#[tauri::command]
+fn cmd_upsert_local_profile(
+    state: HubState<'_>,
+    profile: LocalProfile,
+) -> Result<LocalProfile, String> {
+    state.upsert_local_profile(profile)
+}
+
+#[tauri::command]
+fn cmd_delete_local_profile(
+    state: HubState<'_>,
+    device_id: String,
+    id: String,
+) -> Result<(), String> {
+    state.delete_local_profile(&device_id, &id)
+}
+
+#[tauri::command]
+fn cmd_update_settings(state: HubState<'_>, settings: AppSettings) -> Result<LiveState, String> {
+    state.update_settings(settings)
+}
+
+#[tauri::command]
+fn cmd_upsert_rule(state: HubState<'_>, rule: AppRule) -> Result<Vec<AppRule>, String> {
+    state.upsert_rule(rule)
+}
+
+#[tauri::command]
+fn cmd_delete_rule(state: HubState<'_>, id: String) -> Result<Vec<AppRule>, String> {
+    state.delete_rule(&id)
+}
+
+#[tauri::command]
+fn cmd_reorder_rules(state: HubState<'_>, ids: Vec<String>) -> Result<Vec<AppRule>, String> {
+    state.reorder_rules(ids)
+}
+
+#[tauri::command]
+fn cmd_update_profile_meta(
+    state: HubState<'_>,
+    profile_meta: Vec<ProfileMeta>,
+) -> Result<Vec<ProfileMeta>, String> {
+    state.update_profile_meta(profile_meta)
+}
+
+#[tauri::command]
+fn cmd_running_apps(state: HubState<'_>) -> Vec<ForegroundApp> {
+    state.running_apps()
+}
+
+#[tauri::command]
+fn cmd_set_demo_foreground(
+    state: HubState<'_>,
+    process_name: Option<String>,
+    window_title: Option<String>,
+) -> Result<LiveState, String> {
+    state.set_demo_foreground(process_name, window_title)
+}
+
+#[tauri::command]
+fn cmd_list_backups(state: HubState<'_>) -> Vec<huan_core::models::BackupInfo> {
+    state.list_backups()
+}
+
+#[tauri::command]
+fn cmd_restore_backup(state: HubState<'_>, id: String) -> Result<LiveState, String> {
+    state.restore_backup(&id)
+}
+
+#[tauri::command]
+fn cmd_export_config(state: HubState<'_>) -> Result<ExportResult, String> {
+    state.export_config()
+}
+
+#[tauri::command]
+fn cmd_import_config(state: HubState<'_>, json: String) -> Result<Vec<SceneRule>, String> {
+    state.import_config_json(&json)
+}
+
+#[tauri::command]
+fn cmd_clear_activity(state: HubState<'_>) -> Result<(), String> {
+    state.clear_activity()
+}
+
+#[tauri::command]
+fn cmd_open_data_dir(state: HubState<'_>) -> Result<(), String> {
+    std::process::Command::new("explorer.exe")
+        .arg(state.data_dir())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("无法打开数据目录：{err}"))
+}
+
+#[tauri::command]
+fn cmd_window_minimize(window: WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn cmd_window_toggle_maximize(window: WebviewWindow) -> Result<(), String> {
+    if window.is_maximized().map_err(|err| err.to_string())? {
+        window.unmaximize().map_err(|err| err.to_string())
+    } else {
+        window.maximize().map_err(|err| err.to_string())
+    }
+}
+
+#[tauri::command]
+fn cmd_window_close(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: HubState<'_>,
+) -> Result<(), String> {
+    if state.live_state().settings.minimize_to_tray {
+        window.hide().map_err(|err| err.to_string())
+    } else {
+        state.shutdown();
+        app.exit(0);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn cmd_quit_app(app: AppHandle, state: HubState<'_>) {
+    state.shutdown();
+    app.exit(0);
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+    let toggle_item = MenuItem::with_id(app, "toggle_auto", "暂停 / 恢复自动切换", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 HUAN HUB Local", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show_item, &toggle_item, &separator, &quit_item])?;
+    let mut builder = TrayIconBuilder::with_id("huan-hub-tray")
+        .tooltip("HUAN HUB Local · 本地万灵鼠标配置中心")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_main_window(app),
+            "toggle_auto" => {
+                let service = app.state::<Arc<HubService>>();
+                let mut settings = service.live_state().settings;
+                settings.auto_switch_enabled = !settings.auto_switch_enabled;
+                let _ = service.update_settings(settings);
+            }
+            "quit" => {
+                app.state::<Arc<HubService>>().shutdown();
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+    });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let service = match HubService::open(default_data_dir(), false) {
+        Ok(service) => service,
+        Err(err) => {
+            eprintln!("HUAN HUB Local failed to initialize: {err}");
+            std::process::exit(1);
+        }
+    };
+    let service_for_setup = service.clone();
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .manage(service)
+        .invoke_handler(tauri::generate_handler![
+            cmd_bootstrap,
+            cmd_live_state,
+            cmd_refresh_device,
+            cmd_set_demo_mode,
+            cmd_switch_profile,
+            cmd_apply_profile,
+            cmd_rename_profile,
+            cmd_reset_profile,
+            cmd_read_macros,
+            cmd_write_macro,
+            cmd_delete_macro,
+            cmd_detect_official_hub,
+            cmd_launch_official_hub,
+            cmd_read_receiver_state,
+            cmd_set_receiver_state,
+            cmd_read_receiver_images,
+            cmd_export_receiver_images,
+            cmd_replace_receiver_main_image,
+            cmd_select_device,
+            cmd_upsert_scene,
+            cmd_delete_scene,
+            cmd_reorder_scenes,
+            cmd_set_device_fallback,
+            cmd_upsert_local_profile,
+            cmd_delete_local_profile,
+            cmd_update_settings,
+            cmd_upsert_rule,
+            cmd_delete_rule,
+            cmd_reorder_rules,
+            cmd_update_profile_meta,
+            cmd_running_apps,
+            cmd_set_demo_foreground,
+            cmd_list_backups,
+            cmd_restore_backup,
+            cmd_export_config,
+            cmd_import_config,
+            cmd_clear_activity,
+            cmd_open_data_dir,
+            cmd_window_minimize,
+            cmd_window_toggle_maximize,
+            cmd_window_close,
+            cmd_quit_app,
+        ])
+        .setup(move |app| {
+            let args: Vec<String> = std::env::args().collect();
+            let start_minimized = args.iter().any(|arg| arg == "--minimized")
+                || service_for_setup.live_state().settings.start_minimized;
+            let force_show = args.iter().any(|arg| arg == "--show");
+            let window = app
+                .get_webview_window("main")
+                .ok_or_else(|| "主窗口未创建".to_string())?;
+            if !start_minimized || force_show {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+
+            let app_handle = app.handle().clone();
+            let close_window = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let service = app_handle.state::<Arc<HubService>>();
+                    if service.live_state().settings.minimize_to_tray {
+                        api.prevent_close();
+                        let _ = close_window.hide();
+                    } else {
+                        service.shutdown();
+                        app_handle.exit(0);
+                    }
+                }
+            });
+            setup_tray(app)?;
+            service_for_setup.start_background();
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to build HUAN HUB Local application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::ExitRequested { .. } = event {
+            app_handle.state::<Arc<HubService>>().shutdown();
+        }
+    });
+}

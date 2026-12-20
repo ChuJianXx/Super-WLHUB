@@ -1,0 +1,4053 @@
+use crate::autostart;
+use crate::catalog;
+use crate::device::{encode_profile_name_gbk, DeviceError, HuanHid};
+use crate::foreground;
+use crate::mock::MockDevice;
+use crate::models::{
+    decode_macro_steps, encode_macro_steps, now_iso, ActivityEvent, AppRule, AppSettings,
+    AutoRuntime, BackupFile, BackupInfo,
+    BootstrapState, DeviceInfo, DeviceRecord, DeviceRuntimeView, DeviceSnapshot, ExportResult,
+    ForegroundApp, LastSwitch, LiveState, LocalProfile, MacroSlot, MacroStep, ProfileMeta,
+    ProfileSettings, ReceiverImageExport, ReceiverImageInfo, ReceiverImageWriteResult, ReceiverState, SceneRule, SoftwareSession, TargetSpec, AUTO_RUNTIME_IDLE_MESSAGE,
+    MACRO_SLOT_COUNT, MAX_MACRO_PAYLOAD,
+};
+use crate::rules;
+use crate::receiver_image::{encode_type1_png, png_to_type1_rgb565};
+use crate::store::{Store, DEFAULT_REAL_DEVICE_ID};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::thread::{self, sleep};
+use std::time::{Duration, Instant};
+
+const REAL_CONNECTED_SCAN_INTERVAL: Duration = Duration::from_secs(10);
+const REAL_DISCONNECTED_SCAN_INTERVAL: Duration = Duration::from_secs(2);
+const AUTO_LOOP_INTERVAL: Duration = Duration::from_millis(100);
+const AUTO_FAILURE_RETRY: Duration = Duration::from_secs(3);
+
+pub fn default_data_dir() -> PathBuf {
+    if let Ok(path) = std::env::var("HUAN_HUB_DATA_DIR") {
+        if !path.trim().is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return PathBuf::from(appdata).join("HUAN-HUB-Local");
+    }
+    PathBuf::from(".huan-hub-local")
+}
+
+struct BackendDevice {
+    record: DeviceRecord,
+    mock: Option<MockDevice>,
+    /// Connected snapshot for a real channel. Mock devices keep their state in `mock`.
+    real_snapshot: Option<DeviceSnapshot>,
+    error: Option<String>,
+    manual_suppressed_process: Option<String>,
+    software_session: Option<SoftwareSession>,
+    /// Demo-mode macro storage; real devices always read macros over HID.
+    macros: Vec<MacroSlot>,
+    /// Demo-mode receiver state; real devices always read receiver state over report type 0.
+    receiver_lcd: bool,
+    receiver_mic: bool,
+}
+
+impl BackendDevice {
+    fn snapshot(&self) -> Option<DeviceSnapshot> {
+        if let Some(mock) = &self.mock {
+            Some(mock.snapshot())
+        } else {
+            self.real_snapshot.clone()
+        }
+    }
+}
+
+struct BackendState {
+    devices: Vec<BackendDevice>,
+    last_scan: Option<Instant>,
+    demo_foreground_override: Option<ForegroundApp>,
+}
+
+impl BackendState {
+    fn new(store: &Store, demo_mode: bool) -> Self {
+        let mut devices = Vec::new();
+        for record in store.active_devices(demo_mode) {
+            let model = catalog::find_by_key(&record.model_key)
+                .expect("device records are validated against the catalog");
+            let mock = if record.demo {
+                Some(MockDevice::from_model(model))
+            } else {
+                None
+            };
+            let software_session = if record.demo {
+                None
+            } else {
+                store.software_session(&record.id)
+            };
+            devices.push(BackendDevice {
+                record,
+                mock,
+                real_snapshot: None,
+                error: None,
+                manual_suppressed_process: None,
+                software_session,
+                macros: empty_macro_slots(),
+                receiver_lcd: true,
+                receiver_mic: true,
+            });
+        }
+        Self {
+            devices,
+            last_scan: None,
+            demo_foreground_override: None,
+        }
+    }
+
+    fn find(&self, id: &str) -> Option<&BackendDevice> {
+        self.devices.iter().find(|device| device.record.id == id)
+    }
+
+    fn find_mut(&mut self, id: &str) -> Option<&mut BackendDevice> {
+        self.devices.iter_mut().find(|device| device.record.id == id)
+    }
+}
+
+fn empty_macro_slots() -> Vec<MacroSlot> {
+    (1..=MACRO_SLOT_COUNT)
+        .map(|slot| MacroSlot {
+            slot: slot as u8,
+            name: String::new(),
+            size: 0,
+            steps: Vec::new(),
+            raw: Vec::new(),
+            editable: true,
+        })
+        .collect()
+}
+
+fn macro_slot_from_raw(slot: u8, name: String, raw: Vec<u8>) -> MacroSlot {
+    let size = raw.len() as u32;
+    if raw.is_empty() {
+        return MacroSlot {
+            slot,
+            name,
+            size: 0,
+            steps: Vec::new(),
+            raw,
+            editable: true,
+        };
+    }
+    match decode_macro_steps(&raw) {
+        Ok(steps) => MacroSlot { slot, name, size, steps, raw, editable: true },
+        Err(_) => MacroSlot { slot, name, size, steps: Vec::new(), raw, editable: false },
+    }
+}
+
+fn rollback_macro_slot(
+    link: &mut HuanHid,
+    slot: u8,
+    old_name: &str,
+    old_payload: &[u8],
+) -> Result<(), String> {
+    let result = if old_payload.is_empty() {
+        link.delete_macro(slot).map_err(|err| err.to_string())
+    } else {
+        link.write_macro_raw(slot, old_name, old_payload).map_err(|err| err.to_string())
+    };
+    result
+}
+
+#[derive(Default)]
+struct DeviceLoopState {
+    candidate_key: Option<String>,
+    candidate_since: Option<Instant>,
+    candidate_iso: Option<String>,
+    last_failure: Option<(String, Instant)>,
+    last_logged_failure: Option<(String, Instant)>,
+    last_switch: Option<LastSwitch>,
+    view: DeviceRuntimeView,
+}
+
+struct DeviceInput {
+    record: DeviceRecord,
+    snapshot: Option<DeviceSnapshot>,
+    error: Option<String>,
+    suppressed: Option<String>,
+    software_profile: Option<(String, u8)>,
+}
+
+#[derive(Clone)]
+enum DeviceAction {
+    Restore,
+    Onboard(u8),
+    Local { profile_id: String },
+}
+
+pub struct HubService {
+    store: Arc<Store>,
+    backend: Mutex<BackendState>,
+    runtime: Mutex<AutoRuntime>,
+    hid_lock: Mutex<()>,
+    quit: AtomicBool,
+    background_started: AtomicBool,
+}
+
+impl HubService {
+    pub fn open(data_dir: impl Into<PathBuf>, start_background: bool) -> Result<Arc<Self>, String> {
+        let store = Arc::new(Store::open(data_dir).map_err(|err| err.to_string())?);
+        let settings = store.settings();
+        store.ensure_mode_seed(settings.demo_mode)?;
+        let backend = BackendState::new(&store, settings.demo_mode);
+        let mut initial_runtime = AutoRuntime::default();
+        initial_runtime.state = "idle".into();
+        initial_runtime.message = AUTO_RUNTIME_IDLE_MESSAGE.into();
+        initial_runtime.demo_mode = settings.demo_mode;
+        let service = Arc::new(Self {
+            store,
+            backend: Mutex::new(backend),
+            runtime: Mutex::new(initial_runtime),
+            hid_lock: Mutex::new(()),
+            quit: AtomicBool::new(false),
+            background_started: AtomicBool::new(false),
+        });
+        if start_background {
+            service.clone().start_background();
+        }
+        Ok(service)
+    }
+
+    pub fn start_background(self: &Arc<Self>) {
+        if self
+            .background_started
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("huan-device-monitor".into())
+            .spawn(move || monitor_loop(weak))
+            .ok();
+        let weak = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("huan-auto-switch".into())
+            .spawn(move || auto_switch_loop(weak))
+            .ok();
+    }
+
+    pub fn shutdown(&self) {
+        self.quit.store(true, Ordering::SeqCst);
+    }
+
+    pub fn data_dir(&self) -> String {
+        self.store.root().to_string_lossy().into_owned()
+    }
+
+    fn device_info(
+        record: &DeviceRecord,
+        snapshot: Option<&DeviceSnapshot>,
+        error: &Option<String>,
+        software_profile: Option<&(String, u8)>,
+    ) -> DeviceInfo {
+        let model = catalog::find_by_key(&record.model_key)
+            .expect("device records are validated against the catalog");
+        DeviceInfo {
+            id: record.id.clone(),
+            model_key: record.model_key.clone(),
+            model_name: model.name_zh.clone(),
+            model_name_en: model.name_en.clone(),
+            display_name: record.display_name.clone(),
+            demo: record.demo,
+            support_level: model.support_level.clone(),
+            ui_folder: model.ui_folder.clone(),
+            capabilities: model.capabilities.clone(),
+            connected: snapshot.map(|s| s.connected).unwrap_or(false),
+            connection_label: snapshot
+                .map(|s| s.connection_label.clone())
+                .unwrap_or_else(|| "未连接".into()),
+            firmware: snapshot
+                .map(|s| s.firmware.clone())
+                .unwrap_or_else(|| "—".into()),
+            battery_percent: snapshot.and_then(|s| s.battery_percent),
+            charging: snapshot.map(|s| s.charging).unwrap_or(false),
+            active_profile: snapshot.map(|s| s.active_profile).unwrap_or(1),
+            profile_count: snapshot
+                .map(|s| s.profile_count)
+                .unwrap_or(model.capabilities.profile_count),
+            fallback: record.fallback.clone(),
+            error: error.clone(),
+            active_local_profile_id: software_profile.map(|(id, _)| id.clone()),
+        }
+    }
+
+    pub fn live_state(&self) -> LiveState {
+        let settings = self.store.settings();
+        let selected_pref = self.store.selected_device_id();
+        let (devices, selected_id, device, device_error) = {
+            let backend = self.backend.lock().unwrap();
+            let mut devices = Vec::new();
+            let mut snapshots: HashMap<String, Option<DeviceSnapshot>> = HashMap::new();
+            for item in &backend.devices {
+                let snapshot = item.snapshot();
+                let software = item
+                    .software_session
+                    .as_ref()
+                    .map(|session| (session.profile_id.clone(), session.workspace_slot));
+                devices.push(Self::device_info(
+                    &item.record,
+                    snapshot.as_ref(),
+                    &item.error,
+                    software.as_ref(),
+                ));
+                snapshots.insert(item.record.id.clone(), snapshot);
+            }
+            let selected_id = selected_pref
+                .filter(|id| backend.find(id).is_some())
+                .or_else(|| backend.devices.first().map(|d| d.record.id.clone()));
+            let selected_snapshot = selected_id
+                .as_ref()
+                .and_then(|id| snapshots.get(id).cloned().flatten());
+            let selected_error = selected_id
+                .as_ref()
+                .and_then(|id| backend.find(id).and_then(|d| d.error.clone()))
+                .or_else(|| {
+                    backend
+                        .devices
+                        .iter()
+                        .find(|d| d.record.demo == settings.demo_mode)
+                        .and_then(|d| d.error.clone())
+                });
+            (devices, selected_id, selected_snapshot, selected_error)
+        };
+        let connected = devices.iter().any(|d| d.connected);
+        let mut runtime = self.runtime.lock().unwrap().clone();
+        runtime.demo_mode = settings.demo_mode;
+        runtime.devices.retain(|view| devices.iter().any(|d| d.id == view.device_id));
+        for info in &devices {
+            if !runtime.devices.iter().any(|view| view.device_id == info.id) {
+                runtime.devices.push(default_runtime_view(info));
+            }
+        }
+        mirror_selected(&mut runtime, selected_id.as_deref());
+        let mut activity = self.store.activity();
+        activity.truncate(40);
+        LiveState {
+            device,
+            runtime,
+            activity,
+            settings,
+            connected,
+            device_error,
+            devices,
+            selected_device_id: selected_id,
+            scenes: self.store.scenes(),
+            local_profiles: self.store.local_profiles(),
+        }
+    }
+
+    pub fn bootstrap(&self) -> BootstrapState {
+        let live = self.live_state();
+        BootstrapState {
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            data_dir: self.data_dir(),
+            device: live.device,
+            runtime: live.runtime,
+            activity: self.store.activity(),
+            rules: self.store.rules(),
+            profile_meta: self.store.profile_meta(),
+            settings: live.settings,
+            backups: self.store.list_backups(),
+            connected: live.connected,
+            device_error: live.device_error,
+            platform: format!("Windows · {}", std::env::consts::ARCH),
+            huan_supported: true,
+            devices: live.devices,
+            selected_device_id: live.selected_device_id,
+            scenes: live.scenes,
+            local_profiles: live.local_profiles,
+            migrated_from_v1: self.store.migrated_from_v1(),
+            catalog_version: catalog::OFFICIAL_CATALOG_VERSION.into(),
+        }
+    }
+
+    pub fn refresh_device(&self) -> Result<LiveState, String> {
+        let settings = self.store.settings();
+        if !settings.demo_mode {
+            self.scan_real(true)?;
+        }
+        Ok(self.live_state())
+    }
+
+    pub fn set_demo_mode(&self, enabled: bool) -> Result<LiveState, String> {
+        let current = self.store.settings();
+        if current.demo_mode != enabled {
+            let mut next = current.clone();
+            next.demo_mode = enabled;
+            next.validate()?;
+            self.store.update_settings(next)?;
+        }
+        self.store.ensure_mode_seed(enabled)?;
+        *self.backend.lock().unwrap() = BackendState::new(&self.store, enabled);
+        let mut runtime = AutoRuntime::default();
+        runtime.demo_mode = enabled;
+        if enabled {
+            runtime.state = "observing".into();
+            runtime.message = "演示模式已开启：三台虚拟设备各自按场景目标切换".into();
+            *self.runtime.lock().unwrap() = runtime;
+            log_event(
+                &self.store,
+                "device",
+                "已开启多设备演示模式",
+                "幻 HUAN 8K、影 YING、花•兽 X 已上线；所有写入仅作用于本地虚拟设备",
+                None,
+                None,
+                "manual",
+            );
+        } else {
+            runtime.state = "observing".into();
+            runtime.message = "已接入真实设备扫描".into();
+            *self.runtime.lock().unwrap() = runtime;
+            self.scan_real(true)?;
+            log_event(
+                &self.store,
+                "device",
+                "已切回真实设备模式",
+                "已释放虚拟演示设备并扫描真实 HID 通道",
+                None,
+                None,
+                "manual",
+            );
+        }
+        Ok(self.live_state())
+    }
+
+    fn scan_real(&self, force: bool) -> Result<(), String> {
+        if self.store.settings().demo_mode {
+            return Ok(());
+        }
+        if !force {
+            let backend = self.backend.lock().unwrap();
+            if let Some(last) = backend.last_scan {
+                let connected = backend
+                    .find(DEFAULT_REAL_DEVICE_ID)
+                    .and_then(|d| d.real_snapshot.as_ref())
+                    .is_some();
+                let interval = if connected {
+                    REAL_CONNECTED_SCAN_INTERVAL
+                } else {
+                    REAL_DISCONNECTED_SCAN_INTERVAL
+                };
+                if last.elapsed() < interval {
+                    return Ok(());
+                }
+            }
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        if self.store.settings().demo_mode {
+            return Ok(());
+        }
+        if !force {
+            let backend = self.backend.lock().unwrap();
+            if let Some(last) = backend.last_scan {
+                let connected = backend
+                    .find(DEFAULT_REAL_DEVICE_ID)
+                    .and_then(|d| d.real_snapshot.as_ref())
+                    .is_some();
+                let interval = if connected {
+                    REAL_CONNECTED_SCAN_INTERVAL
+                } else {
+                    REAL_DISCONNECTED_SCAN_INTERVAL
+                };
+                if last.elapsed() < interval {
+                    return Ok(());
+                }
+            }
+        }
+        let result = HuanHid::open_best().and_then(|mut link| link.read_snapshot());
+        let now = Instant::now();
+        let mut backend = self.backend.lock().unwrap();
+        backend.last_scan = Some(now);
+        let Some(index) = backend
+            .devices
+            .iter()
+            .position(|device| device.record.id == DEFAULT_REAL_DEVICE_ID)
+        else {
+            return Ok(());
+        };
+        let previous_snapshot = backend.devices[index].real_snapshot.clone();
+        let previous_error = backend.devices[index].error.clone();
+        let device_name = backend.devices[index].record.display_name.clone();
+        match result {
+            Ok(snapshot) => {
+                backend.devices[index].real_snapshot = Some(snapshot.clone());
+                backend.devices[index].error = None;
+                drop(backend);
+                let mode_changed = previous_snapshot
+                    .as_ref()
+                    .map(|old| {
+                        old.connection != snapshot.connection
+                            || old.firmware != snapshot.firmware
+                            || old.active_profile != snapshot.active_profile
+                    })
+                    .unwrap_or(true);
+                if mode_changed && previous_snapshot.is_none() {
+                    log_event(
+                        &self.store,
+                        "device",
+                        format!("已连接{device_name}"),
+                        format!(
+                            "{} · 固件 {} · 当前配置 {}",
+                            snapshot.connection_label, snapshot.firmware, snapshot.active_profile
+                        ),
+                        Some(snapshot.active_profile),
+                        None,
+                        "system",
+                    );
+                } else if previous_error.is_some() {
+                    log_event(
+                        &self.store,
+                        "device",
+                        format!("{device_name} 已重新连接"),
+                        format!(
+                            "{} · 固件 {} · 当前配置 {}",
+                            snapshot.connection_label, snapshot.firmware, snapshot.active_profile
+                        ),
+                        Some(snapshot.active_profile),
+                        None,
+                        "system",
+                    );
+                }
+            }
+            Err(err) => {
+                let message = err.to_string();
+                backend.devices[index].real_snapshot = None;
+                backend.devices[index].error = Some(message.clone());
+                drop(backend);
+                if previous_snapshot.is_some()
+                    || previous_error.as_deref() != Some(message.as_str())
+                {
+                    log_event(
+                        &self.store,
+                        if previous_snapshot.is_some() {
+                            "error"
+                        } else {
+                            "device"
+                        },
+                        if previous_snapshot.is_some() {
+                            format!("{device_name} 连接已断开")
+                        } else {
+                            "等待万灵设备".into()
+                        },
+                        message,
+                        None,
+                        None,
+                        "system",
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn current_effective_app(&self) -> Option<ForegroundApp> {
+        let settings = self.store.settings();
+        if settings.demo_mode {
+            if let Some(app) = self
+                .backend
+                .lock()
+                .unwrap()
+                .demo_foreground_override
+                .clone()
+            {
+                return Some(app);
+            }
+        }
+        foreground::get_foreground_app()
+    }
+
+    fn resolve_device_id(&self, requested: Option<&str>) -> Result<String, String> {
+        let backend = self.backend.lock().unwrap();
+        if let Some(id) = requested {
+            return backend
+                .find(id)
+                .map(|device| device.record.id.clone())
+                .ok_or_else(|| "找不到指定的当前模式设备".to_string());
+        }
+        let selected = self.store.selected_device_id();
+        if let Some(id) = selected.filter(|id| backend.find(id).is_some()) {
+            return Ok(id);
+        }
+        backend
+            .devices
+            .first()
+            .map(|device| device.record.id.clone())
+            .ok_or_else(|| "当前没有可用设备".to_string())
+    }
+
+    fn record_for(&self, device_id: &str) -> Result<DeviceRecord, String> {
+        self.backend
+            .lock()
+            .unwrap()
+            .find(device_id)
+            .map(|device| device.record.clone())
+            .ok_or_else(|| "找不到指定设备".to_string())
+    }
+
+    fn model_and_channel(&self, device_id: &str) -> Result<(String, String, bool, String), String> {
+        let backend = self.backend.lock().unwrap();
+        let device = backend
+            .find(device_id)
+            .ok_or_else(|| "找不到指定设备".to_string())?;
+        let channel = if device.record.demo {
+            "demo".to_string()
+        } else {
+            device
+                .real_snapshot
+                .as_ref()
+                .map(|snapshot| {
+                    if snapshot.connection == "receiver" {
+                        "receiver".to_string()
+                    } else {
+                        "wired".to_string()
+                    }
+                })
+                .unwrap_or_else(|| {
+                    device
+                        .record
+                        .preferred_channel
+                        .clone()
+                        .unwrap_or_else(|| "wired".into())
+                })
+        };
+        Ok((
+            device.record.model_key.clone(),
+            channel,
+            device.record.demo,
+            device.record.display_name.clone(),
+        ))
+    }
+
+    /// Restore the full snapshot captured before the first local software
+    /// profile was applied. Also used before manual/online edits and when the
+    /// foreground application leaves local-profile mode.
+    fn restore_software_baseline_if_needed(&self, device_id: &str) -> Result<bool, String> {
+        let session = {
+            let backend = self.backend.lock().unwrap();
+            backend
+                .find(device_id)
+                .and_then(|device| device.software_session.clone())
+        };
+        let Some(session) = session else {
+            return Ok(false);
+        };
+        let record = self.record_for(device_id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        let channel = self
+            .model_and_channel(device_id)
+            .map(|(_, channel, _, _)| channel)
+            .unwrap_or_else(|_| "wired".into());
+        if record.demo {
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(device_id)
+                .ok_or_else(|| "找不到指定设备".to_string())?;
+            device
+                .mock
+                .as_mut()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?
+                .replace_snapshot(session.baseline.clone())?;
+            device.software_session = None;
+            drop(backend);
+            let _ = self.store.clear_software_session(device_id);
+            log_event(
+                &self.store,
+                "auto-switch",
+                format!("已恢复 {} 的原始板载配置", record.display_name),
+                format!(
+                    "退出本地软件配置，恢复首次应用前的完整快照（活动配置 {}）",
+                    session.baseline.active_profile
+                ),
+                Some(session.baseline.active_profile),
+                None,
+                "auto",
+            );
+            return Ok(true);
+        }
+
+        let result = (|| -> Result<DeviceSnapshot, String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let current = link.read_snapshot().map_err(|err| err.to_string())?;
+            for mut target in session.baseline.profiles.clone() {
+                catalog::validate_profile_for_model(model, &mut target, &channel)?;
+                let old = current
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.id == target.id)
+                    .cloned()
+                    .ok_or_else(|| "当前设备配置不完整".to_string())?;
+                if old.semantically_equal(&target) {
+                    continue;
+                }
+                link.write_profile_diff(&old, &target)
+                    .map_err(|err| format!("恢复原始配置 {} 失败：{err}", target.id))?;
+                sleep(Duration::from_millis(180));
+                let (actual, _) = link
+                    .read_profile_only(target.id)
+                    .map_err(|err| format!("恢复原始配置 {} 后回读失败：{err}", target.id))?;
+                let mismatches = changed_fields(&target, &actual);
+                if !mismatches.is_empty() {
+                    return Err(format!(
+                        "恢复原始配置 {} 后回读不一致：{}",
+                        target.id,
+                        mismatches.join("、")
+                    ));
+                }
+            }
+            link.switch_profile(session.baseline.active_profile)
+                .map_err(|err| format!("恢复原始活动配置失败：{err}"))?;
+            sleep(Duration::from_millis(200));
+            link.read_snapshot().map_err(|err| err.to_string())
+        })();
+        match result {
+            Ok(restored) => {
+                {
+                    let mut backend = self.backend.lock().unwrap();
+                    if let Some(device) = backend.find_mut(device_id) {
+                        device.real_snapshot = Some(restored.clone());
+                        device.error = None;
+                        device.software_session = None;
+                    }
+                    backend.last_scan = Some(Instant::now());
+                }
+                self.store.clear_software_session(device_id)?;
+                log_event(
+                    &self.store,
+                    "auto-switch",
+                    format!("已恢复 {} 的原始板载配置", record.display_name),
+                    format!(
+                        "退出本地软件配置，恢复首次应用前的完整快照（活动配置 {}）",
+                        session.baseline.active_profile
+                    ),
+                    Some(session.baseline.active_profile),
+                    None,
+                    "auto",
+                );
+                Ok(true)
+            }
+            Err(err) => {
+                let message = format!("恢复 {} 原始板载配置未完成：{err}", record.display_name);
+                log_event(
+                    &self.store,
+                    "error",
+                    "恢复原始板载配置失败",
+                    message.clone(),
+                    None,
+                    None,
+                    "auto",
+                );
+                Err(message)
+            }
+        }
+    }
+
+    fn perform_switch(
+        &self,
+        profile: u8,
+        device_id: &str,
+        rule_id: Option<String>,
+        app: Option<ForegroundApp>,
+        source: &str,
+    ) -> Result<(), String> {
+        let record = self.record_for(device_id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !(1..=model.capabilities.profile_count).contains(&profile) {
+            return Err(format!(
+                "{} 仅支持 1..={} 号板载配置",
+                record.display_name, model.capabilities.profile_count
+            ));
+        }
+        // Leaving local-profile mode always restores the untouched board state first.
+        self.restore_software_baseline_if_needed(device_id)?;
+        let demo = self.store.settings().demo_mode;
+        if demo {
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(device_id)
+                .ok_or_else(|| "找不到指定设备".to_string())?;
+            device
+                .mock
+                .as_mut()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?
+                .switch(profile)?;
+        } else {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            link.switch_profile(profile).map_err(|err| err.to_string())?;
+            let mut backend = self.backend.lock().unwrap();
+            if let Some(device) = backend.find_mut(device_id) {
+                if let Some(snapshot) = device.real_snapshot.as_mut() {
+                    snapshot.active_profile = profile;
+                    snapshot.read_at = now_iso();
+                    snapshot.connected = true;
+                } else if let Ok(snapshot) = link.read_snapshot() {
+                    device.real_snapshot = Some(snapshot);
+                }
+                device.error = None;
+            }
+            backend.last_scan = Some(Instant::now());
+        }
+        let process_name = app.as_ref().map(|item| item.process_name.clone());
+        let detail = match (&app, &rule_id, source) {
+            (Some(app), Some(rule), "auto") => {
+                format!("{} 命中场景 {rule}（{}）", app.process_name, app.window_title)
+            }
+            (Some(app), None, "auto") => {
+                format!("{} 未命中场景，使用设备默认目标", app.process_name)
+            }
+            (Some(app), _, "manual") => {
+                format!(
+                    "当前前台：{}（手动选择，仅本设备保持，切换应用后恢复自动）",
+                    app.process_name
+                )
+            }
+            _ => "手动切换配置".into(),
+        };
+        log_event(
+            &self.store,
+            "auto-switch",
+            if source == "auto" {
+                format!("自动切换 · {} → 配置 {profile}", record.display_name)
+            } else {
+                format!("手动切换 · {} → 配置 {profile}", record.display_name)
+            },
+            detail,
+            Some(profile),
+            process_name,
+            source,
+        );
+        Ok(())
+    }
+
+    pub fn switch_profile_manual(
+        &self,
+        profile: u8,
+        device_id: Option<&str>,
+    ) -> Result<LiveState, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let app = self.current_effective_app();
+        self.perform_switch(profile, &id, None, app.clone(), "manual")?;
+        let process_key = app
+            .as_ref()
+            .map(|item| item.process_name.to_lowercase())
+            .filter(|name| !name.is_empty());
+        {
+            let mut backend = self.backend.lock().unwrap();
+            if let Some(device) = backend.find_mut(&id) {
+                device.manual_suppressed_process = process_key.clone();
+            }
+        }
+        let record = self.record_for(&id)?;
+        let info_snapshot = self
+            .backend
+            .lock()
+            .unwrap()
+            .find(&id)
+            .and_then(|device| device.snapshot());
+        let stamp = now_iso();
+        let message = format!(
+            "已手动将 {} 切换到配置 {profile}；仅该设备保持，切换前台应用后恢复自动",
+            record.display_name
+        );
+        let last = LastSwitch {
+            timestamp: stamp,
+            process_name: app
+                .as_ref()
+                .map(|item| item.process_name.clone())
+                .unwrap_or_default(),
+            profile,
+            rule_id: None,
+            source: "manual".into(),
+            success: true,
+            message: message.clone(),
+        };
+        {
+            let mut runtime = self.runtime.lock().unwrap();
+            runtime.current_app = app;
+            let view = ensure_view(&mut runtime, &record, info_snapshot.as_ref());
+            view.state = "manual_hold".into();
+            view.message = message;
+            view.target = Some(TargetSpec::Onboard { slot: profile });
+            view.target_label = format!("配置 {profile}");
+            view.candidate_since = None;
+            view.suppressed_process = process_key;
+            view.last_switch = Some(last);
+            view.active_profile = profile;
+            mirror_selected(&mut runtime, Some(&id));
+        }
+        Ok(self.live_state())
+    }
+
+    pub fn apply_profile(
+        &self,
+        mut draft: ProfileSettings,
+        device_id: Option<&str>,
+    ) -> Result<LiveState, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let (model_key, channel, demo, _) = self.model_and_channel(&id)?;
+        let model = catalog::find_by_key(&model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        catalog::validate_profile_for_model(model, &mut draft, &channel)?;
+        self.restore_software_baseline_if_needed(&id)?;
+        if demo {
+            self.apply_demo_profile(&id, draft)
+        } else {
+            self.apply_real_profile(&id, draft)
+        }
+    }
+
+    /// Rename one onboard profile slot. This is deliberately separate from
+    /// `apply_profile` so old v1 backups (which never captured the board name)
+    /// cannot rename a profile when restored.
+    pub fn rename_profile(
+        &self,
+        device_id: Option<&str>,
+        profile: u8,
+        name: String,
+    ) -> Result<LiveState, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let name = name.trim().to_string();
+        encode_profile_name_gbk(&name)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !(1..=model.capabilities.profile_count).contains(&profile) {
+            return Err(format!("{} 不存在配置槽位 {profile}", record.display_name));
+        }
+        if record.demo {
+            let (before, display_name) = {
+                let backend = self.backend.lock().unwrap();
+                let device = backend
+                    .find(&id)
+                    .ok_or_else(|| "找不到指定设备".to_string())?;
+                (
+                    device
+                        .snapshot()
+                        .ok_or_else(|| "演示设备不可用".to_string())?,
+                    device.record.display_name.clone(),
+                )
+            };
+            let backup = self.store.create_backup_for(
+                Some(&id),
+                &before,
+                "重命名板载配置前自动备份",
+            )?;
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(&id)
+                .ok_or_else(|| "找不到指定设备".to_string())?;
+            device
+                .mock
+                .as_mut()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?
+                .rename_profile(profile, &name)?;
+            drop(backend);
+            log_event(
+                &self.store,
+                "settings",
+                format!("已重命名板载配置 {profile}（{display_name}）"),
+                format!("新名称：“{name}” · 修改前备份 {}", backup.id),
+                Some(profile),
+                None,
+                "manual",
+            );
+            return Ok(self.live_state());
+        }
+        let display_name = record.display_name.clone();
+        let result = (|| -> Result<(), String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let before = link.read_snapshot().map_err(|err| err.to_string())?;
+            let backup = self.store.create_backup_for(
+                Some(&id),
+                &before,
+                "重命名板载配置前自动备份",
+            )?;
+            link.write_profile_name(profile, &name)
+                .map_err(|err| format!("写入板载配置名失败：{err}"))?;
+            sleep(Duration::from_millis(180));
+            let actual = link
+                .read_profile_name(profile)
+                .map_err(|err| format!("重命名后回读名称失败：{err}"))?;
+            if actual.trim() != name {
+                return Err(format!(
+                    "重命名后回读不一致：期望“{name}”，设备返回“{actual}”；修改前备份 {}",
+                    backup.id
+                ));
+            }
+            let mut updated = before;
+            if let Some(slot) = updated.profiles.iter_mut().find(|item| item.id == profile) {
+                slot.device_name = actual;
+            }
+            updated.read_at = now_iso();
+            {
+                let mut backend = self.backend.lock().unwrap();
+                if let Some(device) = backend.find_mut(&id) {
+                    device.real_snapshot = Some(updated);
+                    device.error = None;
+                }
+                backend.last_scan = Some(Instant::now());
+            }
+            log_event(
+                &self.store,
+                "settings",
+                format!("已重命名板载配置 {profile}（{display_name}）"),
+                format!("新名称：“{name}”并回读校验通过 · 修改前备份 {}", backup.id),
+                Some(profile),
+                None,
+                "manual",
+            );
+            Ok(())
+        })();
+        result.map_err(|err| {
+            log_event(
+                &self.store,
+                "error",
+                format!("重命名板载配置 {profile} 未完成（{display_name}）"),
+                err.clone(),
+                Some(profile),
+                None,
+                "manual",
+            );
+            err
+        })?;
+        Ok(self.live_state())
+    }
+
+    /// Reset one onboard profile to firmware defaults. Full pre-change backup
+    /// is mandatory and the resulting profile is read back from hardware.
+    pub fn reset_profile(
+        &self,
+        device_id: Option<&str>,
+        profile: u8,
+    ) -> Result<LiveState, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !(1..=model.capabilities.profile_count).contains(&profile) {
+            return Err(format!("{} 不存在配置槽位 {profile}", record.display_name));
+        }
+        // Resetting a slot while a local software profile owns the workspace
+        // would make its saved baseline ambiguous; restore the baseline first.
+        if self
+            .backend
+            .lock()
+            .unwrap()
+            .find(&id)
+            .and_then(|device| device.software_session.as_ref())
+            .is_some()
+        {
+            self.restore_software_baseline_if_needed(&id)?;
+        }
+        if record.demo {
+            let before = self
+                .backend
+                .lock()
+                .unwrap()
+                .find(&id)
+                .and_then(|device| device.snapshot())
+                .ok_or_else(|| "演示设备不可用".to_string())?;
+            let backup = self.store.create_backup_for(
+                Some(&id),
+                &before,
+                "恢复板载配置默认值前自动备份",
+            )?;
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(&id)
+                .ok_or_else(|| "找不到指定设备".to_string())?;
+            device
+                .mock
+                .as_mut()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?
+                .reset_profile(profile)?;
+            drop(backend);
+            log_event(
+                &self.store,
+                "settings",
+                format!("已恢复板载配置 {profile} 默认值（{} · 演示设备）", record.display_name),
+                format!("恢复前备份 {}", backup.id),
+                Some(profile),
+                None,
+                "manual",
+            );
+            return Ok(self.live_state());
+        }
+        let display_name = record.display_name.clone();
+        let result = (|| -> Result<(), String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let before = link.read_snapshot().map_err(|err| err.to_string())?;
+            let backup = self.store.create_backup_for(
+                Some(&id),
+                &before,
+                "恢复板载配置默认值前自动备份",
+            )?;
+            link.reset_profile(profile)
+                .map_err(|err| format!("设备拒绝恢复配置 {profile} 默认值：{err}"))?;
+            sleep(Duration::from_millis(250));
+            let (actual, warnings) = link
+                .read_profile_only(profile)
+                .map_err(|err| format!("恢复默认值后回读配置 {profile} 失败：{err}"))?;
+            let mut updated = before;
+            updated.profiles[(profile - 1) as usize] = actual;
+            updated.read_at = now_iso();
+            updated.warnings = warnings;
+            {
+                let mut backend = self.backend.lock().unwrap();
+                if let Some(device) = backend.find_mut(&id) {
+                    device.real_snapshot = Some(updated);
+                    device.error = None;
+                }
+                backend.last_scan = Some(Instant::now());
+            }
+            log_event(
+                &self.store,
+                "settings",
+                format!("已恢复板载配置 {profile} 默认值（{display_name}）"),
+                format!("设备默认值已回读确认 · 恢复前备份 {}", backup.id),
+                Some(profile),
+                None,
+                "manual",
+            );
+            Ok(())
+        })();
+        result.map_err(|err| {
+            log_event(
+                &self.store,
+                "error",
+                format!("恢复板载配置 {profile} 默认值未完成（{display_name}）"),
+                err.clone(),
+                Some(profile),
+                None,
+                "manual",
+            );
+            err
+        })?;
+        Ok(self.live_state())
+    }
+
+    fn apply_demo_profile(&self, device_id: &str, draft: ProfileSettings) -> Result<LiveState, String> {
+        let id = draft.id;
+        let (before, old, display_name) = {
+            let backend = self.backend.lock().unwrap();
+            let device = backend
+                .find(device_id)
+                .ok_or_else(|| "找不到指定演示设备".to_string())?;
+            let mock = device
+                .mock
+                .as_ref()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?;
+            let before = mock.snapshot();
+            let old = before
+                .profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .ok_or_else(|| "找不到目标配置".to_string())?;
+            (before, old, device.record.display_name.clone())
+        };
+        if old.semantically_equal(&draft) {
+            return Ok(self.live_state());
+        }
+        let backup = self.store.create_backup_for(
+            Some(device_id),
+            &before,
+            "演示设备应用配置前自动备份",
+        )?;
+        let changed = changed_fields(&old, &draft);
+        {
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(device_id)
+                .ok_or_else(|| "找不到指定演示设备".to_string())?;
+            device
+                .mock
+                .as_mut()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?
+                .apply(draft)?;
+        }
+        log_event(
+            &self.store,
+            "settings",
+            format!("已应用配置 {id}（{display_name} · 演示设备）"),
+            format!(
+                "修改项：{} · 写入前备份 {}",
+                changed.join("、"),
+                backup.id
+            ),
+            Some(id),
+            None,
+            "manual",
+        );
+        Ok(self.live_state())
+    }
+
+    fn apply_real_profile(&self, device_id: &str, draft: ProfileSettings) -> Result<LiveState, String> {
+        let record = self.record_for(device_id)?;
+        let id = draft.id;
+        let result = (|| -> Result<DeviceSnapshot, String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let before = link.read_snapshot().map_err(|err| err.to_string())?;
+            if before.demo {
+                return Err("当前连接的不是真实设备".into());
+            }
+            let model = catalog::find_by_key(&record.model_key)
+                .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+            let old = before
+                .profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .ok_or_else(|| "找不到目标配置".to_string())?;
+            if old.semantically_equal(&draft) {
+                let mut backend = self.backend.lock().unwrap();
+                if let Some(device) = backend.find_mut(device_id) {
+                    device.real_snapshot = Some(before.clone());
+                    device.error = None;
+                }
+                return Ok(before);
+            }
+            let backup = self
+                .store
+                .create_backup_for(Some(device_id), &before, "应用配置前自动备份")?;
+            let changed = changed_fields(&old, &draft);
+            if let Err(err) = link.write_profile_diff(&old, &draft) {
+                sleep(Duration::from_millis(220));
+                if let Ok(fresh) = link.read_snapshot() {
+                    let mut backend = self.backend.lock().unwrap();
+                    if let Some(device) = backend.find_mut(device_id) {
+                        device.real_snapshot = Some(fresh);
+                    }
+                }
+                log_event(
+                    &self.store,
+                    "error",
+                    format!("写入配置 {id} 未完成（{}）", record.display_name),
+                    format!("{err}；写入前备份：{}", backup.id),
+                    Some(id),
+                    None,
+                    "manual",
+                );
+                return Err(format!(
+                    "写入配置 {id} 未完成：{err}。已保留写入前备份 {}，请刷新设备状态后核对",
+                    backup.id
+                ));
+            }
+            sleep(Duration::from_millis(220));
+            let (actual, warnings) = link
+                .read_profile_only(id)
+                .map_err(|err| format!("写入后回读失败：{err}"))?;
+            let mismatches = changed_fields(&draft, &actual);
+            if !mismatches.is_empty() {
+                let message = format!(
+                    "写入配置 {id} 后回读不一致：{}。可用备份 {} 恢复",
+                    mismatches.join("、"),
+                    backup.id
+                );
+                log_event(
+                    &self.store,
+                    "error",
+                    format!("配置 {id} 回读校验失败（{}）", record.display_name),
+                    message.clone(),
+                    Some(id),
+                    None,
+                    "manual",
+                );
+                return Err(message);
+            }
+            let mut updated = before;
+            updated.profiles[(id - 1) as usize] = actual;
+            updated.read_at = now_iso();
+            updated.warnings = warnings;
+            {
+                let mut backend = self.backend.lock().unwrap();
+                if let Some(device) = backend.find_mut(device_id) {
+                    device.real_snapshot = Some(updated.clone());
+                    device.error = None;
+                }
+                backend.last_scan = Some(Instant::now());
+            }
+            log_event(
+                &self.store,
+                "settings",
+                format!("已保存并校验配置 {id}（{}）", record.display_name),
+                format!(
+                    "修改项：{} · 写入前备份 {}",
+                    changed.join("、"),
+                    backup.id
+                ),
+                Some(id),
+                None,
+                "manual",
+            );
+            let _ = model;
+            Ok(updated)
+        })();
+        result.map(|_| self.live_state())
+    }
+
+    /// Apply a local software profile to the device's workspace slot. If no
+    /// software session exists, the complete board snapshot is backed up and
+    /// remembered so a later transition can restore it.
+    fn apply_local_profile(
+        &self,
+        device_id: &str,
+        profile_id: &str,
+        app: Option<ForegroundApp>,
+        rule_id: Option<String>,
+        source: &str,
+    ) -> Result<(u8, String), String> {
+        let record = self.record_for(device_id)?;
+        let (model_key, channel, demo, display_name) = self.model_and_channel(device_id)?;
+        let model = catalog::find_by_key(&model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        let local = self
+            .store
+            .get_local_profile(device_id, profile_id)
+            .ok_or_else(|| format!("找不到本地配置 {profile_id}"))?;
+        let mut current = {
+            let backend = self.backend.lock().unwrap();
+            backend
+                .find(device_id)
+                .and_then(|device| device.snapshot())
+                .ok_or_else(|| "设备离线，无法应用本地配置".to_string())?
+        };
+        let existing_session = {
+            let backend = self.backend.lock().unwrap();
+            backend
+                .find(device_id)
+                .and_then(|device| device.software_session.clone())
+        };
+        // For a real device, capture the baseline from a fresh HID read rather
+        // than a snapshot that may be up to one monitor interval old.
+        if !demo && existing_session.is_none() {
+            let fresh = {
+                let _hid_guard = self.hid_lock.lock().unwrap();
+                let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+                link.read_snapshot().map_err(|err| err.to_string())?
+            };
+            current = fresh;
+            if let Some(device) = self.backend.lock().unwrap().find_mut(device_id) {
+                device.real_snapshot = Some(current.clone());
+                device.error = None;
+            }
+        }
+        let workspace_slot = existing_session
+            .as_ref()
+            .map(|session| session.workspace_slot)
+            .unwrap_or(current.active_profile);
+        let mut target = local.settings.clone();
+        target.id = workspace_slot;
+        catalog::validate_profile_for_model(model, &mut target, &channel)
+            .map_err(|err| format!("本地配置“{}”不适用于该设备：{err}", local.name))?;
+        let mut backup_id: Option<String> = None;
+        if existing_session.is_none() {
+            let backup = self.store.create_backup_for(
+                Some(device_id),
+                &current,
+                "应用本地配置前自动备份",
+            )?;
+            backup_id = Some(backup.id);
+            let session = SoftwareSession {
+                device_id: device_id.to_string(),
+                profile_id: profile_id.to_string(),
+                workspace_slot,
+                baseline: current.clone(),
+                started_at: now_iso(),
+            };
+            if !demo {
+                self.store.set_software_session(session.clone())?;
+            }
+            let mut backend = self.backend.lock().unwrap();
+            if let Some(device) = backend.find_mut(device_id) {
+                device.software_session = Some(session);
+            }
+        } else {
+            let mut backend = self.backend.lock().unwrap();
+            if let Some(device) = backend.find_mut(device_id) {
+                if let Some(session) = device.software_session.as_mut() {
+                    session.profile_id = profile_id.to_string();
+                }
+            }
+        }
+
+        let apply_result: Result<(), String> = if demo {
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(device_id)
+                .ok_or_else(|| "找不到指定演示设备".to_string())?;
+            device
+                .mock
+                .as_mut()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?
+                .apply(target.clone())
+                .map_err(|err| err.to_string())
+        } else {
+            (|| -> Result<(), String> {
+                let _hid_guard = self.hid_lock.lock().unwrap();
+                let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+                let fresh = link.read_snapshot().map_err(|err| err.to_string())?;
+                let old = fresh
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.id == workspace_slot)
+                    .cloned()
+                    .ok_or_else(|| "当前设备配置不完整".to_string())?;
+                if old.semantically_equal(&target) {
+                    return Ok(());
+                }
+                link.write_profile_diff(&old, &target)
+                    .map_err(|err| err.to_string())?;
+                sleep(Duration::from_millis(180));
+                let (actual, warnings) = link
+                    .read_profile_only(workspace_slot)
+                    .map_err(|err| format!("写入后回读失败：{err}"))?;
+                let mismatches = changed_fields(&target, &actual);
+                if !mismatches.is_empty() {
+                    return Err(format!("回读不一致：{}", mismatches.join("、")));
+                }
+                let mut updated = fresh;
+                updated.profiles[(workspace_slot - 1) as usize] = actual;
+                updated.read_at = now_iso();
+                updated.warnings = warnings;
+                {
+                    let mut backend = self.backend.lock().unwrap();
+                    if let Some(device) = backend.find_mut(device_id) {
+                        device.real_snapshot = Some(updated);
+                        device.error = None;
+                    }
+                    backend.last_scan = Some(Instant::now());
+                }
+                Ok(())
+            })()
+        };
+        if let Err(err) = apply_result {
+            log_event(
+                &self.store,
+                "error",
+                format!("应用本地配置“{}”失败（{}）", local.name, display_name),
+                format!("{err}；{}", backup_id.as_ref().map(|id| format!("已保留应用前备份 {id}")).unwrap_or_else(|| "仍保留原始快照用于恢复".into())),
+                Some(workspace_slot),
+                app.as_ref().map(|item| item.process_name.clone()),
+                source,
+            );
+            return Err(format!("{} 应用本地配置“{}”失败：{err}", display_name, local.name));
+        }
+        if !demo {
+            let session = self
+                .backend
+                .lock()
+                .unwrap()
+                .find(device_id)
+                .and_then(|device| device.software_session.clone());
+            if let Some(session) = session {
+                self.store.set_software_session(session)?;
+            }
+        }
+        let process_name = app.as_ref().map(|item| item.process_name.clone());
+        let detail = match (&app, &rule_id) {
+            (Some(app), Some(rule)) => format!(
+                "{} 命中场景 {rule}（{}）· 写入配置 {workspace_slot} 并回读校验{}",
+                app.process_name,
+                app.window_title,
+                backup_id
+                    .as_ref()
+                    .map(|id| format!(" · 应用前备份 {id}"))
+                    .unwrap_or_default()
+            ),
+            (Some(app), None) => format!(
+                "{} 使用设备默认目标 · 写入配置 {workspace_slot} 并回读校验{}",
+                app.process_name,
+                backup_id
+                    .as_ref()
+                    .map(|id| format!(" · 应用前备份 {id}"))
+                    .unwrap_or_default()
+            ),
+            _ => format!("写入配置 {workspace_slot} 并回读校验"),
+        };
+        log_event(
+            &self.store,
+            "auto-switch",
+            format!("自动应用本地配置 · {} → “{}”", record.display_name, local.name),
+            detail,
+            Some(workspace_slot),
+            process_name,
+            source,
+        );
+        Ok((workspace_slot, local.name))
+    }
+
+    pub fn set_demo_foreground(
+        &self,
+        process_name: Option<String>,
+        window_title: Option<String>,
+    ) -> Result<LiveState, String> {
+        if !self.store.settings().demo_mode {
+            return Err("模拟前台应用仅在演示模式下可用".into());
+        }
+        let mut backend = self.backend.lock().unwrap();
+        match process_name {
+            Some(name) if !name.trim().is_empty() => {
+                backend.demo_foreground_override = Some(ForegroundApp {
+                    process_name: name.trim().to_string(),
+                    executable_path: String::new(),
+                    window_title: window_title.unwrap_or_else(|| "演示窗口".into()),
+                    pid: 0,
+                });
+            }
+            _ => backend.demo_foreground_override = None,
+        }
+        drop(backend);
+        Ok(self.live_state())
+    }
+
+    pub fn update_settings(&self, mut next: AppSettings) -> Result<LiveState, String> {
+        next.validate()?;
+        let current = self.store.settings();
+        let requested_demo = next.demo_mode;
+        next.demo_mode = current.demo_mode;
+        let saved = self.store.update_settings(next)?;
+        let startup_result = sync_autostart(&saved);
+        if requested_demo != current.demo_mode {
+            let state = self.set_demo_mode(requested_demo)?;
+            if let Err(err) = startup_result {
+                return Err(err);
+            }
+            return Ok(state);
+        }
+        log_event(
+            &self.store,
+            "settings",
+            "设置已更新",
+            format!(
+                "防抖 {} ms · 自动切换{} · 每设备默认目标在场景页配置",
+                saved.debounce_ms,
+                if saved.auto_switch_enabled { "开启" } else { "暂停" },
+            ),
+            None,
+            None,
+            "manual",
+        );
+        startup_result?;
+        Ok(self.live_state())
+    }
+
+    pub fn select_device(&self, id: &str) -> Result<LiveState, String> {
+        self.store.select_device(id)?;
+        Ok(self.live_state())
+    }
+
+    pub fn upsert_scene(&self, mut scene: SceneRule) -> Result<Vec<SceneRule>, String> {
+        scene.validate()?;
+        let process = scene.process_name.clone();
+        let summary = scene_summary(&scene);
+        let scenes = self.store.upsert_scene(scene)?;
+        log_event(
+            &self.store,
+            "rule",
+            "已保存应用场景",
+            format!("{process} · {summary}"),
+            None,
+            Some(process),
+            "manual",
+        );
+        Ok(scenes)
+    }
+
+    pub fn delete_scene(&self, id: &str) -> Result<Vec<SceneRule>, String> {
+        let scenes = self.store.delete_scene(id)?;
+        log_event(
+            &self.store,
+            "rule",
+            "已删除应用场景",
+            format!("场景 {id} 已移除"),
+            None,
+            None,
+            "manual",
+        );
+        Ok(scenes)
+    }
+
+    pub fn reorder_scenes(&self, ids: Vec<String>) -> Result<Vec<SceneRule>, String> {
+        let scenes = self.store.reorder_scenes(&ids)?;
+        log_event(
+            &self.store,
+            "rule",
+            "已调整场景优先级",
+            format!("新的匹配顺序已保存（{} 条）", scenes.len()),
+            None,
+            None,
+            "manual",
+        );
+        Ok(scenes)
+    }
+
+    pub fn set_device_fallback(
+        &self,
+        device_id: &str,
+        target: TargetSpec,
+    ) -> Result<LiveState, String> {
+        let record = self.store.update_device_fallback(device_id, target.clone())?;
+        if let Some(device) = self.backend.lock().unwrap().find_mut(device_id) {
+            device.record.fallback = target.clone();
+        }
+        log_event(
+            &self.store,
+            "rule",
+            format!("已更新 {} 的默认目标", record.display_name),
+            format!("未命中场景时：{}", target_label_plain(&target)),
+            None,
+            None,
+            "manual",
+        );
+        Ok(self.live_state())
+    }
+
+    pub fn upsert_local_profile(&self, profile: LocalProfile) -> Result<LocalProfile, String> {
+        let saved = self.store.upsert_local_profile(profile)?;
+        log_event(
+            &self.store,
+            "settings",
+            format!("已保存本地配置“{}”", saved.name),
+            format!("设备 {} · 仅在自动切换应用本地配置时写入板载工作槽", saved.device_id),
+            None,
+            None,
+            "manual",
+        );
+        Ok(saved)
+    }
+
+    pub fn delete_local_profile(&self, device_id: &str, id: &str) -> Result<(), String> {
+        self.store.delete_local_profile(device_id, id)?;
+        log_event(
+            &self.store,
+            "settings",
+            "已删除本地配置",
+            format!("设备 {device_id} · 配置 {id}"),
+            None,
+            None,
+            "manual",
+        );
+        Ok(())
+    }
+
+    // ---- v1 command compatibility (selected device only) ----
+    pub fn upsert_rule(&self, rule: AppRule) -> Result<Vec<AppRule>, String> {
+        let process = rule.process_name.clone();
+        let profile = rule.profile;
+        let rules = self.store.upsert_rule(rule)?;
+        log_event(
+            &self.store,
+            "rule",
+            "已保存应用规则（旧版单设备格式）",
+            format!("{process} → 所选设备配置 {profile}"),
+            Some(profile),
+            Some(process),
+            "manual",
+        );
+        Ok(rules)
+    }
+
+    pub fn delete_rule(&self, id: &str) -> Result<Vec<AppRule>, String> {
+        let rules = self.store.delete_rule(id)?;
+        log_event(
+            &self.store,
+            "rule",
+            "已删除应用规则",
+            format!("规则 {id} 已移除"),
+            None,
+            None,
+            "manual",
+        );
+        Ok(rules)
+    }
+
+    pub fn reorder_rules(&self, ids: Vec<String>) -> Result<Vec<AppRule>, String> {
+        let rules = self.store.reorder_rules(&ids)?;
+        log_event(
+            &self.store,
+            "rule",
+            "已调整规则优先级",
+            format!("新的匹配顺序已保存（{} 条）", rules.len()),
+            None,
+            None,
+            "manual",
+        );
+        Ok(rules)
+    }
+
+    pub fn update_profile_meta(&self, metas: Vec<ProfileMeta>) -> Result<Vec<ProfileMeta>, String> {
+        let saved = self.store.update_profile_meta(metas)?;
+        log_event(
+            &self.store,
+            "settings",
+            "已更新配置展示信息",
+            "本地别名、主题色与图标已保存（不会改写设备配置）",
+            None,
+            None,
+            "manual",
+        );
+        Ok(saved)
+    }
+
+    pub fn clear_activity(&self) -> Result<(), String> {
+        self.store.clear_activity()
+    }
+
+    pub fn running_apps(&self) -> Vec<ForegroundApp> {
+        foreground::list_visible_apps()
+    }
+
+    pub fn list_backups(&self) -> Vec<BackupInfo> {
+        self.store.list_backups()
+    }
+
+    pub fn export_config(&self) -> Result<ExportResult, String> {
+        let export = self.store.export_config(env!("CARGO_PKG_VERSION"))?;
+        log_event(
+            &self.store,
+            "settings",
+            "已导出配置",
+            export.path.clone(),
+            None,
+            None,
+            "manual",
+        );
+        Ok(export)
+    }
+
+    pub fn import_config_json(&self, json: &str) -> Result<Vec<SceneRule>, String> {
+        let config = self.store.import_config_json(json)?;
+        let _ = self.set_demo_mode(config.settings.demo_mode);
+        let _ = sync_autostart(&config.settings);
+        log_event(
+            &self.store,
+            "settings",
+            "已导入配置",
+            format!(
+                "导入 {} 台设备、{} 条场景、{} 个本地配置；设置与外观已替换",
+                config.devices.len(),
+                config.scenes.len(),
+                config.local_profiles.len()
+            ),
+            None,
+            None,
+            "manual",
+        );
+        Ok(self.store.scenes())
+    }
+
+    /// Read all four macro slots. Real devices are read over group 4; demo
+    /// devices use their in-memory slot table.
+    pub fn read_macros(&self, device_id: Option<&str>) -> Result<Vec<MacroSlot>, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        if record.demo {
+            let backend = self.backend.lock().unwrap();
+            let device = backend.find(&id).ok_or_else(|| "演示设备不存在".to_string())?;
+            return Ok(device.macros.clone());
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut slots = Vec::with_capacity(MACRO_SLOT_COUNT as usize);
+        for slot in 1..=MACRO_SLOT_COUNT {
+            let (name, raw) = link
+                .read_macro_raw(slot)
+                .map_err(|err| format!("读取宏槽 {slot} 失败：{err}"))?;
+            slots.push(macro_slot_from_raw(slot, name, raw));
+        }
+        Ok(slots)
+    }
+
+    /// Write one macro slot (allocate, chunked write, name, readback verify).
+    /// A full profile snapshot plus the old raw macro slot is saved first.
+    pub fn write_macro(
+        &self,
+        device_id: Option<&str>,
+        slot: u8,
+        name: String,
+        steps: Vec<MacroStep>,
+    ) -> Result<Vec<MacroSlot>, String> {
+        let id = self.resolve_device_id(device_id)?;
+        if !(1..=MACRO_SLOT_COUNT).contains(&slot) {
+            return Err(format!("宏槽位必须在 1..=4 之间，收到 {slot}"));
+        }
+        let name = name.trim().to_string();
+        encode_profile_name_gbk(&name)?;
+        let payload = encode_macro_steps(&steps)?;
+        if payload.len() > MAX_MACRO_PAYLOAD {
+            return Err(format!("宏数据超过 {MAX_MACRO_PAYLOAD} 字节上限"));
+        }
+        let record = self.record_for(&id)?;
+        if record.demo {
+            let (before, old) = {
+                let backend = self.backend.lock().unwrap();
+                let device = backend.find(&id).ok_or_else(|| "演示设备不存在".to_string())?;
+                let snapshot = device.snapshot().ok_or_else(|| "演示设备不可用".to_string())?;
+                (snapshot, device.macros[(slot - 1) as usize].clone())
+            };
+            let backup = self.store.create_macro_backup(
+                &id,
+                &before,
+                "写入宏前自动备份",
+                slot,
+                &old.name,
+                &old.raw,
+            )?;
+            {
+                let mut backend = self.backend.lock().unwrap();
+                let device = backend.find_mut(&id).ok_or_else(|| "演示设备不存在".to_string())?;
+                device.macros[(slot - 1) as usize] = MacroSlot {
+                    slot,
+                    name: name.clone(),
+                    size: payload.len() as u32,
+                    steps,
+                    raw: payload,
+                    editable: true,
+                };
+            }
+            log_event(
+                &self.store,
+                "settings",
+                format!("已写入宏 {slot}（{} · 演示设备）", record.display_name),
+                format!("名称：“{name}” · 写入前备份 {}", backup.id),
+                None,
+                None,
+                "manual",
+            );
+            return self.read_macros(Some(&id));
+        }
+        let display_name = record.display_name.clone();
+        let result = (|| -> Result<String, String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let before = link.read_snapshot().map_err(|err| err.to_string())?;
+            let (old_name, old_payload) = link
+                .read_macro_raw(slot)
+                .map_err(|err| format!("读取宏槽 {slot} 原内容失败：{err}"))?;
+            let backup = self.store.create_macro_backup(
+                &id,
+                &before,
+                "写入宏前自动备份",
+                slot,
+                &old_name,
+                &old_payload,
+            )?;
+            if let Err(err) = link.write_macro_raw(slot, &name, &payload) {
+                let _ = rollback_macro_slot(&mut link, slot, &old_name, &old_payload);
+                return Err(format!("写入宏 {slot} 失败：{err}；已尝试回滚，备份 {}", backup.id));
+            }
+            sleep(Duration::from_millis(220));
+            let (actual_name, actual_payload) = link
+                .read_macro_raw(slot)
+                .map_err(|err| format!("写入宏后回读失败：{err}；写入前备份 {}", backup.id))?;
+            if actual_name != name || actual_payload != payload {
+                let _ = rollback_macro_slot(&mut link, slot, &old_name, &old_payload);
+                return Err(format!(
+                    "写入宏 {slot} 后回读不一致（名称“{actual_name}”，数据 {} 字节）；已尝试回滚，写入前备份 {}",
+                    actual_payload.len(),
+                    backup.id
+                ));
+            }
+            Ok(backup.id)
+        })();
+        match result {
+            Ok(backup_id) => {
+                log_event(
+                    &self.store,
+                    "settings",
+                    format!("已写入宏 {slot}（{display_name}）"),
+                    format!("名称：“{name}” · {} 字节 · 回读校验通过 · 写入前备份 {backup_id}", payload.len()),
+                    None,
+                    None,
+                    "manual",
+                );
+                self.read_macros(Some(&id))
+            }
+            Err(err) => {
+                log_event(
+                    &self.store,
+                    "error",
+                    format!("写入宏 {slot} 未完成（{display_name}）"),
+                    err.clone(),
+                    None,
+                    None,
+                    "manual",
+                );
+                Err(err)
+            }
+        }
+    }
+
+    /// Delete one macro slot with pre-change backup, verification and rollback.
+    pub fn delete_macro(&self, device_id: Option<&str>, slot: u8) -> Result<Vec<MacroSlot>, String> {
+        let id = self.resolve_device_id(device_id)?;
+        if !(1..=MACRO_SLOT_COUNT).contains(&slot) {
+            return Err(format!("宏槽位必须在 1..=4 之间，收到 {slot}"));
+        }
+        let record = self.record_for(&id)?;
+        if record.demo {
+            let (before, old) = {
+                let backend = self.backend.lock().unwrap();
+                let device = backend.find(&id).ok_or_else(|| "演示设备不存在".to_string())?;
+                let snapshot = device.snapshot().ok_or_else(|| "演示设备不可用".to_string())?;
+                (snapshot, device.macros[(slot - 1) as usize].clone())
+            };
+            let backup = self.store.create_macro_backup(
+                &id,
+                &before,
+                "删除宏前自动备份",
+                slot,
+                &old.name,
+                &old.raw,
+            )?;
+            {
+                let mut backend = self.backend.lock().unwrap();
+                let device = backend.find_mut(&id).ok_or_else(|| "演示设备不存在".to_string())?;
+                device.macros[(slot - 1) as usize] = empty_macro_slots()[(slot - 1) as usize].clone();
+            }
+            log_event(
+                &self.store,
+                "settings",
+                format!("已删除宏 {slot}（{} · 演示设备）", record.display_name),
+                format!("删除前备份 {}", backup.id),
+                None,
+                None,
+                "manual",
+            );
+            return self.read_macros(Some(&id));
+        }
+        let display_name = record.display_name.clone();
+        let result = (|| -> Result<String, String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let before = link.read_snapshot().map_err(|err| err.to_string())?;
+            let (old_name, old_payload) = link
+                .read_macro_raw(slot)
+                .map_err(|err| format!("读取宏槽 {slot} 原内容失败：{err}"))?;
+            let backup = self.store.create_macro_backup(
+                &id,
+                &before,
+                "删除宏前自动备份",
+                slot,
+                &old_name,
+                &old_payload,
+            )?;
+            if old_payload.is_empty() {
+                return Ok(backup.id);
+            }
+            if let Err(err) = link.delete_macro(slot) {
+                return Err(format!("删除宏 {slot} 失败：{err}；删除前备份 {}", backup.id));
+            }
+            sleep(Duration::from_millis(260));
+            let (name, payload) = link
+                .read_macro_raw(slot)
+                .map_err(|err| format!("删除宏后回读失败：{err}；删除前备份 {}", backup.id))?;
+            if !name.is_empty() || !payload.is_empty() {
+                let _ = rollback_macro_slot(&mut link, slot, &old_name, &old_payload);
+                return Err(format!("固件未确认删除宏 {slot}；已尝试回滚，删除前备份 {}", backup.id));
+            }
+            Ok(backup.id)
+        })();
+        match result {
+            Ok(backup_id) => {
+                log_event(
+                    &self.store,
+                    "settings",
+                    format!("已删除宏 {slot}（{display_name}）"),
+                    format!("回读确认槽位为空 · 删除前备份 {backup_id}"),
+                    None,
+                    None,
+                    "manual",
+                );
+                self.read_macros(Some(&id))
+            }
+            Err(err) => {
+                log_event(
+                    &self.store,
+                    "error",
+                    format!("删除宏 {slot} 未完成（{display_name}）"),
+                    err.clone(),
+                    None,
+                    None,
+                    "manual",
+                );
+                Err(err)
+            }
+        }
+    }
+
+    /// Look for the official HUB in common per-user/per-machine install paths.
+    pub fn detect_official_hub(&self) -> Option<String> {
+        if let Some(saved) = self.store.settings().official_hub_path {
+            if std::path::Path::new(&saved).is_file() {
+                return Some(saved);
+            }
+        }
+        let mut roots = Vec::new();
+        for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Ok(value) = std::env::var(key) {
+                roots.push(PathBuf::from(value));
+            }
+        }
+        let suffixes = [
+            r"HUAN-HUB\HUAN-HUB.exe",
+            r"HUAN HUB\HUAN-HUB.exe",
+            r"WLMouse\HUAN-HUB\HUAN-HUB.exe",
+            r"Programs\HUAN-HUB\HUAN-HUB.exe",
+        ];
+        for root in roots {
+            for suffix in suffixes {
+                let candidate = root.join(suffix);
+                if candidate.is_file() {
+                    return Some(candidate.to_string_lossy().into_owned());
+                }
+            }
+        }
+        None
+    }
+
+    /// Launch the official HUB executable as the firmware/driver update entry.
+    /// This application only bridges the launch; it never flashes firmware.
+    pub fn launch_official_hub(&self, path: Option<String>) -> Result<String, String> {
+        let raw = path
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| self.store.settings().official_hub_path)
+            .ok_or_else(|| "尚未配置官方 HUB 路径，请先填写并保存官方 HUAN HUB 可执行文件位置".to_string())?;
+        let exe = PathBuf::from(raw.trim());
+        if !exe.is_absolute()
+            || exe.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("exe")) != Some(true)
+        {
+            return Err("官方 HUB 路径必须是绝对 .exe 文件路径".into());
+        }
+        if !exe.is_file() {
+            return Err(format!("找不到官方 HUB 可执行文件：{}", exe.display()));
+        }
+        let working_dir = exe.parent().map(|dir| dir.to_path_buf());
+        let mut command = Command::new(&exe);
+        if let Some(dir) = working_dir {
+            command.current_dir(dir);
+        }
+        command
+            .spawn()
+            .map_err(|err| format!("启动官方 HUB 失败：{err}"))?;
+        let display = exe.display().to_string();
+        log_event(
+            &self.store,
+            "settings",
+            "已启动官方 HUB / 固件升级入口",
+            format!("官方程序：{display} · 本程序未执行任何固件刷写；升级完成后请返回并刷新设备快照"),
+            None,
+            None,
+            "manual",
+        );
+        Ok(format!("已启动官方 HUB：{display}"))
+    }
+
+    pub fn read_receiver_state(&self, device_id: Option<&str>) -> Result<ReceiverState, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state {
+            return Ok(ReceiverState {
+                supported: false,
+                connection: if record.demo { "demo".into() } else { "wired".into() },
+                lcd_enabled: None,
+                mic_enabled: None,
+            });
+        }
+        if record.demo {
+            let backend = self.backend.lock().unwrap();
+            let device = backend.find(&id).ok_or_else(|| "演示设备不存在".to_string())?;
+            return Ok(ReceiverState {
+                supported: true,
+                connection: "demo".into(),
+                lcd_enabled: Some(device.receiver_lcd),
+                mic_enabled: Some(device.receiver_mic),
+            });
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let lcd = link.read_dongle_lcd_state().map_err(|err| format!("读取接收器 LCD 状态失败：{err}"))?;
+        let mic = link.read_audio_mic_state().map_err(|err| format!("读取接收器麦克风状态失败：{err}"))?;
+        Ok(ReceiverState {
+            supported: lcd.is_some() || mic.is_some(),
+            connection: link.connection().to_string(),
+            lcd_enabled: lcd,
+            mic_enabled: mic,
+        })
+    }
+
+    /// Toggle one receiver-only state. The previous value is read first and
+    /// restored automatically if readback does not match the requested value.
+    pub fn set_receiver_state(
+        &self,
+        device_id: Option<&str>,
+        kind: &str,
+        enabled: bool,
+    ) -> Result<ReceiverState, String> {
+        if !matches!(kind, "lcd" | "mic") {
+            return Err(format!("未知的接收器状态类型：{kind}"));
+        }
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state {
+            return Err(format!("{} 的官方能力表未开放接收器 LCD/麦克风状态", record.display_name));
+        }
+        let label = if kind == "lcd" { "接收器 LCD 状态" } else { "接收器麦克风状态" };
+        if record.demo {
+            let previous = {
+                let mut backend = self.backend.lock().unwrap();
+                let device = backend.find_mut(&id).ok_or_else(|| "演示设备不存在".to_string())?;
+                let previous = if kind == "lcd" { device.receiver_lcd } else { device.receiver_mic };
+                if kind == "lcd" { device.receiver_lcd = enabled; } else { device.receiver_mic = enabled; }
+                previous
+            };
+            log_event(
+                &self.store,
+                "settings",
+                format!("已{}（{} · 演示设备）", if enabled { format!("开启{label}") } else { format!("关闭{label}") }, record.display_name),
+                format!("原值：{} · 新值：{}", if previous { "开启" } else { "关闭" }, if enabled { "开启" } else { "关闭" }),
+                None,
+                None,
+                "manual",
+            );
+            return self.read_receiver_state(Some(&id));
+        }
+        let result = (|| -> Result<bool, String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let original = if kind == "lcd" {
+                link.read_dongle_lcd_state()
+            } else {
+                link.read_audio_mic_state()
+            }
+            .map_err(|err| format!("读取{label}原值失败：{err}"))?
+            .ok_or_else(|| "当前不是接收器通道，接收器专属状态不可用".to_string())?;
+            let write_result = if kind == "lcd" {
+                link.set_dongle_lcd_state(enabled)
+            } else {
+                link.set_audio_mic_state(enabled)
+            };
+            if let Err(err) = write_result {
+                return Err(format!("写入{label}失败：{err}；原值 {} 未改变", if original { "开启" } else { "关闭" }));
+            }
+            sleep(Duration::from_millis(300));
+            let actual = if kind == "lcd" {
+                link.read_dongle_lcd_state()
+            } else {
+                link.read_audio_mic_state()
+            }
+            .map_err(|err| format!("写入{label}后回读失败：{err}"))?;
+            if actual != Some(enabled) {
+                let _ = if kind == "lcd" {
+                    link.set_dongle_lcd_state(original)
+                } else {
+                    link.set_audio_mic_state(original)
+                };
+                return Err(format!("{label}回读不一致，已尝试恢复原值 {}", if original { "开启" } else { "关闭" }));
+            }
+            Ok(original)
+        })();
+        match result {
+            Ok(previous) => {
+                log_event(
+                    &self.store,
+                    "settings",
+                    format!("已{}（{}）", if enabled { format!("开启{label}") } else { format!("关闭{label}") }, record.display_name),
+                    format!("原值：{} · 新值：{} · 已回读确认", if previous { "开启" } else { "关闭" }, if enabled { "开启" } else { "关闭" }),
+                    None,
+                    None,
+                    "manual",
+                );
+                self.read_receiver_state(Some(&id))
+            }
+            Err(err) => {
+                log_event(
+                    &self.store,
+                    "error",
+                    format!("切换{label}未完成（{}）", record.display_name),
+                    err.clone(),
+                    None,
+                    None,
+                    "manual",
+                );
+                Err(err)
+            }
+        }
+    }
+
+    pub fn read_receiver_images(&self, device_id: Option<&str>) -> Result<Vec<ReceiverImageInfo>, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state || record.demo {
+            return Ok(Vec::new());
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        link.read_receiver_images().map_err(|err| format!("读取接收器图片信息失败：{err}"))
+    }
+
+    /// Export raw bytes of all stored receiver LCD images into a local backup
+    /// folder. This is strictly read-only with respect to the receiver.
+    pub fn export_receiver_images(&self, device_id: Option<&str>) -> Result<Vec<ReceiverImageExport>, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state || record.demo {
+            return Ok(Vec::new());
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let metas = link.read_receiver_images().map_err(|err| format!("读取接收器图片清单失败：{err}"))?;
+        if metas.is_empty() { return Ok(Vec::new()); }
+        let folder = PathBuf::from(self.data_dir())
+            .join("receiver-images")
+            .join(format!("export-{}", now_iso().replace([':', '.', 'T', 'Z'], "-")));
+        std::fs::create_dir_all(&folder).map_err(|err| format!("创建图片导出目录失败：{err}"))?;
+        let mut exported = Vec::new();
+        for meta in metas {
+            let (actual, payload) = link.read_receiver_image(meta.index)
+                .map_err(|err| format!("读取接收器图片 {} 失败：{err}", meta.index))?;
+            if payload.len() != actual.size as usize {
+                return Err(format!("图片 {} 长度不一致：期望 {}，实际 {}", actual.index, actual.size, payload.len()));
+            }
+            let path = folder.join(format!("image-{}-{}.raw", actual.index, actual.kind));
+            std::fs::write(&path, &payload).map_err(|err| format!("写入图片备份失败：{err}"))?;
+            let mut png_path = None;
+            if actual.kind == 1 && payload.len() == actual.width as usize * actual.height as usize * 2 {
+                let png = encode_type1_png(&payload, actual.width, actual.height)?;
+                let png_file = folder.join(format!("image-{}-{}.png", actual.index, actual.kind));
+                std::fs::write(&png_file, png).map_err(|err| format!("写入 PNG 预览失败：{err}"))?;
+                png_path = Some(png_file.to_string_lossy().into_owned());
+            }
+            exported.push(ReceiverImageExport {
+                index: actual.index,
+                size: actual.size,
+                width: actual.width,
+                height: actual.height,
+                kind: actual.kind,
+                path: path.to_string_lossy().into_owned(),
+                png_path,
+            });
+        }
+        log_event(
+            &self.store,
+            "settings",
+            format!("已只读导出接收器图片 {} 张（{}）", exported.len(), record.display_name),
+            format!("原始字节保存到 {} · 未向接收器写入/删除任何图片", folder.display()),
+            None,
+            None,
+            "manual",
+        );
+        Ok(exported)
+    }
+
+    /// Replace only the main LCD image (index 1, type 1 RGB565) from a 360x360 PNG.
+    /// Current bytes are backed up first; failure or readback mismatch attempts rollback.
+    pub fn replace_receiver_main_image(&self, device_id: Option<&str>, png: Vec<u8>) -> Result<ReceiverImageWriteResult, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state {
+            return Err(format!("{} 的官方能力表未开放接收器 LCD 图片写入", record.display_name));
+        }
+        if record.demo {
+            return Err("演示模式不执行真实 LCD 图片写入".into());
+        }
+        let new_raw = png_to_type1_rgb565(&png, 360, 360)?;
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let images = link.read_receiver_images().map_err(|err| format!("读取当前图片清单失败：{err}"))?;
+        let main = images.iter().find(|image| image.index == 1).ok_or_else(|| "接收器当前没有主图（索引 1），请先完整备份并确认设备状态".to_string())?;
+        if main.kind != 1 || main.width != 360 || main.height != 360 {
+            return Err(format!("当前主图格式不是已知的 360x360 类型1：kind={} {}x{}", main.kind, main.width, main.height));
+        }
+        let (_, old_raw) = link.read_receiver_image(1).map_err(|err| format!("读取主图原值失败：{err}"))?;
+        let folder = PathBuf::from(self.data_dir())
+            .join("receiver-images")
+            .join(format!("pre-write-{}", now_iso().replace([':', '.', 'T', 'Z'], "-")));
+        std::fs::create_dir_all(&folder).map_err(|err| format!("创建写入前备份目录失败：{err}"))?;
+        let backup_path = folder.join("image-1-1-before.raw");
+        std::fs::write(&backup_path, &old_raw).map_err(|err| format!("写入前备份失败，已停止：{err}"))?;
+        let backup_text = backup_path.to_string_lossy().into_owned();
+        if let Err(err) = link.program_receiver_image_raw(360, 360, 1, &new_raw) {
+            let restored = link.program_receiver_image_raw(360, 360, 1, &old_raw)
+                .and_then(|_| { sleep(Duration::from_millis(500)); let (_, check) = link.read_receiver_image(1)?; if check == old_raw { Ok(()) } else { Err(DeviceError::Verification("原主图恢复后回读不一致".into())) } });
+            return Err(format!("主图写入失败：{err}；{}；写入前备份：{backup_text}", if restored.is_ok() { "已自动恢复原主图并回读一致" } else { "自动恢复未确认，请保留备份" }));
+        }
+        sleep(Duration::from_millis(600));
+        let (_, readback) = link.read_receiver_image(1).map_err(|err| format!("主图写入后回读失败：{err}；写入前备份：{backup_text}"))?;
+        if readback != new_raw {
+            let restored = link.program_receiver_image_raw(360, 360, 1, &old_raw)
+                .and_then(|_| { sleep(Duration::from_millis(500)); let (_, check) = link.read_receiver_image(1)?; if check == old_raw { Ok(()) } else { Err(DeviceError::Verification("原主图恢复后回读不一致".into())) } });
+            return Err(format!("主图回读与写入数据不一致；{}；写入前备份：{backup_text}", if restored.is_ok() { "已自动恢复原主图并回读一致" } else { "自动恢复未确认，请保留备份" }));
+        }
+        log_event(
+            &self.store,
+            "settings",
+            format!("已替换并回读验证接收器主图（{}）", record.display_name),
+            format!("新主图 360x360 RGB565 · 原主图备份到 {backup_text} · 第二张图片未改动"),
+            None,
+            None,
+            "manual",
+        );
+        Ok(ReceiverImageWriteResult {
+            index: 1,
+            size: new_raw.len() as u32,
+            width: 360,
+            height: 360,
+            backup_path: backup_text,
+            readback_verified: true,
+        })
+    }
+
+    pub fn restore_backup(&self, id: &str) -> Result<LiveState, String> {
+        let backup = self.store.read_backup(id)?;
+        let settings = self.store.settings();
+        if backup.snapshot.demo != settings.demo_mode {
+            return Err("演示备份与真实设备备份不能跨模式恢复".into());
+        }
+        let device_id = backup
+            .device_id
+            .clone()
+            .unwrap_or_else(|| {
+                if settings.demo_mode {
+                    crate::store::DEMO_HUAN_ID.to_string()
+                } else {
+                    DEFAULT_REAL_DEVICE_ID.to_string()
+                }
+            });
+        let record = self.record_for(&device_id).map_err(|_| {
+            format!("备份所属设备 {device_id} 不在当前运行模式中，不能恢复")
+        })?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "备份所属型号不在官方目录中".to_string())?;
+        let channel = if record.demo { "demo" } else { "wired" };
+        for profile in &backup.snapshot.profiles {
+            let mut copy = profile.clone();
+            catalog::validate_profile_for_model(model, &mut copy, channel)
+                .map_err(|err| format!("备份中的配置 {} 无效：{err}", profile.id))?;
+        }
+        if settings.demo_mode {
+            return self.restore_demo_backup(&backup, &device_id);
+        }
+        let result = (|| -> Result<(), String> {
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let before = link.read_snapshot().map_err(|err| err.to_string())?;
+            let safety = self
+                .store
+                .create_backup_for(Some(&device_id), &before, "恢复备份前自动备份")?;
+            for mut target in backup.snapshot.profiles.clone() {
+                catalog::validate_profile_for_model(model, &mut target, "wired")?;
+                let current = before
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.id == target.id)
+                    .cloned()
+                    .ok_or_else(|| "当前设备配置不完整".to_string())?;
+                if current.semantically_equal(&target) {
+                    continue;
+                }
+                link.write_profile_diff(&current, &target)
+                    .map_err(|err| format!("恢复配置 {} 失败：{err}", target.id))?;
+                sleep(Duration::from_millis(180));
+                let (actual, _) = link
+                    .read_profile_only(target.id)
+                    .map_err(|err| format!("恢复配置 {} 后回读失败：{err}", target.id))?;
+                let mismatches = changed_fields(&target, &actual);
+                if !mismatches.is_empty() {
+                    return Err(format!(
+                        "恢复配置 {} 后回读不一致：{}；恢复前备份 {}",
+                        target.id,
+                        mismatches.join("、"),
+                        safety.id
+                    ));
+                }
+            }
+            if let Some(macro_backup) = &backup.macro_backup {
+                if macro_backup.device_id == device_id {
+                    if macro_backup.payload.is_empty() {
+                        link.delete_macro(macro_backup.slot)
+                            .map_err(|err| format!("恢复空宏槽 {} 失败：{err}", macro_backup.slot))?;
+                    } else {
+                        link.write_macro_raw(macro_backup.slot, &macro_backup.name, &macro_backup.payload)
+                            .map_err(|err| format!("恢复宏槽 {} 失败：{err}", macro_backup.slot))?;
+                    }
+                    sleep(Duration::from_millis(220));
+                    let (name, payload) = link
+                        .read_macro_raw(macro_backup.slot)
+                        .map_err(|err| format!("恢复宏槽 {} 后回读失败：{err}", macro_backup.slot))?;
+                    let name_ok = payload.is_empty() || name == macro_backup.name;
+                    if payload != macro_backup.payload || !name_ok {
+                        return Err(format!(
+                            "恢复宏槽 {} 后回读不一致；恢复前备份 {}",
+                            macro_backup.slot, safety.id
+                        ));
+                    }
+                }
+            }
+            link.switch_profile(backup.snapshot.active_profile)
+                .map_err(|err| format!("恢复活动配置失败：{err}"))?;
+            sleep(Duration::from_millis(200));
+            let restored = link.read_snapshot().map_err(|err| err.to_string())?;
+            {
+                let mut backend = self.backend.lock().unwrap();
+                if let Some(device) = backend.find_mut(&device_id) {
+                    device.real_snapshot = Some(restored);
+                    device.error = None;
+                    device.software_session = None;
+                }
+                backend.last_scan = Some(Instant::now());
+            }
+            let _ = self.store.clear_software_session(&device_id);
+            log_event(
+                &self.store,
+                "settings",
+                "已恢复设备备份",
+                format!(
+                    "备份 {} · 创建于 {} · 恢复前备份 {}",
+                    backup.id, backup.created_at, safety.id
+                ),
+                Some(backup.snapshot.active_profile),
+                None,
+                "manual",
+            );
+            Ok(())
+        })();
+        result.map(|_| self.live_state())
+    }
+
+    fn restore_demo_backup(
+        &self,
+        backup: &BackupFile,
+        device_id: &str,
+    ) -> Result<LiveState, String> {
+        let before = {
+            let backend = self.backend.lock().unwrap();
+            backend
+                .find(device_id)
+                .and_then(|device| device.snapshot())
+                .ok_or_else(|| "演示设备不存在".to_string())?
+        };
+        let _ = self
+            .store
+            .create_backup_for(Some(device_id), &before, "恢复备份前自动备份")?;
+        {
+            let mut backend = self.backend.lock().unwrap();
+            let device = backend
+                .find_mut(device_id)
+                .ok_or_else(|| "演示设备不存在".to_string())?;
+            device
+                .mock
+                .as_mut()
+                .ok_or_else(|| "虚拟设备不可用".to_string())?
+                .replace_snapshot(backup.snapshot.clone())?;
+            device.software_session = None;
+            if let Some(macro_backup) = &backup.macro_backup {
+                if macro_backup.device_id == device_id && (1..=MACRO_SLOT_COUNT).contains(&macro_backup.slot) {
+                    device.macros[(macro_backup.slot - 1) as usize] = macro_slot_from_raw(
+                        macro_backup.slot,
+                        macro_backup.name.clone(),
+                        macro_backup.payload.clone(),
+                    );
+                }
+            }
+        }
+        log_event(
+            &self.store,
+            "settings",
+            "已恢复演示设备备份",
+            format!("备份 {} · 创建于 {}", backup.id, backup.created_at),
+            Some(backup.snapshot.active_profile),
+            None,
+            "manual",
+        );
+        Ok(self.live_state())
+    }
+}
+
+fn default_runtime_view(info: &DeviceInfo) -> DeviceRuntimeView {
+    DeviceRuntimeView {
+        device_id: info.id.clone(),
+        display_name: info.display_name.clone(),
+        model_key: info.model_key.clone(),
+        state: if info.connected { "observing" } else { "offline" }.into(),
+        message: if info.connected {
+            "等待自动引擎评估".into()
+        } else {
+            info.error
+                .clone()
+                .unwrap_or_else(|| "等待设备连接".into())
+        },
+        matched_rule_id: None,
+        target: None,
+        target_label: "保持当前".into(),
+        active_profile: info.active_profile,
+        active_local_profile_id: info.active_local_profile_id.clone(),
+        candidate_since: None,
+        suppressed_process: None,
+        last_switch: None,
+        connected: info.connected,
+        error: info.error.clone(),
+    }
+}
+
+fn ensure_view<'a>(
+    runtime: &'a mut AutoRuntime,
+    record: &DeviceRecord,
+    snapshot: Option<&DeviceSnapshot>,
+) -> &'a mut DeviceRuntimeView {
+    if !runtime
+        .devices
+        .iter()
+        .any(|view| view.device_id == record.id)
+    {
+        runtime.devices.push(DeviceRuntimeView {
+            device_id: record.id.clone(),
+            display_name: record.display_name.clone(),
+            model_key: record.model_key.clone(),
+            state: if snapshot.is_some() { "observing" } else { "offline" }.into(),
+            message: String::new(),
+            matched_rule_id: None,
+            target: None,
+            target_label: "保持当前".into(),
+            active_profile: snapshot.map(|s| s.active_profile).unwrap_or(1),
+            active_local_profile_id: None,
+            candidate_since: None,
+            suppressed_process: None,
+            last_switch: None,
+            connected: snapshot.is_some(),
+            error: None,
+        });
+    }
+    runtime
+        .devices
+        .iter_mut()
+        .find(|view| view.device_id == record.id)
+        .expect("view was inserted above")
+}
+
+fn mirror_selected(runtime: &mut AutoRuntime, selected_id: Option<&str>) {
+    let selected = selected_id
+        .and_then(|id| runtime.devices.iter().find(|view| view.device_id == id))
+        .or_else(|| runtime.devices.first());
+    if let Some(view) = selected {
+        runtime.state = view.state.clone();
+        runtime.message = view.message.clone();
+        runtime.matched_rule_id = view.matched_rule_id.clone();
+        runtime.target_profile = match &view.target {
+            Some(TargetSpec::Onboard { slot }) => Some(*slot),
+            _ => None,
+        };
+        runtime.candidate_since = view.candidate_since.clone();
+        runtime.suppressed_process = view.suppressed_process.clone();
+        runtime.last_switch = view.last_switch.clone();
+        runtime.device_connected = view.connected;
+    } else {
+        runtime.state = "no_device".into();
+        runtime.message = "等待万灵设备连接".into();
+        runtime.device_connected = false;
+        runtime.target_profile = None;
+        runtime.matched_rule_id = None;
+        runtime.candidate_since = None;
+        runtime.suppressed_process = None;
+    }
+}
+
+fn target_label_plain(target: &TargetSpec) -> String {
+    match target {
+        TargetSpec::Onboard { slot } => format!("配置 {slot}"),
+        TargetSpec::Local { profile_id } => format!("本地配置（{profile_id}）"),
+        TargetSpec::Keep => "保持当前".into(),
+    }
+}
+
+fn target_label(target: &TargetSpec, profiles: &[LocalProfile], device_id: &str) -> String {
+    match target {
+        TargetSpec::Onboard { slot } => format!("配置 {slot}"),
+        TargetSpec::Local { profile_id } => profiles
+            .iter()
+            .find(|profile| profile.device_id == device_id && profile.id == *profile_id)
+            .map(|profile| format!("本地配置 · {}", profile.name))
+            .unwrap_or_else(|| format!("本地配置（缺失 {profile_id}）")),
+        TargetSpec::Keep => "保持当前".into(),
+    }
+}
+
+fn scene_summary(scene: &SceneRule) -> String {
+    let mut parts = Vec::new();
+    for (key, target) in &scene.targets {
+        parts.push(format!("{key} → {}", target_label_plain(target)));
+    }
+    if parts.is_empty() {
+        "无设备目标（保持当前）".into()
+    } else {
+        parts.join("；")
+    }
+}
+
+fn action_key(action: &DeviceAction) -> String {
+    match action {
+        DeviceAction::Restore => "keep:restore-baseline".into(),
+        DeviceAction::Onboard(slot) => format!("onboard:{slot}"),
+        DeviceAction::Local { profile_id, .. } => format!("local:{profile_id}"),
+    }
+}
+
+fn sync_autostart(settings: &AppSettings) -> Result<(), String> {
+    if std::env::var("HUAN_HUB_SKIP_AUTOSTART").ok().as_deref() == Some("1") {
+        return Ok(());
+    }
+    autostart::sync(settings.start_on_login, settings.start_minimized)
+}
+
+fn log_event(
+    store: &Store,
+    kind: &str,
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    profile: Option<u8>,
+    process: Option<String>,
+    source: &str,
+) {
+    store.add_activity(ActivityEvent::new(
+        kind, title, detail, profile, process, source,
+    ));
+}
+
+fn changed_fields(old: &ProfileSettings, new: &ProfileSettings) -> Vec<String> {
+    let mut fields = Vec::new();
+    if old.dpi_stage_count != new.dpi_stage_count
+        || !old.active_dpi_stages_equal(new)
+        || old.independent_xy != new.independent_xy
+    {
+        fields.push("DPI 阶段".into());
+    }
+    if old.active_dpi_stage != new.active_dpi_stage {
+        fields.push("当前 DPI 阶段".into());
+    }
+    if old.polling_rate != new.polling_rate {
+        fields.push("回报率".into());
+    }
+    if (old.lod_mm - new.lod_mm).abs() >= 0.005 {
+        fields.push("静默高度".into());
+    }
+    if old.debounce_ms != new.debounce_ms {
+        fields.push("按键消抖".into());
+    }
+    if old.sleep_seconds != new.sleep_seconds {
+        fields.push("休眠时间".into());
+    }
+    if old.angle_tune_deg != new.angle_tune_deg {
+        fields.push("角度调整".into());
+    }
+    if old.angle_snap != new.angle_snap {
+        fields.push("直线修正".into());
+    }
+    if old.motion_sync != new.motion_sync {
+        fields.push("移动同步".into());
+    }
+    if old.button_combine != new.button_combine {
+        fields.push("按键组合".into());
+    }
+    if old.hyper_mode != new.hyper_mode {
+        fields.push("高速模式".into());
+    }
+    if old.ripple_control != new.ripple_control {
+        fields.push("波纹控制".into());
+    }
+    if old.tracking_mode != new.tracking_mode {
+        fields.push("极速模式".into());
+    }
+    if old.dpi_stage_colors != new.dpi_stage_colors {
+        fields.push("DPI 阶段指示灯色".into());
+    }
+    if old.dpi_indicator != new.dpi_indicator {
+        fields.push("DPI 指示灯".into());
+    }
+    if !new.buttons.is_empty() && old.buttons != new.buttons {
+        fields.push("按键映射".into());
+    }
+    if old.lighting.raw_effect != new.lighting.raw_effect {
+        fields.push("滚轮灯效".into());
+    }
+    if old.lighting.brightness != new.lighting.brightness {
+        fields.push("滚轮亮度".into());
+    }
+    fields
+}
+
+fn monitor_loop(weak: Weak<HubService>) {
+    let Some(service) = weak.upgrade() else {
+        return;
+    };
+    service.scan_real(false).ok();
+    drop(service);
+    loop {
+        sleep(Duration::from_millis(900));
+        let Some(service) = weak.upgrade() else {
+            return;
+        };
+        if service.quit.load(Ordering::SeqCst) {
+            return;
+        }
+        service.scan_real(false).ok();
+    }
+}
+
+fn auto_switch_loop(weak: Weak<HubService>) {
+    let self_exe = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+        })
+        .unwrap_or_default();
+    let mut states: HashMap<String, DeviceLoopState> = HashMap::new();
+
+    loop {
+        sleep(AUTO_LOOP_INTERVAL);
+        let Some(service) = weak.upgrade() else {
+            return;
+        };
+        if service.quit.load(Ordering::SeqCst) {
+            return;
+        }
+        let settings = service.store.settings();
+        let (inputs, foreground_override) = {
+            let backend = service.backend.lock().unwrap();
+            let override_app = if settings.demo_mode {
+                backend.demo_foreground_override.clone()
+            } else {
+                None
+            };
+            let inputs = backend
+                .devices
+                .iter()
+                .map(|device| DeviceInput {
+                    record: device.record.clone(),
+                    snapshot: device.snapshot(),
+                    error: device.error.clone(),
+                    suppressed: device.manual_suppressed_process.clone(),
+                    software_profile: device
+                        .software_session
+                        .as_ref()
+                        .map(|session| (session.profile_id.clone(), session.workspace_slot)),
+                })
+                .collect::<Vec<_>>();
+            (inputs, override_app)
+        };
+        let app = foreground_override.or_else(foreground::get_foreground_app);
+        let process_key = app
+            .as_ref()
+            .map(|item| item.process_name.to_lowercase())
+            .unwrap_or_default();
+        let is_self = !process_key.is_empty()
+            && (process_key == self_exe
+                || process_key == "huan-hub-local.exe"
+                || process_key == "huan-hub-local");
+        let scenes = service.store.scenes();
+        let local_profiles = service.store.local_profiles();
+        states.retain(|id, _| inputs.iter().any(|input| &input.record.id == id));
+
+        for input in &inputs {
+            let id = input.record.id.clone();
+            let state = states.entry(id.clone()).or_insert_with(|| DeviceLoopState {
+                view: DeviceRuntimeView {
+                    device_id: id.clone(),
+                    display_name: input.record.display_name.clone(),
+                    model_key: input.record.model_key.clone(),
+                    state: "idle".into(),
+                    message: "等待自动引擎评估".into(),
+                    ..DeviceRuntimeView::default()
+                },
+                ..DeviceLoopState::default()
+            });
+            refresh_view_basics(&mut state.view, input);
+
+            // Manual hold is per device and cleared as soon as foreground changes.
+            let mut suppressed = input.suppressed.clone();
+            if let (Some(sup), Some(_)) = (suppressed.as_deref(), app.as_ref()) {
+                if sup != process_key {
+                    if let Some(device) = service.backend.lock().unwrap().find_mut(&id) {
+                        device.manual_suppressed_process = None;
+                    }
+                    suppressed = None;
+                }
+            }
+            state.view.suppressed_process = suppressed.clone();
+            state.view.last_switch = state.last_switch.clone();
+
+            let reset_candidate = |state: &mut DeviceLoopState| {
+                state.candidate_key = None;
+                state.candidate_since = None;
+                state.candidate_iso = None;
+            };
+
+            let Some(app_ref) = app.as_ref() else {
+                reset_candidate(state);
+                state.last_failure = None;
+                state.view.state = "observing".into();
+                state.view.message = if settings.demo_mode {
+                    "演示模式：等待模拟前台应用".into()
+                } else {
+                    "等待前台窗口切换".into()
+                };
+                state.view.target = None;
+                state.view.target_label = "保持当前".into();
+                state.view.matched_rule_id = None;
+                state.view.candidate_since = None;
+                continue;
+            };
+            if !settings.auto_switch_enabled {
+                reset_candidate(state);
+                state.view.state = "disabled".into();
+                state.view.message = "自动切换已暂停；仍可手动切换或编辑配置".into();
+                state.view.target = None;
+                state.view.target_label = "保持当前".into();
+                state.view.matched_rule_id = None;
+                state.view.candidate_since = None;
+                continue;
+            }
+            if is_self {
+                reset_candidate(state);
+                state.view.state = "observing".into();
+                state.view.message = "正在使用 HUAN HUB Local 调整设备，保持当前配置".into();
+                state.view.target = None;
+                state.view.target_label = "保持当前".into();
+                state.view.matched_rule_id = None;
+                state.view.candidate_since = None;
+                continue;
+            }
+
+            let (rule_id, target) = rules::desired_target_for_device(&scenes, app_ref, &input.record);
+            let label = target_label(&target, &local_profiles, &id);
+            state.view.target = Some(target.clone());
+            state.view.target_label = label.clone();
+            state.view.matched_rule_id = rule_id.clone();
+            if suppressed.as_deref() == Some(process_key.as_str()) {
+                reset_candidate(state);
+                state.view.state = "manual_hold".into();
+                state.view.message = format!(
+                    "已手动选择配置 {}；仅 {} 保持，切换前台应用后恢复自动",
+                    input.snapshot.as_ref().map(|s| s.active_profile).unwrap_or(1),
+                    input.record.display_name
+                );
+                state.view.candidate_since = None;
+                continue;
+            }
+
+            let Some(snapshot) = input.snapshot.as_ref() else {
+                reset_candidate(state);
+                state.view.state = "offline".into();
+                state.view.message = input
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "设备离线；连接后将自动补齐目标配置".into());
+                state.view.connected = false;
+                state.view.error = input.error.clone();
+                state.view.candidate_since = None;
+                continue;
+            };
+
+            let mut action: Option<DeviceAction> = None;
+            let mut already_message: Option<String> = None;
+            let mut action_error: Option<String> = None;
+            match &target {
+                TargetSpec::Keep => {
+                    if input.software_profile.is_some() {
+                        action = Some(DeviceAction::Restore);
+                    } else {
+                        already_message = Some(if rule_id.is_some() {
+                            format!("{} 对此设备保持当前配置 {}", app_ref.process_name, snapshot.active_profile)
+                        } else {
+                            format!(
+                                "{} 未命中场景，{} 保持配置 {}",
+                                app_ref.process_name, input.record.display_name, snapshot.active_profile
+                            )
+                        });
+                    }
+                }
+                TargetSpec::Onboard { slot } => {
+                    let model = catalog::find_by_key(&input.record.model_key)
+                        .expect("device records are validated against the catalog");
+                    if !(1..=model.capabilities.profile_count).contains(slot) {
+                        action_error = Some(format!(
+                            "场景请求配置 {slot}，但 {} 仅支持 1..={}",
+                            input.record.display_name, model.capabilities.profile_count
+                        ));
+                    } else if input.software_profile.is_some() || snapshot.active_profile != *slot {
+                        action = Some(DeviceAction::Onboard(*slot));
+                    } else {
+                        already_message = Some(if rule_id.is_some() {
+                            format!(
+                                "{} 匹配 {} → 配置 {slot}，当前已生效",
+                                app_ref.process_name, input.record.display_name
+                            )
+                        } else {
+                            format!(
+                                "{} 使用 {} 默认目标：配置 {slot}，当前已生效",
+                                app_ref.process_name, input.record.display_name
+                            )
+                        });
+                    }
+                }
+                TargetSpec::Local { profile_id } => {
+                    if let Some(local) = local_profiles
+                        .iter()
+                        .find(|profile| profile.device_id == id && profile.id == *profile_id)
+                    {
+                        let already_applied = input.software_profile.as_ref().is_some_and(
+                            |(current_profile, workspace_slot)| {
+                                current_profile == profile_id
+                                    && snapshot
+                                        .profiles
+                                        .get((*workspace_slot - 1) as usize)
+                                        .is_some_and(|actual| {
+                                            let mut desired = local.settings.clone();
+                                            desired.id = *workspace_slot;
+                                            desired.semantically_equal(actual)
+                                        })
+                            },
+                        );
+                        if already_applied {
+                            already_message = Some(format!(
+                                "{} 对 {} 使用本地配置“{}”，当前已生效",
+                                app_ref.process_name, input.record.display_name, local.name
+                            ));
+                        } else {
+                            action = Some(DeviceAction::Local {
+                                profile_id: profile_id.clone(),
+                            });
+                        }
+                    } else {
+                        action_error = Some(format!(
+                            "场景目标引用本地配置“{profile_id}”，但它不属于 {}",
+                            input.record.display_name
+                        ));
+                    }
+                }
+            }
+            if let Some(err) = action_error {
+                reset_candidate(state);
+                state.view.state = "error".into();
+                state.view.message = err.clone();
+                state.view.error = Some(err);
+                state.view.candidate_since = None;
+                continue;
+            }
+            if let Some(message) = already_message {
+                reset_candidate(state);
+                state.last_failure = None;
+                state.view.state = "observing".into();
+                state.view.message = message;
+                state.view.error = None;
+                state.view.candidate_since = None;
+                state.view.active_profile = snapshot.active_profile;
+                state.view.active_local_profile_id =
+                    input.software_profile.as_ref().map(|(pid, _)| pid.clone());
+                continue;
+            }
+            let Some(action) = action else {
+                continue;
+            };
+            let key = format!(
+                "{}|{}|{}",
+                process_key,
+                action_key(&action),
+                rule_id.as_deref().unwrap_or("fallback")
+            );
+            if state.candidate_key.as_deref() != Some(key.as_str()) {
+                state.candidate_key = Some(key.clone());
+                state.candidate_since = Some(Instant::now());
+                state.candidate_iso = Some(now_iso());
+                state.last_failure = None;
+            }
+            let elapsed = state
+                .candidate_since
+                .map(|since| since.elapsed().as_millis() as u64)
+                .unwrap_or(0);
+            if elapsed < settings.debounce_ms {
+                let remaining = settings.debounce_ms.saturating_sub(elapsed);
+                state.view.state = "candidate".into();
+                state.view.message = format!(
+                    "检测到 {}，{remaining} ms 后为 {} 应用“{}”",
+                    app_ref.process_name, input.record.display_name, label
+                );
+                state.view.candidate_since = state.candidate_iso.clone();
+                continue;
+            }
+            if let Some((failure_key, at)) = &state.last_failure {
+                if failure_key == &key && at.elapsed() < AUTO_FAILURE_RETRY {
+                    let remaining = AUTO_FAILURE_RETRY
+                        .saturating_sub(at.elapsed())
+                        .as_millis()
+                        .max(1);
+                    state.view.state = "error".into();
+                    state.view.message = format!(
+                        "{} 上次应用失败，{} ms 后重试",
+                        input.record.display_name, remaining
+                    );
+                    state.view.candidate_since = state.candidate_iso.clone();
+                    continue;
+                }
+            }
+
+            let outcome: Result<LastSwitch, String> = match &action {
+                DeviceAction::Restore => match service.restore_software_baseline_if_needed(&id) {
+                    Ok(_) => {
+                        let profile = service
+                            .backend
+                            .lock()
+                            .unwrap()
+                            .find(&id)
+                            .and_then(|device| device.snapshot())
+                            .map(|snapshot| snapshot.active_profile)
+                            .unwrap_or(snapshot.active_profile);
+                        let message = format!(
+                            "已为 {} 恢复 {} 的原始板载配置",
+                            app_ref.process_name, input.record.display_name
+                        );
+                        Ok(LastSwitch {
+                            timestamp: now_iso(),
+                            process_name: app_ref.process_name.clone(),
+                            profile,
+                            rule_id: rule_id.clone(),
+                            source: "auto".into(),
+                            success: true,
+                            message,
+                        })
+                    }
+                    Err(err) => Err(err),
+                },
+                DeviceAction::Onboard(slot) => match service.perform_switch(
+                    *slot,
+                    &id,
+                    rule_id.clone(),
+                    Some(app_ref.clone()),
+                    "auto",
+                ) {
+                    Ok(()) => {
+                        let message = format!(
+                            "已为 {} 将 {} 切换到配置 {slot}",
+                            app_ref.process_name, input.record.display_name
+                        );
+                        Ok(LastSwitch {
+                            timestamp: now_iso(),
+                            process_name: app_ref.process_name.clone(),
+                            profile: *slot,
+                            rule_id: rule_id.clone(),
+                            source: "auto".into(),
+                            success: true,
+                            message,
+                        })
+                    }
+                    Err(err) => Err(err),
+                },
+                DeviceAction::Local { profile_id } => match service.apply_local_profile(
+                    &id,
+                    profile_id,
+                    Some(app_ref.clone()),
+                    rule_id.clone(),
+                    "auto",
+                ) {
+                    Ok((workspace_slot, local_name)) => Ok(LastSwitch {
+                        timestamp: now_iso(),
+                        process_name: app_ref.process_name.clone(),
+                        profile: workspace_slot,
+                        rule_id: rule_id.clone(),
+                        source: "auto".into(),
+                        success: true,
+                        message: format!(
+                            "已为 {} 在 {} 上应用本地配置“{}”",
+                            app_ref.process_name, input.record.display_name, local_name
+                        ),
+                    }),
+                    Err(err) => Err(err),
+                },
+            };
+            match outcome {
+                Ok(last) => {
+                    reset_candidate(state);
+                    state.last_failure = None;
+                    state.last_switch = Some(last.clone());
+                    state.view.last_switch = Some(last.clone());
+                    state.view.state = "switched".into();
+                    state.view.message = last.message.clone();
+                    state.view.error = None;
+                    state.view.target = Some(target.clone());
+                    state.view.target_label = label.clone();
+                    state.view.matched_rule_id = rule_id;
+                    state.view.candidate_since = None;
+                    let fresh = {
+                        let backend = service.backend.lock().unwrap();
+                        backend.find(&id).and_then(|device| device.snapshot())
+                    };
+                    if let Some(fresh) = fresh {
+                        state.view.active_profile = fresh.active_profile;
+                        state.view.connected = fresh.connected;
+                    }
+                    state.view.active_local_profile_id = match &action {
+                        DeviceAction::Local { .. } => {
+                            service
+                                .backend
+                                .lock()
+                                .unwrap()
+                                .find(&id)
+                                .and_then(|device| device.software_session.as_ref())
+                                .map(|session| session.profile_id.clone())
+                        }
+                        _ => None,
+                    };
+                }
+                Err(err) => {
+                    state.last_failure = Some((key.clone(), Instant::now()));
+                    let message = format!("{} 自动切换失败：{err}", input.record.display_name);
+                    let should_log = match &state.last_logged_failure {
+                        Some((logged_key, at))
+                            if logged_key == &key && at.elapsed() < Duration::from_secs(15) =>
+                        {
+                            false
+                        }
+                        _ => true,
+                    };
+                    if should_log {
+                        log_event(
+                            &service.store,
+                            "error",
+                            format!("自动切换失败 · {}", input.record.display_name),
+                            message.clone(),
+                            match &target {
+                                TargetSpec::Onboard { slot } => Some(*slot),
+                                _ => None,
+                            },
+                            Some(app_ref.process_name.clone()),
+                            "auto",
+                        );
+                        state.last_logged_failure = Some((key, Instant::now()));
+                    }
+                    state.view.state = "error".into();
+                    state.view.message = message.clone();
+                    state.view.error = Some(message);
+                    state.view.candidate_since = state.candidate_iso.clone();
+                    state.view.target = Some(target);
+                    state.view.target_label = label;
+                    state.view.matched_rule_id = rule_id;
+                    if let Some(device) = service.backend.lock().unwrap().find(&id) {
+                        if let Some(fresh) = device.snapshot() {
+                            state.view.active_profile = fresh.active_profile;
+                            state.view.connected = fresh.connected;
+                        }
+                        state.view.active_local_profile_id = device
+                            .software_session
+                            .as_ref()
+                            .map(|session| session.profile_id.clone());
+                    }
+                }
+            }
+        }
+
+        let selected_id = service.store.selected_device_id();
+        let mut runtime = service.runtime.lock().unwrap();
+        runtime.devices = inputs
+            .iter()
+            .filter_map(|input| states.get(&input.record.id).map(|state| state.view.clone()))
+            .collect();
+        runtime.current_app = app;
+        runtime.demo_mode = settings.demo_mode;
+        mirror_selected(&mut runtime, selected_id.as_deref());
+    }
+}
+
+fn refresh_view_basics(view: &mut DeviceRuntimeView, input: &DeviceInput) {
+    view.device_id = input.record.id.clone();
+    view.display_name = input.record.display_name.clone();
+    view.model_key = input.record.model_key.clone();
+    view.connected = input.snapshot.is_some();
+    view.error = input.error.clone();
+    if let Some(snapshot) = &input.snapshot {
+        view.active_profile = snapshot.active_profile;
+    }
+    view.active_local_profile_id = input
+        .software_profile
+        .as_ref()
+        .map(|(profile_id, _)| profile_id.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::ButtonAction;
+    use crate::store::{DEMO_BEASTX_ID, DEMO_HUAN_ID, DEMO_YING_ID};
+    use std::fs;
+
+    fn wait_until(timeout: Duration, mut predicate: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            if predicate() {
+                return true;
+            }
+            sleep(Duration::from_millis(60));
+        }
+        predicate()
+    }
+
+    fn demo_service(dir: &std::path::Path) -> Arc<HubService> {
+        std::env::set_var("HUAN_HUB_SKIP_AUTOSTART", "1");
+        let service = HubService::open(dir, false).unwrap();
+        service.set_demo_mode(true).unwrap();
+        let mut settings = service.store.settings();
+        settings.debounce_ms = 160;
+        service.update_settings(settings).unwrap();
+        service
+    }
+
+    fn device_state<'a>(live: &'a LiveState, id: &str) -> &'a DeviceRuntimeView {
+        live.runtime
+            .devices
+            .iter()
+            .find(|view| view.device_id == id)
+            .unwrap()
+    }
+
+    fn demo_profile(service: &HubService, id: &str) -> ProfileSettings {
+        service
+            .live_state()
+            .local_profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .unwrap()
+            .settings
+            .clone()
+    }
+
+    #[test]
+    fn demo_mode_seeds_three_models_with_catalog_limits_and_local_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let live = service.live_state();
+        assert_eq!(live.devices.len(), 3);
+        let keys: Vec<&str> = live.devices.iter().map(|d| d.model_key.as_str()).collect();
+        assert_eq!(keys, vec!["huan", "ying", "beast-x"]);
+        assert_eq!(live.selected_device_id.as_deref(), Some(DEMO_HUAN_ID));
+        let beast = live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap();
+        assert_eq!(beast.capabilities.dpi_max, 26_000);
+        assert_eq!(beast.capabilities.lod_values, vec![1.0, 2.0]);
+        assert_eq!(beast.capabilities.polling_rates_wired, vec![125, 250, 500, 1000]);
+        assert_eq!(beast.support_level, "protocol-ready");
+        let ying = live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap();
+        assert_eq!(ying.capabilities.light_device_id, 0);
+        assert_eq!(ying.capabilities.light_effects, vec![1, 2, 4, 5]);
+        assert_eq!(live.scenes.len(), 3);
+        assert!(live.local_profiles.len() >= 4);
+        assert!(live.deep_sanity_check());
+
+        // Selected-device view follows device switching without disturbing other devices.
+        let switched = service.select_device(DEMO_BEASTX_ID).unwrap();
+        assert_eq!(switched.selected_device_id.as_deref(), Some(DEMO_BEASTX_ID));
+        assert_eq!(switched.device.as_ref().unwrap().device_pid, 0xA884);
+        assert!(switched.profile_meta_matches("花•兽 X"));
+        let ying = service.select_device(DEMO_YING_ID).unwrap();
+        assert_eq!(ying.device.as_ref().unwrap().device_pid, 0xA875);
+        service.shutdown();
+    }
+
+    #[test]
+    fn one_foreground_scene_switches_all_devices_to_individual_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        service.start_background();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), Some("工作计划".into()))
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            let huan = live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap();
+            let ying = live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap();
+            let beast = live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap();
+            huan.active_profile == 2
+                && ying.active_profile == 3
+                && beast.active_local_profile_id.as_deref() == Some("local-demo-beastx-office")
+        }));
+        let live = service.live_state();
+        let huan = device_state(&live, DEMO_HUAN_ID);
+        assert_eq!(huan.target, Some(TargetSpec::Onboard { slot: 2 }));
+        assert_eq!(huan.matched_rule_id.as_deref(), Some("demo-work"));
+        assert_eq!(huan.last_switch.as_ref().unwrap().profile, 2);
+
+        let ying = device_state(&live, DEMO_YING_ID);
+        assert_eq!(ying.target, Some(TargetSpec::Onboard { slot: 3 }));
+        assert_eq!(ying.last_switch.as_ref().unwrap().profile, 3);
+
+        let beast = device_state(&live, DEMO_BEASTX_ID);
+        assert_eq!(beast.active_local_profile_id.as_deref(), Some("local-demo-beastx-office"));
+        assert!(beast.message.contains("本地配置“办公低延迟”"));
+        assert!(beast.last_switch.is_some());
+        // Selected device (HUAN) legacy fields mirror its own per-device result.
+        assert_eq!(live.runtime.state, "switched");
+        assert_eq!(live.runtime.target_profile, Some(2));
+        let activities = service.store.activity();
+        assert!(activities.iter().filter(|e| e.kind == "auto-switch" && e.source == "auto").count() >= 3);
+
+        // Switching app: HUAN and YING use board slots; BEAST X changes local profile
+        // without needing another onboard slot. All three converge independently.
+        service
+            .set_demo_foreground(Some("HuanDemo-Game.exe".into()), Some("演示游戏".into()))
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            let huan = live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap();
+            let ying = live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap();
+            let beast = live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap();
+            huan.active_profile == 1
+                && ying.active_profile == 3
+                && beast.active_local_profile_id.as_deref() == Some("local-demo-beastx-aim")
+        }));
+        service.shutdown();
+    }
+
+    #[test]
+    fn manual_override_is_per_device_and_clears_when_foreground_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        service.start_background();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+                && live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile == 3
+                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_local_profile_id.is_some()
+        }));
+        // Manual switch only the selected HUAN device.
+        let manual = service.switch_profile_manual(3, Some(DEMO_HUAN_ID)).unwrap();
+        assert_eq!(manual.device.as_ref().unwrap().active_profile, 3);
+        assert_eq!(device_state(&manual, DEMO_HUAN_ID).state, "manual_hold");
+        assert_eq!(
+            device_state(&manual, DEMO_HUAN_ID).suppressed_process.as_deref(),
+            Some("huandemo-work.exe")
+        );
+        sleep(Duration::from_millis(650));
+        let held = service.live_state();
+        assert_eq!(held.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile, 3);
+        // YING was never suppressed and remains at its rule target.
+        assert_eq!(held.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile, 3);
+        assert_eq!(device_state(&held, DEMO_YING_ID).state, "observing");
+        // YING local profile still active on BEAST X.
+        assert_eq!(
+            held.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_local_profile_id.as_deref(),
+            Some("local-demo-beastx-office")
+        );
+
+        // Changing foreground releases HUAN manual hold and resumes its rule.
+        service
+            .set_demo_foreground(Some("HuanDemo-Music.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 3
+                && device_state(&live, DEMO_HUAN_ID).suppressed_process.is_none()
+                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_local_profile_id.is_none()
+                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_profile == 3
+                && live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_local_profile_id.as_deref() == Some("local-demo-ying-movie")
+        }));
+        service.shutdown();
+    }
+
+    #[test]
+    fn local_profiles_apply_restore_baseline_and_switch_between_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let beast_before = service
+            .live_state()
+            .devices
+            .iter()
+            .find(|d| d.id == DEMO_BEASTX_ID)
+            .unwrap()
+            .active_profile;
+        let local_a = demo_profile(&service, "local-demo-beastx-aim");
+        let local_b = demo_profile(&service, "local-demo-beastx-office");
+        let (slot, _) = service
+            .apply_local_profile(DEMO_BEASTX_ID, "local-demo-beastx-aim", None, None, "manual")
+            .unwrap();
+        assert_eq!(slot, beast_before);
+        let live = service.live_state();
+        let beast = live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap();
+        assert_eq!(beast.active_local_profile_id.as_deref(), Some("local-demo-beastx-aim"));
+        let snapshot_after_a = service.backend.lock().unwrap().find(DEMO_BEASTX_ID).unwrap().snapshot().unwrap();
+        assert_eq!(snapshot_after_a.profiles[(slot - 1) as usize].lighting.color, local_a.lighting.color);
+        assert_eq!(snapshot_after_a.profiles[(slot - 1) as usize].polling_rate, local_a.polling_rate);
+
+        // Second local profile reuses workspace slot without creating another backup.
+        let backups_before = service.store.list_backups().len();
+        service
+            .apply_local_profile(DEMO_BEASTX_ID, "local-demo-beastx-office", None, None, "manual")
+            .unwrap();
+        let snapshot_after_b = service.backend.lock().unwrap().find(DEMO_BEASTX_ID).unwrap().snapshot().unwrap();
+        assert_eq!(snapshot_after_b.profiles[(slot - 1) as usize].polling_rate, local_b.polling_rate);
+        assert_eq!(service.store.list_backups().len(), backups_before);
+
+        // Restoring returns the exact original profile baseline and clears session.
+        assert!(service.restore_software_baseline_if_needed(DEMO_BEASTX_ID).unwrap());
+        let snapshot_restored = service.backend.lock().unwrap().find(DEMO_BEASTX_ID).unwrap().snapshot().unwrap();
+        let original = crate::mock::MockDevice::from_model(catalog::find_by_key("beast-x").unwrap()).snapshot();
+        assert!(snapshot_restored.profiles[(slot - 1) as usize].semantically_equal(&original.profiles[(slot - 1) as usize]));
+        let live = service.live_state();
+        assert_eq!(live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_local_profile_id, None);
+        assert!(service.backend.lock().unwrap().find(DEMO_BEASTX_ID).unwrap().software_session.is_none());
+        service.shutdown();
+    }
+
+    #[test]
+    fn one_device_failure_does_not_block_others_and_retries_after_three_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        {
+            let mut backend = service.backend.lock().unwrap();
+            backend
+                .find_mut(DEMO_BEASTX_ID)
+                .unwrap()
+                .mock
+                .as_mut()
+                .unwrap()
+                .set_fail_next_apply(true);
+        }
+        service.start_background();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), None)
+            .unwrap();
+        // HUAN and YING succeed immediately even though BEAST X's first apply fails.
+        assert!(wait_until(Duration::from_secs(3), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+                && live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile == 3
+                && device_state(&live, DEMO_BEASTX_ID).state == "error"
+        }));
+        let failed = service.live_state();
+        assert!(device_state(&failed, DEMO_BEASTX_ID).message.contains("失败"));
+        assert!(failed.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_local_profile_id.is_some());
+        // Failure is logged for BEAST X only (not for the two successful devices).
+        assert!(service.store.activity().iter().any(|e| e.kind == "error" && e.title.contains("花•兽 X")));
+        // Automatic retry after the 3s backoff succeeds without touching other devices.
+        assert!(wait_until(Duration::from_secs(5), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_local_profile_id.as_deref()
+                == Some("local-demo-beastx-office")
+                && device_state(&live, DEMO_BEASTX_ID).state == "observing"
+        }));
+        let recovered = service.live_state();
+        assert_eq!(recovered.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile, 2);
+        assert_eq!(recovered.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile, 3);
+        service.shutdown();
+    }
+
+    #[test]
+    fn scene_scope_default_resolution_and_validation_work_through_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        // Restrict a new scene to YING only, with model/default fallbacks.
+        let scene = SceneRule {
+            id: "code-scene".into(),
+            process_name: "Code.exe".into(),
+            window_title_contains: "工作区".into(),
+            enabled: true,
+            scope: "devices".into(),
+            device_ids: vec![DEMO_YING_ID.into()],
+            targets: std::collections::BTreeMap::from([(
+                "default".into(),
+                TargetSpec::Onboard { slot: 2 },
+            )]),
+            note: "only ying".into(),
+            created_at: now_iso(),
+        };
+        service.upsert_scene(scene.clone()).unwrap();
+        // Scope only YING: HUAN and BEAST X keep their fallback (also set one for BEAST X).
+        service
+            .set_device_fallback(DEMO_BEASTX_ID, TargetSpec::Onboard { slot: 3 })
+            .unwrap();
+        service.start_background();
+        service
+            .set_demo_foreground(Some("Code.exe".into()), Some("项目 - 工作区 A".into()))
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile == 2
+                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_profile == 3
+        }));
+        let live = service.live_state();
+        let ying = device_state(&live, DEMO_YING_ID);
+        assert_eq!(ying.matched_rule_id.as_deref(), Some("code-scene"));
+        let beast = device_state(&live, DEMO_BEASTX_ID);
+        assert!(beast.matched_rule_id.is_none());
+        assert_eq!(beast.target, Some(TargetSpec::Onboard { slot: 3 }));
+        // HUAN fallback is keep, so its profile stays 1.
+        assert_eq!(live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile, 1);
+
+        // All-device scene with per-device overrides and model/default resolution.
+        let all = SceneRule {
+            id: "browser-scene".into(),
+            process_name: "Browser.exe".into(),
+            window_title_contains: String::new(),
+            enabled: true,
+            scope: "all".into(),
+            device_ids: Vec::new(),
+            targets: std::collections::BTreeMap::from([
+                (format!("device:{DEMO_HUAN_ID}"), TargetSpec::Onboard { slot: 2 }),
+                ("model:ying".into(), TargetSpec::Onboard { slot: 3 }),
+                ("default".into(), TargetSpec::Onboard { slot: 1 }),
+            ]),
+            note: String::new(),
+            created_at: now_iso(),
+        };
+        service.upsert_scene(all).unwrap();
+        service
+            .set_demo_foreground(Some("Browser.exe".into()), Some("首页".into()))
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            let live = service.live_state();
+            live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 2
+                && live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile == 3
+                && live.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_profile == 1
+        }));
+        // Invalid scene references are rejected before reaching the engine.
+        let mut bad = scene;
+        bad.id = "bad".into();
+        bad.targets.clear();
+        bad.targets.insert(
+            format!("device:{DEMO_BEASTX_ID}"),
+            TargetSpec::Local { profile_id: "not-exist".into() },
+        );
+        assert!(service.upsert_scene(bad).is_err());
+        service.shutdown();
+    }
+
+    #[test]
+    fn catalog_limits_are_enforced_on_profile_and_local_profile_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let mut draft = service
+            .live_state()
+            .devices
+            .iter()
+            .find(|d| d.id == DEMO_BEASTX_ID)
+            .map(|_| {
+                service
+                    .backend
+                    .lock()
+                    .unwrap()
+                    .find(DEMO_BEASTX_ID)
+                    .unwrap()
+                    .snapshot()
+                    .unwrap()
+                    .profiles[0]
+                    .clone()
+            })
+            .unwrap();
+        draft.dpi_stage_count = 6;
+        draft.dpi_stages[0].x = 26_500;
+        draft.dpi_stages[0].y = 26_500;
+        draft.independent_xy = false;
+        let err = service
+            .apply_profile(draft.clone(), Some(DEMO_BEASTX_ID))
+            .unwrap_err();
+        assert!(err.contains("26000"));
+        // YING accepts 30000 DPI (different model limit).
+        draft.dpi_stages[0].x = 29_500;
+        draft.dpi_stages[0].y = 29_500;
+        let live = service
+            .apply_profile(draft, Some(DEMO_YING_ID))
+            .unwrap();
+        let ying_profile = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_YING_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .profiles[0]
+            .clone();
+        assert_eq!(ying_profile.dpi_stages[0].x, 29_500);
+        assert_eq!(live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile, 1);
+
+        // Local profile store rejects too-high DPI for BEAST X but accepts for YING.
+        let mut local = service
+            .live_state()
+            .local_profiles
+            .iter()
+            .find(|profile| profile.id == "local-demo-beastx-aim")
+            .unwrap()
+            .clone();
+        local.id = "local-limit-test".into();
+        local.settings.dpi_stages[0].x = 28_000;
+        local.settings.dpi_stages[0].y = 28_000;
+        assert!(service.upsert_local_profile(local.clone()).is_err());
+        local.device_id = DEMO_YING_ID.into();
+        let saved = service.upsert_local_profile(local).unwrap();
+        assert_eq!(saved.device_id, DEMO_YING_ID);
+        // Referenced local profile cannot be deleted.
+        assert!(service.delete_local_profile(DEMO_BEASTX_ID, "local-demo-beastx-aim").is_err());
+        service.delete_local_profile(DEMO_YING_ID, "local-limit-test").unwrap();
+        service.shutdown();
+    }
+
+    #[test]
+    fn export_import_and_backup_restore_work_per_device_in_demo_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let mut draft = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_YING_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .profiles[0]
+            .clone();
+        draft.polling_rate = 2000;
+        draft.lighting.color = "#FF5CB8".into();
+        draft.lighting.validate_and_normalize().unwrap();
+        let after = service.apply_profile(draft, Some(DEMO_YING_ID)).unwrap();
+        assert_eq!(
+            after.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap().active_profile,
+            1
+        );
+        let backups = service.list_backups();
+        assert!(backups.iter().any(|b| b.device_id.as_deref() == Some(DEMO_YING_ID)));
+        let backup_id = backups
+            .iter()
+            .find(|b| b.device_id.as_deref() == Some(DEMO_YING_ID) && b.reason.contains("应用配置前"))
+            .unwrap()
+            .id
+            .clone();
+        let restored = service.restore_backup(&backup_id).unwrap();
+        assert_eq!(restored.devices.len(), 3);
+        let ying_profile = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_YING_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .profiles[0]
+            .clone();
+        assert_eq!(ying_profile.lighting.color, "#00E0C6");
+        let export = service.export_config().unwrap();
+        assert!(export.json.contains("local-demo-beastx-aim"));
+        let scenes = service.import_config_json(&export.json).unwrap();
+        assert_eq!(scenes.len(), 3);
+        service.shutdown();
+    }
+
+    #[test]
+    fn v1_hub_file_is_migrated_on_service_open_and_old_rule_stays_bound_to_huan() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("HUAN_HUB_SKIP_AUTOSTART", "1");
+        let v1 = serde_json::json!({
+            "version": 1,
+            "settings": {
+                "autoSwitchEnabled": true,
+                "debounceMs": 320,
+                "fallbackProfile": 2,
+                "startOnLogin": false,
+                "startMinimized": false,
+                "theme": "light",
+                "demoMode": false,
+                "minimizeToTray": true
+            },
+            "rules": [{
+                "id": "legacy-work",
+                "processName": "Work.exe",
+                "windowTitleContains": "",
+                "profile": 2,
+                "enabled": true,
+                "note": "legacy",
+                "createdAt": now_iso()
+            }],
+            "profileMeta": ProfileMeta::defaults(),
+            "activity": []
+        });
+        fs::write(dir.path().join("hub.json"), serde_json::to_string_pretty(&v1).unwrap()).unwrap();
+        let service = HubService::open(dir.path(), false).unwrap();
+        let boot = service.bootstrap();
+        assert!(boot.migrated_from_v1);
+        assert_eq!(boot.catalog_version, catalog::OFFICIAL_CATALOG_VERSION);
+        assert_eq!(boot.devices.len(), 1);
+        assert_eq!(boot.devices[0].id, DEFAULT_REAL_DEVICE_ID);
+        assert_eq!(boot.scenes.len(), 1);
+        assert_eq!(boot.scenes[0].device_ids, vec![DEFAULT_REAL_DEVICE_ID.to_string()]);
+        assert_eq!(boot.devices[0].fallback, TargetSpec::Onboard { slot: 2 });
+        assert_eq!(boot.settings.debounce_ms, 320);
+        // v1 rules projected for the selected device still expose the old profile.
+        assert_eq!(boot.rules.len(), 1);
+        assert_eq!(boot.rules[0].profile, 2);
+        assert!(boot.backups.is_empty());
+        service.shutdown();
+    }
+
+    #[test]
+    fn phase3_rename_dpi_colors_and_reset_are_backed_up_per_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let renamed = service
+            .rename_profile(Some(DEMO_BEASTX_ID), 1, "精准-自定义".into())
+            .unwrap();
+        assert_eq!(
+            renamed.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().active_profile,
+            1
+        );
+        let snapshot = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_BEASTX_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(snapshot.profiles[0].device_name, "精准-自定义");
+        assert_eq!(snapshot.profiles[1].device_name, "配置 2");
+        assert!(service
+            .list_backups()
+            .iter()
+            .any(|b| b.device_id.as_deref() == Some(DEMO_BEASTX_ID)
+                && b.reason.contains("重命名板载配置")));
+
+        let mut draft = snapshot.profiles[0].clone();
+        draft.debounce_ms = 7;
+        draft.dpi_stage_colors = vec![
+            "#112233".into(), "#445566".into(), "#778899".into(),
+            "#AABBCC".into(), "#DDEEFF".into(), "#123456".into(),
+        ];
+        let applied = service
+            .apply_profile(draft.clone(), Some(DEMO_BEASTX_ID))
+            .unwrap();
+        assert_eq!(applied.devices.iter().find(|d| d.id == DEMO_BEASTX_ID).unwrap().connected, true);
+        let snapshot = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_BEASTX_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(snapshot.profiles[0].dpi_stage_colors, draft.dpi_stage_colors);
+        assert_eq!(snapshot.profiles[0].debounce_ms, 7);
+        assert_eq!(snapshot.profiles[0].device_name, "精准-自定义");
+
+        let reset = service
+            .reset_profile(Some(DEMO_BEASTX_ID), 1)
+            .unwrap();
+        assert!(reset.connected);
+        let snapshot = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_BEASTX_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(snapshot.profiles[0].device_name, "配置 1");
+        assert_eq!(snapshot.profiles[0].debounce_ms, 4);
+        assert_eq!(snapshot.profiles[0].dpi_stage_count, 2);
+        assert_eq!(snapshot.profiles[0].dpi_stage_colors[0], "#FF0000");
+        assert_eq!(snapshot.profiles[1].device_name, "配置 2");
+        assert!(service
+            .list_backups()
+            .iter()
+            .any(|b| b.reason.contains("恢复板载配置默认值")));
+        assert!(service
+            .rename_profile(Some(DEMO_BEASTX_ID), 1, "bad\nname".into())
+            .is_err());
+        assert!(service.reset_profile(Some(DEMO_BEASTX_ID), 4).is_err());
+        service.shutdown();
+    }
+
+    #[test]
+    fn phase3_button_mapping_is_validated_backed_up_and_reset_with_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let snapshot = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_BEASTX_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(snapshot.profiles[0].buttons.len(), 5);
+        let mut draft = snapshot.profiles[0].clone();
+        draft.buttons[3].action = ButtonAction::Keyboard { modifiers: 1, key: 0x06 };
+        service.apply_profile(draft.clone(), Some(DEMO_BEASTX_ID)).unwrap();
+        let snapshot = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_BEASTX_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(snapshot.profiles[0].buttons, draft.buttons);
+        assert!(service
+            .list_backups()
+            .iter()
+            .any(|b| b.device_id.as_deref() == Some(DEMO_BEASTX_ID)
+                && b.reason.contains("应用配置前自动备份")));
+
+        let mut unsafe_draft = draft.clone();
+        unsafe_draft.buttons[0].action = ButtonAction::MouseButton { code: 2 };
+        assert!(service
+            .apply_profile(unsafe_draft, Some(DEMO_BEASTX_ID))
+            .unwrap_err()
+            .contains("左键"));
+        let after_failed = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_BEASTX_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(after_failed.profiles[0].buttons, draft.buttons);
+
+        service.reset_profile(Some(DEMO_BEASTX_ID), 1).unwrap();
+        let after_reset = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_BEASTX_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(after_reset.profiles[0].buttons, crate::models::default_button_mappings());
+        service.shutdown();
+    }
+
+    #[test]
+    fn phase3_macro_write_delete_and_backup_restore_work_in_demo_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let steps_a = vec![
+            MacroStep::KeyDown { key: 0x06 },
+            MacroStep::Delay { ms: 80 },
+            MacroStep::KeyUp { key: 0x06 },
+        ];
+        let slots = service
+            .write_macro(Some(DEMO_HUAN_ID), 4, "测试宏A".into(), steps_a.clone())
+            .unwrap();
+        assert_eq!(slots[3].name, "测试宏A");
+        assert_eq!(slots[3].steps, steps_a);
+        assert_eq!(slots[3].size, encode_macro_steps(&steps_a).unwrap().len() as u32);
+        assert!(slots[3].editable);
+
+        let steps_b = vec![MacroStep::KeyDown { key: 0x04 }, MacroStep::KeyUp { key: 0x04 }];
+        service.write_macro(Some(DEMO_HUAN_ID), 4, "测试宏B".into(), steps_b.clone()).unwrap();
+        let slots = service.delete_macro(Some(DEMO_HUAN_ID), 4).unwrap();
+        assert_eq!(slots[3].size, 0);
+        assert!(slots[3].steps.is_empty());
+        assert!(service.write_macro(Some(DEMO_HUAN_ID), 5, "x".into(), steps_b.clone()).is_err());
+        assert!(service.write_macro(Some(DEMO_HUAN_ID), 4, "".into(), steps_b.clone()).is_err());
+        assert!(service.write_macro(Some(DEMO_HUAN_ID), 4, "空宏".into(), vec![]).is_err());
+
+        let macro_backups: Vec<_> = service
+            .list_backups()
+            .into_iter()
+            .filter(|backup| backup.reason.contains("宏"))
+            .collect();
+        assert!(macro_backups.len() >= 3);
+        let backup_a_to_b = macro_backups
+            .iter()
+            .find_map(|info| {
+                service
+                    .store
+                    .read_backup(&info.id)
+                    .ok()
+                    .filter(|file| file.macro_backup.as_ref().is_some_and(|m| m.name == "测试宏A"))
+                    .map(|_| info.id.clone())
+            })
+            .unwrap();
+        service.restore_backup(&backup_a_to_b).unwrap();
+        let restored = service.read_macros(Some(DEMO_HUAN_ID)).unwrap();
+        assert_eq!(restored[3].name, "测试宏A");
+        assert_eq!(restored[3].steps, steps_a);
+
+        let empty_backup = macro_backups
+            .iter()
+            .find_map(|info| {
+                service
+                    .store
+                    .read_backup(&info.id)
+                    .ok()
+                    .filter(|file| file.macro_backup.as_ref().is_some_and(|m| m.payload.is_empty()))
+                    .map(|_| info.id.clone())
+            })
+            .unwrap();
+        service.restore_backup(&empty_backup).unwrap();
+        let cleared = service.read_macros(Some(DEMO_HUAN_ID)).unwrap();
+        assert_eq!(cleared[3].size, 0);
+        assert!(cleared[3].name.is_empty());
+        service.shutdown();
+    }
+
+    #[test]
+    fn official_hub_launcher_validates_path_and_only_spawns_configured_executable() {
+        let mut settings = AppSettings::default();
+        settings.official_hub_path = Some("HUAN-HUB.exe".into());
+        assert!(settings.validate().unwrap_err().contains("绝对"));
+        settings.official_hub_path = Some(r"D:\Tools\HUAN-HUB\readme.txt".into());
+        assert!(settings.validate().unwrap_err().contains(".exe"));
+        settings.official_hub_path = Some("   ".into());
+        settings.validate().unwrap();
+        assert!(settings.official_hub_path.is_none());
+        settings.official_hub_path = Some(r"D:\Tools\HUAN-HUB\HUAN-HUB.exe".into());
+        settings.validate().unwrap();
+        assert_eq!(settings.official_hub_path.as_deref(), Some(r"D:\Tools\HUAN-HUB\HUAN-HUB.exe"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        assert!(service.launch_official_hub(None).is_err());
+        let missing = dir.path().join("missing-official-hub.exe");
+        assert!(service.launch_official_hub(Some(missing.to_string_lossy().into_owned())).unwrap_err().contains("找不到"));
+        let fixture = dir.path().join("official-hub-fixture.exe");
+        std::fs::copy(r"C:\Windows\System32\where.exe", &fixture).unwrap();
+        let message = service.launch_official_hub(Some(fixture.to_string_lossy().into_owned())).unwrap();
+        assert!(message.contains("已启动官方 HUB"));
+        assert!(service
+            .live_state()
+            .activity
+            .iter()
+            .any(|event| event.title.contains("已启动官方 HUB")));
+        service.shutdown();
+    }
+
+    #[test]
+    fn receiver_state_is_capability_gated_and_toggle_logged_in_demo_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let initial = service.read_receiver_state(Some(DEMO_HUAN_ID)).unwrap();
+        assert!(initial.supported);
+        assert_eq!(initial.connection, "demo");
+        assert_eq!(initial.lcd_enabled, Some(true));
+        assert_eq!(initial.mic_enabled, Some(true));
+        let lcd_off = service.set_receiver_state(Some(DEMO_HUAN_ID), "lcd", false).unwrap();
+        assert_eq!(lcd_off.lcd_enabled, Some(false));
+        assert_eq!(lcd_off.mic_enabled, Some(true));
+        let mic_off = service.set_receiver_state(Some(DEMO_HUAN_ID), "mic", false).unwrap();
+        assert_eq!(mic_off.mic_enabled, Some(false));
+        assert!(service.set_receiver_state(Some(DEMO_HUAN_ID), "unknown", true).is_err());
+        let ying = service.read_receiver_state(Some(DEMO_YING_ID)).unwrap();
+        assert!(!ying.supported);
+        assert!(service.set_receiver_state(Some(DEMO_YING_ID), "lcd", true).is_err());
+        assert!(service.read_receiver_images(Some(DEMO_HUAN_ID)).unwrap().is_empty());
+        assert!(service.read_receiver_images(Some(DEMO_YING_ID)).unwrap().is_empty());
+        assert!(service.export_receiver_images(Some(DEMO_HUAN_ID)).unwrap().is_empty());
+        service.set_receiver_state(Some(DEMO_HUAN_ID), "lcd", true).unwrap();
+        service.set_receiver_state(Some(DEMO_HUAN_ID), "mic", true).unwrap();
+        assert!(service
+            .live_state()
+            .activity
+            .iter()
+            .any(|event| event.title.contains("接收器 LCD 状态") || event.title.contains("接收器麦克风状态")));
+        service.shutdown();
+    }
+
+    #[test]
+    fn lighting_effect_codes_follow_each_models_official_capability_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        let ying_snapshot = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_YING_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        let mut wave = ying_snapshot.profiles[0].clone();
+        wave.lighting.mode = 2;
+        wave.lighting.speed = 3;
+        service.apply_profile(wave.clone(), Some(DEMO_YING_ID)).unwrap();
+        let updated = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_YING_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert_eq!(updated.profiles[0].lighting.mode, 2);
+        assert_eq!(updated.profiles[0].lighting.speed, 3);
+        assert_eq!(updated.profiles[0].lighting.raw_effect[0], 2);
+
+        let huan = service
+            .backend
+            .lock()
+            .unwrap()
+            .find(DEMO_HUAN_ID)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        let mut unsupported = huan.profiles[0].clone();
+        unsupported.lighting.mode = 1;
+        let error = service
+            .apply_profile(unsupported, Some(DEMO_HUAN_ID))
+            .unwrap_err();
+        assert!(error.contains("不支持灯效模式"), "{error}");
+        let mut battery_mode = wave.clone();
+        battery_mode.lighting.mode = 6;
+        assert!(service
+            .apply_profile(battery_mode, Some(DEMO_YING_ID))
+            .unwrap_err()
+            .contains("不支持灯效模式"));
+        service.shutdown();
+    }
+
+    trait SanityExt {
+        fn deep_sanity_check(&self) -> bool;
+        fn profile_meta_matches(&self, name: &str) -> bool;
+    }
+    impl SanityExt for LiveState {
+        fn deep_sanity_check(&self) -> bool {
+            self.runtime.devices.len() == self.devices.len()
+                && self.runtime.devices.iter().all(|view| {
+                    self.devices.iter().any(|d| d.id == view.device_id)
+                })
+        }
+        fn profile_meta_matches(&self, name: &str) -> bool {
+            self.devices
+                .iter()
+                .find(|d| d.id == self.selected_device_id.as_deref().unwrap_or(""))
+                .map(|d| d.display_name.contains(name))
+                .unwrap_or(false)
+        }
+    }
+}

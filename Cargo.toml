@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/huan-core", "src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "0.15.0"
+edition = "2021"
+license = "MIT"
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

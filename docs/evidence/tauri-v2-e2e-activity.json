@@ -1,0 +1,42 @@
+[
+    {
+        "id":  "evt-18f2f8ee53db9908",
+        "timestamp":  "2026-12-20T13:21:43.7670554Z",
+        "kind":  "auto-switch",
+        "title":  "自动切换 · 万灵幻 HUAN 8K → 配置 1",
+        "detail":  "HuanAutoTarget.exe 命中场景 e2e-v2-target（HUAN Auto Switch Test Target）",
+        "profile":  1,
+        "process":  "HuanAutoTarget.exe",
+        "source":  "auto"
+    },
+    {
+        "id":  "evt-18f2f8ed278a1f38",
+        "timestamp":  "2026-12-20T13:21:38.7285544Z",
+        "kind":  "device",
+        "title":  "已连接万灵幻 HUAN 8K",
+        "detail":  "2.4GHz · 8K 接收器 · 固件 0.1.1.4 · 当前配置 2",
+        "profile":  2,
+        "process":  null,
+        "source":  "system"
+    },
+    {
+        "id":  "evt-18f2f8eadefbf34c",
+        "timestamp":  "2026-12-20T13:21:28.9213401Z",
+        "kind":  "auto-switch",
+        "title":  "自动切换 · 万灵幻 HUAN 8K → 配置 2",
+        "detail":  "HuanAutoTarget.exe 命中场景 e2e-v2-target（HUAN Auto Switch Test Target）",
+        "profile":  2,
+        "process":  "HuanAutoTarget.exe",
+        "source":  "auto"
+    },
+    {
+        "id":  "evt-18f2f8e9b8a78090",
+        "timestamp":  "2026-12-20T13:21:23.9833172Z",
+        "kind":  "device",
+        "title":  "已连接万灵幻 HUAN 8K",
+        "detail":  "2.4GHz · 8K 接收器 · 固件 0.1.1.4 · 当前配置 1",
+        "profile":  1,
+        "process":  null,
+        "source":  "system"
+    }
+]
