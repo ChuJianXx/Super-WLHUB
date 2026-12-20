@@ -659,10 +659,11 @@ export function DevicePage({
             </div>
           </section>
 
-          <div className="ud-receiver-slot">
-            <ReceiverControls live={live} />
-          </div>
         </div>
+      </div>
+
+      <div className="ud-receiver-slot">
+        <ReceiverControls live={live} />
       </div>
 
       <ProfileMetaDialog

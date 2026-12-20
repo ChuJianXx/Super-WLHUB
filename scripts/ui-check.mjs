@@ -56,6 +56,7 @@ async function waitFor(predicate, attempts = 20, interval = 140) {
 const runtimeCard = (name) => page.locator(".v2-runtime-card", { hasText: name });
 const switchPill = (name) => page.locator(".device-switch-pill", { hasText: name });
 
+await page.addInitScript(() => { window.__WLHUB_PREVIEW_DELAY__ = 400; });
 await page.goto(BASE, { waitUntil: "networkidle" });
 await page.waitForSelector(".app-shell", { timeout: 12000 });
 await page.waitForTimeout(750);
@@ -70,11 +71,37 @@ await step("device-initial", async () => {
 });
 
 await step("final-user-layout", async () => {
+  const sourceHash = async (file) => createHash("sha256").update(await readFile(file)).digest("hex");
   check("窗口与界面使用 Super WLHUB 品牌", (await page.locator(".titlebar-brand").innerText()).includes("Super WLHUB") && (await page.locator(".app-header .super-brandmark").innerText()).replace(/\s+/g, " ").includes("Super WLHUB"));
   const deviceText = await page.locator(".page-device").innerText();
   check("我的设备不再展示最近动态和本地保障营销模块", !deviceText.includes("最近动态") && !deviceText.includes("本地保障") && (await page.locator(".page-device .backup-item").count()) === 0);
   check("鼠标大图没有叠加三档配置选项", (await page.locator(".device-visual .dock-slot, .device-visual .quick-profile-card").count()) === 0);
-  const sourceHash = async (file) => createHash("sha256").update(await readFile(file)).digest("hex");
+  const presetManifest = JSON.parse(await readFile("public/receiver-presets/SOURCES.json", "utf8"));
+  let presetHashesOk = presetManifest.presetCount === 25 && presetManifest.assets.length === 25;
+  for (const asset of presetManifest.assets) {
+    if ((await sourceHash(`public/${asset.publicPath}`)) !== asset.sha256) presetHashesOk = false;
+  }
+  check("万灵官方接收器预设25款原图与清单哈希一致", presetHashesOk);
+  check("接收器卡片初始即显示当前图片与官方预设图库", (await page.locator(".receiver-user-card").count()) === 1 && (await page.locator(".receiver-current-thumb:not(.is-loading)").count()) === 2 && (await page.locator(".receiver-preset").count()) === 25);
+  await page.locator(".receiver-user-card").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(250);
+  const allPresetImagesLoaded = await page.locator(".receiver-preset img").evaluateAll((nodes) => nodes.every((node) => node.complete && node.naturalWidth > 0));
+  check("官方预设缩略图均可实际解码显示", allPresetImagesLoaded);
+  const quickBoxes = () => page.locator(".quick-profile-card").evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return [Math.round(r.x * 10) / 10, Math.round(r.y * 10) / 10, Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10]; }));
+  const boxesLoaded = await quickBoxes();
+  await page.locator(".receiver-refresh").click();
+  const loadingStable = await waitFor(async () => (await page.locator(".receiver-current-thumb.is-loading").count()) === 2, 12, 20);
+  const boxesDuringRead = await quickBoxes();
+  check("读取真实图片期间接收器以同尺寸骨架占位且不消失", loadingStable && (await page.locator(".receiver-user-card").count()) === 1 && (await page.locator(".receiver-preset").count()) === 25 && JSON.stringify(boxesLoaded) === JSON.stringify(boxesDuringRead), JSON.stringify({ boxesLoaded, boxesDuringRead }));
+  await waitFor(async () => (await page.locator(".receiver-current-thumb:not(.is-loading) img").count()) === 2, 35, 60);
+  const boxesAfterRead = await quickBoxes();
+  check("异步图片返回后三档配置框保持原尺寸不再突然变大", JSON.stringify(boxesLoaded) === JSON.stringify(boxesAfterRead), JSON.stringify({ boxesLoaded, boxesAfterRead }));
+  await page.locator('.receiver-preset[aria-label="预览官方预设 WL18"]').click();
+  await page.waitForTimeout(120);
+  check("点击官方预设可放大预览且标明WL18", (await page.locator(".receiver-preview-stage img").getAttribute("src")).includes("/receiver-presets/WL18.gif") && (await page.locator(".receiver-preview-caption").innerText()).includes("官方预设 · WL18") && (await page.locator('.receiver-preset[aria-label="预览官方预设 WL18"]').getAttribute("aria-pressed")) === "true");
+  await page.locator(".receiver-current-thumb").first().click();
+  await page.waitForTimeout(100);
+  check("可返回查看设备当前主图片", (await page.locator(".receiver-preview-caption").innerText()).includes("当前图片 · 360×360") && (await page.locator(".receiver-preview-stage img").getAttribute("src")).includes("WL24.png"));
   const officialBlack = await sourceHash("public/models/wlx-huan/3.png");
   check("HUAN 曜黑使用官方 WLX_HUAN 渲染而非花兽图片", officialBlack === "dbc120b666de7b1851d7eaceb8e512cf474facd0575d060c5e7fe3b446cc849e" && (await sourceHash("public/brand/huan-black.png")) === officialBlack);
   const artworkManifest = JSON.parse(await readFile("public/models/SOURCES.json", "utf8"));
@@ -285,7 +312,11 @@ await step("scene-dialog-matrix", async () => {
   check("场景弹窗标题正确", (await dialog.innerText()).includes("新增应用场景"));
   check("场景弹窗展示运行应用", (await dialog.locator(".app-pick").count()) >= 3, String(await dialog.locator(".app-pick").count()));
   check("场景弹窗列出三台设备目标行", (await dialog.locator(".scene-target-row").count()) === 3);
-  await dialog.locator('input[placeholder^="例如 VALORANT"]').fill("HuanDemo-Browser.exe");
+  const processField = dialog.locator('input[placeholder^="例如 VALORANT"]');
+  await processField.fill("HuanDemo-Browser.exe");
+  const processInner = await processField.evaluate((node) => { const s = getComputedStyle(node); return { border: s.borderTopWidth, shadow: s.boxShadow, background: s.backgroundColor, radius: s.borderTopLeftRadius }; });
+  const processOuter = await dialog.locator(".rule-form .input-with-icon").evaluate((node) => { const s = getComputedStyle(node); return { border: s.borderTopWidth, shadow: s.boxShadow }; });
+  check("自动切换场景输入框只绘制一层边框和焦点环", processInner.border === "0px" && processInner.shadow === "none" && processInner.background === "rgba(0, 0, 0, 0)" && processOuter.border === "1px" && processOuter.shadow !== "none", JSON.stringify({ processInner, processOuter }));
   await dialog.locator('input[placeholder^="同一程序按项目"]').fill("项目A");
   await dialog.locator('input[placeholder^="例如：修图时"]').fill("Playwright 多设备场景");
   await dialog.locator('select[aria-label="幻 HUAN 8K 的目标配置"]').selectOption("onboard:2");

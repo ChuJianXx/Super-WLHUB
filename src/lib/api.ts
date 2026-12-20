@@ -14,6 +14,7 @@ import type {
   ProfileSettings,
   ReceiverState,
   ReceiverImageInfo,
+  ReceiverImagePreview,
   ReceiverImageExport,
   ReceiverImageWriteResult,
   SceneRule,
@@ -63,6 +64,7 @@ export const api = {
   setReceiverState: (kind: "lcd" | "mic", enabled: boolean, deviceId?: string | null) =>
     call<ReceiverState>("cmd_set_receiver_state", { deviceId: deviceId ?? null, kind, enabled }),
   readReceiverImages: (deviceId?: string | null) => call<ReceiverImageInfo[]>("cmd_read_receiver_images", { deviceId: deviceId ?? null }),
+  readReceiverImagePreviews: (deviceId?: string | null) => call<ReceiverImagePreview[]>("cmd_read_receiver_image_previews", { deviceId: deviceId ?? null }),
   exportReceiverImages: (deviceId?: string | null) => call<ReceiverImageExport[]>("cmd_export_receiver_images", { deviceId: deviceId ?? null }),
   replaceReceiverMainImage: (png: number[], deviceId?: string | null) => call<ReceiverImageWriteResult>("cmd_replace_receiver_main_image", { deviceId: deviceId ?? null, png }),
   pairHuanReceiver: (deviceId?: string | null) => call<string>("cmd_pair_huan_receiver", { deviceId: deviceId ?? null }),

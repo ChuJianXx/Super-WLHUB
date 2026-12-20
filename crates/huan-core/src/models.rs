@@ -224,6 +224,18 @@ pub struct ReceiverImageInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ReceiverImagePreview {
+    pub index: u8,
+    pub size: u32,
+    pub width: u16,
+    pub height: u16,
+    pub kind: u8,
+    pub mime: String,
+    pub data_url: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ReceiverImageExport {
     pub index: u8,
     pub size: u32,

@@ -8,11 +8,11 @@ use crate::models::{
     AutoRuntime, BackupFile, BackupInfo,
     BootstrapState, DeviceInfo, DeviceRecord, DeviceRuntimeView, DeviceSnapshot, ExportResult,
     ForegroundApp, LastSwitch, LiveState, LocalProfile, MacroSlot, MacroStep, ProfileMeta,
-    ProfileSettings, ReceiverImageExport, ReceiverImageInfo, ReceiverImageWriteResult, ReceiverState, SceneRule, SoftwareSession, TargetSpec, AUTO_RUNTIME_IDLE_MESSAGE,
+    ProfileSettings, ReceiverImageExport, ReceiverImageInfo, ReceiverImagePreview, ReceiverImageWriteResult, ReceiverState, SceneRule, SoftwareSession, TargetSpec, AUTO_RUNTIME_IDLE_MESSAGE,
     MACRO_SLOT_COUNT, MAX_MACRO_PAYLOAD,
 };
 use crate::rules;
-use crate::receiver_image::{encode_type1_png, png_to_type1_rgb565};
+use crate::receiver_image::{base64_encode, encode_type1_png, png_to_type1_rgb565};
 use crate::store::{Store, DEFAULT_REAL_DEVICE_ID};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -2560,6 +2560,54 @@ impl HubService {
         let _hid_guard = self.hid_lock.lock().unwrap();
         let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
         link.read_receiver_images().map_err(|err| format!("读取接收器图片信息失败：{err}"))
+    }
+
+    /// Read the images currently stored in the receiver and return local,
+    /// read-only browser previews. RGB565 main images are decoded to PNG;
+    /// receiver-supplied GIF/PNG/JPEG animation payloads are passed through.
+    /// The HID transport is read-only and no image is modified or uploaded.
+    pub fn read_receiver_image_previews(&self, device_id: Option<&str>) -> Result<Vec<ReceiverImagePreview>, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key)
+            .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state || record.demo {
+            return Ok(Vec::new());
+        }
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let metas = link.read_receiver_images().map_err(|err| format!("读取接收器图片清单失败：{err}"))?;
+        let mut previews = Vec::new();
+        for meta in metas {
+            let (actual, payload) = link.read_receiver_image(meta.index)
+                .map_err(|err| format!("读取接收器图片 {} 失败：{err}", meta.index))?;
+            if payload.len() != actual.size as usize {
+                return Err(format!("图片 {} 长度不一致：期望 {}，实际 {}", actual.index, actual.size, payload.len()));
+            }
+            let (mime, bytes) = if actual.kind == 1
+                && payload.len() == actual.width as usize * actual.height as usize * 2
+            {
+                ("image/png", encode_type1_png(&payload, actual.width, actual.height)?)
+            } else if payload.starts_with(b"GIF87a") || payload.starts_with(b"GIF89a") {
+                ("image/gif", payload)
+            } else if payload.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+                ("image/png", payload)
+            } else if payload.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                ("image/jpeg", payload)
+            } else {
+                continue;
+            };
+            previews.push(ReceiverImagePreview {
+                index: actual.index,
+                size: actual.size,
+                width: actual.width,
+                height: actual.height,
+                kind: actual.kind,
+                mime: mime.into(),
+                data_url: format!("data:{mime};base64,{}", base64_encode(&bytes)),
+            });
+        }
+        Ok(previews)
     }
 
     /// Export raw bytes of all stored receiver LCD images into a local backup

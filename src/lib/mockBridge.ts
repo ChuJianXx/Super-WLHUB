@@ -20,6 +20,7 @@ import type {
   ProfileSettings,
   ReceiverState,
   ReceiverImageInfo,
+  ReceiverImagePreview,
   ReceiverImageExport,
   ReceiverImageWriteResult,
   SceneRule,
@@ -700,7 +701,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.23.1-mock",
+    appVersion: "0.23.2-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1057,7 +1058,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.23.1-mock",
+      appVersion: "0.23.2-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],
@@ -1100,7 +1101,7 @@ function importConfig(json: string): SceneRule[] {
   return clone(state.scenes);
 }
 
-function handleCommand(cmd: string, args: Record<string, any>): unknown {
+async function handleCommand(cmd: string, args: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "cmd_bootstrap":
       return bootstrap();
@@ -1265,6 +1266,18 @@ function handleCommand(cmd: string, args: Record<string, any>): unknown {
         { index: 1, size: 259200, width: 360, height: 360, kind: 1 },
         { index: 2, size: 76872, width: 224, height: 224, kind: 4 },
       ] satisfies ReceiverImageInfo[];
+    }
+    case "cmd_read_receiver_image_previews": {
+      const dev = deviceById(args.deviceId);
+      if (!capsFor(dev.modelKey).receiverState) return [] satisfies ReceiverImagePreview[];
+      const testWindow = globalThis as typeof globalThis & { __WLHUB_PREVIEW_DELAY__?: number };
+      if (Number(testWindow.__WLHUB_PREVIEW_DELAY__) > 0) {
+        await new Promise((resolve) => setTimeout(resolve, Number(testWindow.__WLHUB_PREVIEW_DELAY__)));
+      }
+      return [
+        { index: 1, size: 259200, width: 360, height: 360, kind: 1, mime: "image/png", dataUrl: "/receiver-presets/WL24.png" },
+        { index: 2, size: 76872, width: 224, height: 224, kind: 4, mime: "image/gif", dataUrl: "/receiver-presets/WL18.gif" },
+      ] satisfies ReceiverImagePreview[];
     }
     case "cmd_export_receiver_images": {
       const dev = deviceById(args.deviceId);
@@ -1445,7 +1458,7 @@ function handleCommand(cmd: string, args: Record<string, any>): unknown {
 export async function mockInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   // Keep API async and give React a tick between rapid state transitions.
   await Promise.resolve();
-  return handleCommand(cmd, args ?? {}) as T;
+  return await handleCommand(cmd, args ?? {}) as T;
 }
 
 // Export for unit-style diagnostics in browser devtools without affecting runtime.

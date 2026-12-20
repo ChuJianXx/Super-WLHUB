@@ -241,6 +241,16 @@ export interface ReceiverImageInfo {
   kind: number;
 }
 
+export interface ReceiverImagePreview {
+  index: number;
+  size: number;
+  width: number;
+  height: number;
+  kind: number;
+  mime: string;
+  dataUrl: string;
+}
+
 export interface ReceiverImageExport extends ReceiverImageInfo {
   path: string;
   pngPath: string | null;

@@ -28,6 +28,23 @@ pub fn encode_type1_png(payload: &[u8], width: u16, height: u16) -> Result<Vec<u
     Ok(out)
 }
 
+/// Small dependency-free encoder for local read-only preview data URLs.
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0] as u32;
+        let b = chunk.get(1).copied().unwrap_or(0) as u32;
+        let c = chunk.get(2).copied().unwrap_or(0) as u32;
+        let value = (a << 16) | (b << 8) | c;
+        out.push(TABLE[((value >> 18) & 63) as usize] as char);
+        out.push(TABLE[((value >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((value >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(value & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
 /// Official `getImageDataTo2DArray(0,width,height,type,data)` packet layout.
 /// Each packet is the 64-byte feature payload (without the leading report ID).
 pub fn build_type1_program_packets(width: u16, height: u16, kind: u8, data: &[u8]) -> Result<Vec<[u8; 64]>, String> {
@@ -111,6 +128,15 @@ mod tests {
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
         assert!(encode_type1_png(&payload, 3, 2).is_err());
         assert!(encode_type1_png(&payload, 0, 2).is_err());
+    }
+
+    #[test]
+    fn preview_base64_matches_standard_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
     }
 
     #[test]

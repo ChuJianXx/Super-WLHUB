@@ -7,6 +7,9 @@ const page = await browser.newPage({ viewport:{width:1792,height:966}, deviceSca
 const errors=[]; page.on("pageerror",e=>errors.push(e.message)); page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
 await page.goto("http://127.0.0.1:1420",{waitUntil:"networkidle"}); await page.waitForTimeout(500);
 await page.screenshot({path:path.join(out,"final-device.png")});
+await page.locator(".receiver-user-card").scrollIntoViewIfNeeded();
+await page.waitForTimeout(900);
+await page.screenshot({path:path.join(out,"final-receiver.png")});
 for (const [label,name,full] of [["自动切换","final-auto",true],["配置","final-profiles",true],["设置","final-settings",true],["活动","final-activity",false]]) {
   await page.locator(".main-nav .nav-item",{hasText:label}).click(); await page.waitForTimeout(650);
   await page.screenshot({path:path.join(out,name+".png"),fullPage:full});

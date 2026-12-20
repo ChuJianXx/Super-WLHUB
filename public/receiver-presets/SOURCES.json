@@ -1,0 +1,158 @@
+{
+    "source":  "Official WLHUAN Desktop HUB 1.0.43 receiver preset gallery",
+    "pixelsUnmodified":  true,
+    "presetCount":  25,
+    "totalBytes":  2885228,
+    "assets":  [
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL1.gif",
+                       "publicPath":  "receiver-presets/WL1.gif",
+                       "bytes":  63222,
+                       "sha256":  "d72a9c42aa766dc12cab3d06f67b5e734fcb285a066e2e542bb083cc3fc4bbc9"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL10.gif",
+                       "publicPath":  "receiver-presets/WL10.gif",
+                       "bytes":  26049,
+                       "sha256":  "5bdc8217a5c526cc657690b985f905f5e882c4db4ae3ff712a020cf0ff290bf5"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL11.gif",
+                       "publicPath":  "receiver-presets/WL11.gif",
+                       "bytes":  34098,
+                       "sha256":  "a4fc101321a70a3214aa0000a9fc9e83ac758edcf81ff0f91aabade7e11787a8"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL12.gif",
+                       "publicPath":  "receiver-presets/WL12.gif",
+                       "bytes":  27460,
+                       "sha256":  "5a86c6d34b4fb8d33554f879cafebfed3ebaa614a42b72f44d527ffb6487aaea"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL13.gif",
+                       "publicPath":  "receiver-presets/WL13.gif",
+                       "bytes":  61017,
+                       "sha256":  "9640df0ee935a1ec6b94e763eebaa930aef7939e2a310736a470a42a70bcf321"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL14.gif",
+                       "publicPath":  "receiver-presets/WL14.gif",
+                       "bytes":  115560,
+                       "sha256":  "dda9aec0cd9be25fe4b349fc612321a33691982200a461495e50146723b147ae"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL15.gif",
+                       "publicPath":  "receiver-presets/WL15.gif",
+                       "bytes":  18126,
+                       "sha256":  "d636db9cb7b8bd71aa7acd4e8351c673be878a782dd452c4d5c291c08b71b0be"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL16.gif",
+                       "publicPath":  "receiver-presets/WL16.gif",
+                       "bytes":  10805,
+                       "sha256":  "4a245036e40c1fb9a8018a5ab6b1ce1f0f9c515f4fb23513b00307c46bbd26fc"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL17.gif",
+                       "publicPath":  "receiver-presets/WL17.gif",
+                       "bytes":  215545,
+                       "sha256":  "5edf9cdb804ff57143168714a00f2826ac18b2b6c5d2bada3bb0366893efb9a0"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL18.gif",
+                       "publicPath":  "receiver-presets/WL18.gif",
+                       "bytes":  197250,
+                       "sha256":  "12e844f784b29b6b19ef8299c17e4414c07ddbbf79e63a18e70bdadc98c6b130"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL19.gif",
+                       "publicPath":  "receiver-presets/WL19.gif",
+                       "bytes":  284826,
+                       "sha256":  "31f2c1bf40cd561ad440aa04d6048a13dae429e2f4c69967db93edef940bfd13"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL2.gif",
+                       "publicPath":  "receiver-presets/WL2.gif",
+                       "bytes":  125802,
+                       "sha256":  "d21ae49499b9d6fa08e9d95c9f4ca423f2bc38dfbb9c45ea094d5431c2e279b1"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL20.gif",
+                       "publicPath":  "receiver-presets/WL20.gif",
+                       "bytes":  271895,
+                       "sha256":  "a555f08d67f410af8d740a28667938f9047d25ef1ad8469ee3dc8e85fa24e959"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL21.gif",
+                       "publicPath":  "receiver-presets/WL21.gif",
+                       "bytes":  479657,
+                       "sha256":  "7e9ed724fa88811568667f00d3fa7e46a6016e3b3edcc90e79dbac14b5df429f"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL22.gif",
+                       "publicPath":  "receiver-presets/WL22.gif",
+                       "bytes":  98246,
+                       "sha256":  "a1d24f7236c5979f0bafd2b9112b35c3f6bf8cdab5606637c7500ec6f0436456"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL23.gif",
+                       "publicPath":  "receiver-presets/WL23.gif",
+                       "bytes":  219920,
+                       "sha256":  "844ae6ddf4e8f009662086f1ae78dc43596c6c891ab59c261179b6b56ff1d88b"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL24.png",
+                       "publicPath":  "receiver-presets/WL24.png",
+                       "bytes":  44381,
+                       "sha256":  "461f6974c55da49ca3986d8728c2b5666d77a4ca643da513d8e9d5f231d9c0ac"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL25.png",
+                       "publicPath":  "receiver-presets/WL25.png",
+                       "bytes":  41002,
+                       "sha256":  "553b9c47246e01e8fa2cfc2674b3d13ef82297c0d73ba95e9322cdbe1be5c0b9"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL3.gif",
+                       "publicPath":  "receiver-presets/WL3.gif",
+                       "bytes":  143710,
+                       "sha256":  "20950bcfa50094a579a138dacb623917410a30ed52354632875e41bf5b369f90"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL4.gif",
+                       "publicPath":  "receiver-presets/WL4.gif",
+                       "bytes":  21026,
+                       "sha256":  "3ca5cd7d3a970f85eef990f6cd50726fc501a468d1c40678b022dbf073000409"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL5.gif",
+                       "publicPath":  "receiver-presets/WL5.gif",
+                       "bytes":  116870,
+                       "sha256":  "6bf43b87857e5704b914509f1cb1c0e2c3c9201ba1669c90cb781c35db6eff1a"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL6.gif",
+                       "publicPath":  "receiver-presets/WL6.gif",
+                       "bytes":  76872,
+                       "sha256":  "c5b2e4c6d5a498be39f95be4b02fe5bb9bb7080a7d3ff2b2530171f4a9af5d03"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL7.gif",
+                       "publicPath":  "receiver-presets/WL7.gif",
+                       "bytes":  18923,
+                       "sha256":  "dd6aea59e3f7b5e13d6b9114e5b839a923610ac2bc67e99dcccd6b6d940f61dd"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL8.gif",
+                       "publicPath":  "receiver-presets/WL8.gif",
+                       "bytes":  87009,
+                       "sha256":  "4fa25c3ae7dac7964c559dbfa4522f3446d38e4edb364f23c32d7177bb8ad88d"
+                   },
+                   {
+                       "officialRelativePath":  "Config/WLX_HUAN/Screen/WL/WL9.gif",
+                       "publicPath":  "receiver-presets/WL9.gif",
+                       "bytes":  85957,
+                       "sha256":  "069ab04cc61929df1df46cb7bc4b9d0007011178f1f61b74cb1c78b8b59b5ae8"
+                   }
+               ]
+}

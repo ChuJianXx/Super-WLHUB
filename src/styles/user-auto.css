@@ -884,6 +884,30 @@
   color: var(--text-3);
 }
 
+/* Scene dialog: the search input lives inside one bordered field; never draw
+   a second input border/focus ring inside .input-with-icon. */
+.rule-form .field .input-with-icon input,
+.rule-form .field .input-with-icon input:hover,
+.rule-form .field .input-with-icon input:focus {
+  height: 100%;
+  padding: 0 1px;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none !important;
+  outline: none;
+}
+.rule-form .field .input-with-icon {
+  padding: 0 11px;
+  background: var(--surface-soft);
+}
+.rule-form .field .input-with-icon:focus-within {
+  border-color: var(--mint);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 14%, transparent);
+  color: var(--mint-ink);
+}
+
 .v2-auto-page.user-auto .v2-scene-row .v2-scope-badge,
 .v2-auto-page.user-auto .v2-scene-row .v2-title-filter {
   display: inline-flex;

@@ -548,7 +548,7 @@
 .page-device .device-lower-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(360px, 0.88fr);
-  align-items: stretch;
+  align-items: start;
   gap: 14px;
   margin-top: 12px;
 }
@@ -558,6 +558,7 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  align-self: start;
 }
 
 .page-device .ud-receiver-slot {
@@ -577,6 +578,8 @@
   border-radius: 24px;
   background: var(--surface-soft);
   box-shadow: none;
+  align-self: start;
+  width: 100%;
 }
 
 .page-device .ud-section-head {
@@ -618,6 +621,7 @@
   gap: 0;
   min-width: 0;
   min-height: 140px;
+  height: auto;
   padding: 13px 14px 12px;
   border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
   border-radius: 17px;

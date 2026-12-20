@@ -15,6 +15,7 @@
 - `public/brand/huan-hero.png`、`public/brand/huan-black.png`：万灵幻 HUAN 星粉与曜黑官方渲染图（分别与官方 `WLX_HUAN/Colors/5.png`、`Colors/3.png` 一致）。
 - `public/brand/receiver.png`：8K 接收器展示图。
 - `public/models/**`：官方 HUB 1.0.43 各鼠标型号的颜色/样式渲染图；来源目录、公开路径与逐文件 SHA-256 见 `public/models/SOURCES.json`。这些图片原样复制，未修改像素，不属于本项目 MIT 许可范围。
+- `public/receiver-presets/**`：官方 HUB 1.0.43 `WLX_HUAN/Screen/WL` 随附的 25 款接收器屏幕 GIF/PNG 预设，按官方清单顺序用于浏览预览；来源与逐文件 SHA-256 见该目录 `SOURCES.json`，原图不属于本项目 MIT 许可范围。
 
 应用图标 `src-tauri/icons/*` 与 `public/brand/app-icon.png` 为本项目用脚本绘制的原创图标。
 
