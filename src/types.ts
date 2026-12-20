@@ -251,6 +251,19 @@ export interface ReceiverImagePreview {
   dataUrl: string;
 }
 
+export interface ReceiverImageSelection {
+  keepIndex: number | null;
+  name: string;
+  mime: string;
+  bytes: number[];
+}
+
+export interface ReceiverImageApplyResult {
+  count: number;
+  totalBytes: number;
+  backupDir: string;
+}
+
 export interface ReceiverImageExport extends ReceiverImageInfo {
   path: string;
   pngPath: string | null;

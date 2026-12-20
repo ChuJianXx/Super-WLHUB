@@ -1,6 +1,6 @@
 use huan_core::models::{
     AppRule, AppSettings, BootstrapState, ExportResult, ForegroundApp, LiveState, LocalProfile,
-    MacroSlot, MacroStep, ProfileMeta, ProfileSettings, ReceiverImageExport, ReceiverImageInfo, ReceiverImagePreview, ReceiverImageWriteResult, ReceiverState, SceneRule, TargetSpec,
+    MacroSlot, MacroStep, ProfileMeta, ProfileSettings, ReceiverImageApplyResult, ReceiverImageExport, ReceiverImageInfo, ReceiverImagePreview, ReceiverImageSelection, ReceiverImageWriteResult, ReceiverState, SceneRule, TargetSpec,
 };
 use huan_core::service::{default_data_dir, HubService};
 use std::sync::Arc;
@@ -137,6 +137,15 @@ async fn cmd_read_receiver_image_previews(
     device_id: Option<String>,
 ) -> Result<Vec<ReceiverImagePreview>, String> {
     state.read_receiver_image_previews(device_id.as_deref())
+}
+
+#[tauri::command]
+async fn cmd_apply_receiver_image_set(
+    state: HubState<'_>,
+    device_id: Option<String>,
+    images: Vec<ReceiverImageSelection>,
+) -> Result<ReceiverImageApplyResult, String> {
+    state.apply_receiver_image_set(device_id.as_deref(), images)
 }
 
 #[tauri::command]
@@ -416,6 +425,7 @@ pub fn run() {
             cmd_set_receiver_state,
             cmd_read_receiver_images,
             cmd_read_receiver_image_previews,
+            cmd_apply_receiver_image_set,
             cmd_export_receiver_images,
             cmd_replace_receiver_main_image,
             cmd_pair_huan_receiver,

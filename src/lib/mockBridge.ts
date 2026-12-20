@@ -21,6 +21,8 @@ import type {
   ReceiverState,
   ReceiverImageInfo,
   ReceiverImagePreview,
+  ReceiverImageApplyResult,
+  ReceiverImageSelection,
   ReceiverImageExport,
   ReceiverImageWriteResult,
   SceneRule,
@@ -588,6 +590,7 @@ function sameProfile(a: ProfileSettings, b: ProfileSettings) {
 }
 
 let backupSequence = 0;
+let mockReceiverApplied: ReceiverImagePreview[] | null = null;
 function backup(dev: MockDevice, reason: string) {
   const entry: MockBackup = {
     id: `backup-${Date.now()}-${++backupSequence}`,
@@ -701,7 +704,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.23.3-mock",
+    appVersion: "0.23.4-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1058,7 +1061,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.23.3-mock",
+      appVersion: "0.23.4-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],
@@ -1274,10 +1277,39 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
       if (Number(testWindow.__WLHUB_PREVIEW_DELAY__) > 0) {
         await new Promise((resolve) => setTimeout(resolve, Number(testWindow.__WLHUB_PREVIEW_DELAY__)));
       }
-      return [
+      return mockReceiverApplied ?? [
         { index: 1, size: 259200, width: 360, height: 360, kind: 1, mime: "image/png", dataUrl: "/receiver-presets/WL24.png" },
         { index: 2, size: 76872, width: 224, height: 224, kind: 4, mime: "image/gif", dataUrl: "/receiver-presets/WL18.gif" },
       ] satisfies ReceiverImagePreview[];
+    }
+    case "cmd_apply_receiver_image_set": {
+      const dev = deviceById(args.deviceId);
+      if (!capsFor(dev.modelKey).receiverState) throw new Error("当前设备不支持写入接收器屏幕图片");
+      const images = (Array.isArray(args.images) ? args.images : []) as ReceiverImageSelection[];
+      if (images.length < 1 || images.length > 8) throw new Error("请至少保留一张主图，最多可写入 8 张图片");
+      const previous = mockReceiverApplied ?? [
+        { index: 1, size: 259200, width: 360, height: 360, kind: 1, mime: "image/png", dataUrl: "/receiver-presets/WL24.png" },
+        { index: 2, size: 76872, width: 224, height: 224, kind: 4, mime: "image/gif", dataUrl: "/receiver-presets/WL18.gif" },
+      ];
+      const next: ReceiverImagePreview[] = images.map((item, index) => {
+        if (item.keepIndex !== null) {
+          const kept = previous.find((entry) => entry.index === item.keepIndex);
+          if (!kept) throw new Error(`原图片槽 ${item.keepIndex} 不存在`);
+          return { ...kept, index: index + 1 };
+        }
+        const kind = item.mime === "image/gif" ? 4 : 1;
+        const size = item.bytes.length;
+        let dataUrl = `/receiver-presets/${item.name}`;
+        if (!item.name.startsWith("WL")) {
+          const blob = new Blob([new Uint8Array(item.bytes)], { type: item.mime });
+          dataUrl = typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : "";
+        }
+        return { index: index + 1, size, width: kind === 4 ? 224 : 360, height: kind === 4 ? 224 : 360, kind, mime: item.mime, dataUrl };
+      });
+      mockReceiverApplied = next;
+      const totalBytes = images.reduce((sum, item) => sum + item.bytes.length, 0);
+      log("settings", `已应用接收器屏幕图片 ${next.length} 张（${dev.displayName} · 演示）`, "逐字节回读一致 · 写入前备份：演示模拟目录");
+      return { count: next.length, totalBytes, backupDir: "D:\\HUAN-HUB-Local-Data\\receiver-images\\apply-demo" } satisfies ReceiverImageApplyResult;
     }
     case "cmd_export_receiver_images": {
       const dev = deviceById(args.deviceId);

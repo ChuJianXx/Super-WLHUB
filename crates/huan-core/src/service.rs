@@ -8,7 +8,7 @@ use crate::models::{
     AutoRuntime, BackupFile, BackupInfo,
     BootstrapState, DeviceInfo, DeviceRecord, DeviceRuntimeView, DeviceSnapshot, ExportResult,
     ForegroundApp, LastSwitch, LiveState, LocalProfile, MacroSlot, MacroStep, ProfileMeta,
-    ProfileSettings, ReceiverImageExport, ReceiverImageInfo, ReceiverImagePreview, ReceiverImageWriteResult, ReceiverState, SceneRule, SoftwareSession, TargetSpec, AUTO_RUNTIME_IDLE_MESSAGE,
+    ProfileSettings, ReceiverImageApplyResult, ReceiverImageExport, ReceiverImageInfo, ReceiverImagePreview, ReceiverImageSelection, ReceiverImageWriteResult, ReceiverState, SceneRule, SoftwareSession, TargetSpec, AUTO_RUNTIME_IDLE_MESSAGE,
     MACRO_SLOT_COUNT, MAX_MACRO_PAYLOAD,
 };
 use crate::rules;
@@ -2596,6 +2596,15 @@ impl HubService {
             } else if payload.starts_with(&[0xFF, 0xD8, 0xFF]) {
                 ("image/jpeg", payload)
             } else {
+                previews.push(ReceiverImagePreview {
+                    index: actual.index,
+                    size: actual.size,
+                    width: actual.width,
+                    height: actual.height,
+                    kind: actual.kind,
+                    mime: "application/octet-stream".into(),
+                    data_url: String::new(),
+                });
                 continue;
             };
             previews.push(ReceiverImagePreview {
@@ -2609,6 +2618,102 @@ impl HubService {
             });
         }
         Ok(previews)
+    }
+
+    /// Apply the user's staged receiver screen image set. Static PNGs are
+    /// converted to official 360x360 RGB565 type-1 payloads; GIFs retain their
+    /// original animation bytes as type-4 payloads. Existing raw images can be
+    /// retained by index. The complete previous set is backed up and restored
+    /// automatically when programming or byte-level readback fails.
+    pub fn apply_receiver_image_set(
+        &self,
+        device_id: Option<&str>,
+        selections: Vec<ReceiverImageSelection>,
+    ) -> Result<ReceiverImageApplyResult, String> {
+        let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+        if !model.capabilities.receiver_state || record.demo {
+            return Err("当前设备不支持写入接收器屏幕图片".into());
+        }
+        if selections.is_empty() || selections.len() > 8 {
+            return Err("请至少保留一张主图，最多可写入 8 张图片".into());
+        }
+        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
+        let _hid_guard = self.hid_lock.lock().unwrap();
+        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let metas = link.read_receiver_images().map_err(|err| format!("读取写入前图片清单失败：{err}"))?;
+        let mut previous = Vec::new();
+        for meta in &metas {
+            let (actual, raw) = link.read_receiver_image(meta.index).map_err(|err| format!("备份原图片 {} 失败：{err}", meta.index))?;
+            previous.push((actual.width, actual.height, actual.kind, raw));
+        }
+        let backup_dir = PathBuf::from(self.data_dir()).join("receiver-images").join(format!("apply-{}", now_iso().replace([':', '.', 'T', 'Z'], "-")));
+        std::fs::create_dir_all(&backup_dir).map_err(|err| format!("创建写入前图片备份目录失败：{err}"))?;
+        for (index, (_, _, kind, raw)) in previous.iter().enumerate() {
+            std::fs::write(backup_dir.join(format!("before-{}-{}.raw", index + 1, kind)), raw).map_err(|err| format!("保存写入前图片备份失败：{err}"))?;
+        }
+        let mut next: Vec<(u16, u16, u8, Vec<u8>)> = Vec::new();
+        for selection in selections {
+            if let Some(index) = selection.keep_index {
+                let item = metas.iter().position(|meta| meta.index == index).ok_or_else(|| format!("原图片槽 {index} 不存在"))?;
+                next.push(previous[item].clone());
+                continue;
+            }
+            match selection.mime.as_str() {
+                "image/gif" => {
+                    if selection.bytes.len() < 10 || !(selection.bytes.starts_with(b"GIF87a") || selection.bytes.starts_with(b"GIF89a")) {
+                        return Err(format!("{} 不是有效的 GIF 动图", selection.name));
+                    }
+                    let width = u16::from_le_bytes([selection.bytes[6], selection.bytes[7]]);
+                    let height = u16::from_le_bytes([selection.bytes[8], selection.bytes[9]]);
+                    if width == 0 || height == 0 || width > 360 || height > 360 {
+                        return Err(format!("{} 的尺寸超出接收器支持范围", selection.name));
+                    }
+                    next.push((width, height, 4, selection.bytes));
+                }
+                "image/png" => {
+                    let raw = png_to_type1_rgb565(&selection.bytes, 360, 360)
+                        .map_err(|err| format!("{} 转换失败：{err}", selection.name))?;
+                    next.push((360, 360, 1, raw));
+                }
+                other => return Err(format!("{} 的图片格式 {other} 不受支持", selection.name)),
+            }
+        }
+        let total_bytes: usize = next.iter().map(|item| item.3.len()).sum();
+        if next[0].2 != 1 {
+            return Err("主图须为静态 PNG/JPG（类型 1）；GIF 动图请加入随机图槽".into());
+        }
+        if total_bytes >= 650 * 1024 {
+            return Err("图片总体积须小于 650 KiB".into());
+        }
+        let restore_previous = |link: &mut HuanHid| -> bool {
+            if previous.is_empty() { return true; }
+            link.program_receiver_images_raw(&previous).is_ok()
+        };
+        let write_result = (|| -> Result<(), String> {
+            link.program_receiver_images_raw(&next).map_err(|err| format!("写入接收器图片失败：{err}"))?;
+            sleep(Duration::from_millis(800));
+            let after = link.read_receiver_images().map_err(|err| format!("写入后读取图片清单失败：{err}"))?;
+            if after.len() != next.len() {
+                return Err(format!("写入后图片数量不一致：期望 {}，实际 {}", next.len(), after.len()));
+            }
+            for (slot, expected) in next.iter().enumerate() {
+                let (actual, raw) = link.read_receiver_image((slot + 1) as u8).map_err(|err| format!("回读图片 {} 失败：{err}", slot + 1))?;
+                if actual.width != expected.0 || actual.height != expected.1 || actual.kind != expected.2 || raw != expected.3 {
+                    return Err(format!("图片 {} 回读校验不一致", slot + 1));
+                }
+            }
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let restored = !previous.is_empty() && restore_previous(&mut link);
+            let suffix = if previous.is_empty() { String::new() } else if restored { "；已自动恢复写入前的全部图片".into() } else { format!("；自动恢复未确认，原始字节备份位于 {}", backup_dir.display()) };
+            log_event(&self.store, "error", format!("接收器屏幕图片写入未完成（{}）", record.display_name), format!("{err}{suffix}"), None, None, "manual");
+            return Err(format!("{err}{suffix}"));
+        }
+        log_event(&self.store, "settings", format!("已应用接收器屏幕图片 {} 张（{}）", next.len(), record.display_name), format!("{} 字节 · 全部槽位逐字节回读一致 · 写入前备份 {}", total_bytes, backup_dir.display()), None, None, "manual");
+        Ok(ReceiverImageApplyResult { count: next.len(), total_bytes, backup_dir: backup_dir.to_string_lossy().into_owned() })
     }
 
     /// Export raw bytes of all stored receiver LCD images into a local backup

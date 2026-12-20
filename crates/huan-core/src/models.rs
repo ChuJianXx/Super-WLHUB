@@ -234,6 +234,27 @@ pub struct ReceiverImagePreview {
     pub data_url: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiverImageSelection {
+    /// Keep an image already stored in the receiver (raw bytes read on-device).
+    pub keep_index: Option<u8>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiverImageApplyResult {
+    pub count: usize,
+    pub total_bytes: usize,
+    pub backup_dir: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReceiverImageExport {
