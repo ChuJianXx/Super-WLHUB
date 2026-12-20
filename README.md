@@ -4,6 +4,8 @@
 
 > 当前逐项验证状态见 [HUAN 官方功能完成度矩阵](docs/HUAN_COMPLETION_MATRIX.md)。
 
+> v0.21.3：宏实体侧键回放真机通过。临时把配置 2 的物理后退键（按钮码4）绑定到空槽1的 F24 单次宏后，接收器 USB 键盘端点实际发出 9 次 `03 00 00 73 00 00 00 00 00` 按下报告及对应松开报告；随后已恢复原配置与空宏槽并回读确认。至此完成度矩阵全部官方功能验证项均有实现与真机证据，详见 [宏实体回放报告](docs/V3_PHASE3Z_MACRO_PLAYBACK_REAL_VALIDATION.md)。
+
 > v0.21.2：真实双有线 RF 配对通过。修正 type1 重启响应的原始帧解析后，USBPcap 双端 trace 确认 `c0(1)→type1/len16→c0(0)→type0/len16→switchDongleType(2,3)`；拔线后 4 分钟 41 个样本全部为无线接收器在线、双固件 `0.1.1.4`、零警告，无周期断连。正式 UI 已恢复“RF 配对（双有线）”并增加写入前确认，详见 [真机验证报告](docs/V3_PHASE3Y_RF_PAIR_REAL_VALIDATION.md)。
 
 > v0.21.1：RF 配对重启等待探针按官方 1.0.43 源码修正为第一阶段 `report type 1 / 声明长度 16 / cmd0x81`、第二阶段 `report type 0 / 声明长度 16 / cmd0x81`，超时时先尽力发送 `c0(0)` 退出配对状态。自动配对仍默认暂停，等待双有线实机抓包验证；详见 [配对协议审计](docs/V3_PHASE3X_PAIRING_PROTOCOL_AUDIT.md)。
