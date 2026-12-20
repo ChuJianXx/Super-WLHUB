@@ -23,5 +23,7 @@
 - `phase3m-image-restore-probe.log`：真实 HUAN 接收器图片#1用自身备份原位重写，8101 包 19.1s；写入前后数量均为2、元数据保持；整包回读259200字节逐字节一致，`IMAGE RESTORE PROBE PASSED`；未删除或改动图片#2。
 - `phase3n-rf-pairing-precheck.log`：真实环境仅无线接收器，双有线前置检查在写入前停止，提示缺少 HUAN 有线鼠标 36A7:A864；未发送 RF 写入或重启命令。
 - `phase3o-main-image-service.log`：鼠标重连后服务级真机PNG主图替换：写入前2张、`readback_verified=true`、备份与原始raw逐字节一致、写入后仍2张，`MAIN IMAGE SERVICE CHECK PASSED`。
+- `phase3p-two-image-restore.log`：真实两张图片同会话原位重写，10505包24.5s，前后均2张，259200与76872字节回读均与原始备份一致，`TWO IMAGE RESTORE PROBE PASSED`。
+- `phase3p-clear-attempt.log`：发送官方清空命令后仍返回2张；恢复两图24.8s后回读一致，探测因清空期望未满足退出1；设备图片完整，清空能力未开放。
 
 实机测试专用前台窗口 `HuanAutoTarget.exe` 位于构建目录 `D:\huan-build`，不在发布包内；测试规则仅在隔离数据目录中生效，用户的正式数据目录未写入测试规则。测试结束后真实鼠标活动配置已确认恢复为 1。

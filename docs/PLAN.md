@@ -193,6 +193,7 @@
 - 阶段 3M（v0.15，新路线起点）：只对幻 HUAN 8K 承诺完整功能，其他型号保留适配接口，取消 1K 接收器目标。官方 32 字节图片编程包与真机主图原位重写（259,200 字节，8101 包约 19.1s，整包回读一致）；PNG→RGB565、写前备份、失败回滚服务与设置页接入；Rust 63、Playwright 83 通过。清空全部图片/第二张类型4恢复与 RF 配对尚未真机验证。报告：[V3_PHASE3M_REPORT.md](V3_PHASE3M_REPORT.md)。
 - 阶段 3N（v0.16，RF 配对代码接入）：官方 getRFAddr/setRFAddr/writeMousePIDToDongle/defaultDevice4_7_02_c0/switchDongleType 顺序；双有线句柄前置检查，缺有线鼠标时不发写入；设置页 RF 配对入口与 mock；真实设备已验证前置拒绝，Rust 63、Playwright 85 通过。真实双有线写入/重启重连待验证。报告：[V3_PHASE3N_REPORT.md](V3_PHASE3N_REPORT.md)。
 - 阶段 3O（v0.17，PNG 主图服务级真机验证）：鼠标重连后真实服务执行 PNG→RGB565、写前备份、真实写入8101包、整包回读；`readback_verified=true`，备份与原始 raw 逐字节一致，图片数保持2。真实回滚注入、清空全部/第二张类型4恢复、双有线 RF 配对仍待验证。报告：[V3_PHASE3O_REPORT.md](V3_PHASE3O_REPORT.md)。
+- 阶段 3P（v0.17.1，双图同会话恢复）：program_receiver_images_raw 定位一次、逐张上传/排空、最后完成一次；真机两图 10,505 包 24.5s 原位重写，#1/#2 回读逐字节一致、数量2。setDeleteUsrImage 单次/带忙重试/先定位三种探测均未删除当前固件图片；清空未开放，图片完整。报告：[V3_PHASE3P_REPORT.md](V3_PHASE3P_REPORT.md)。
 
 ### 后续（进行中）
 

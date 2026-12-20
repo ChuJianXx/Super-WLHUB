@@ -468,20 +468,43 @@ impl HuanHid {
     /// Program one raw receiver image using the official packet layout. The
     /// caller is responsible for holding a verified offline backup first.
     pub fn program_receiver_image_raw(&mut self, width: u16, height: u16, kind: u8, data: &[u8]) -> Result<usize, DeviceError> {
+        self.program_receiver_images_raw(&[(width, height, kind, data.to_vec())])
+    }
+
+    /// Official multi-image session: locate once, program each image in order,
+    /// drain after each image, then signal update completion once.
+    pub fn program_receiver_images_raw(&mut self, images: &[(u16, u16, u8, Vec<u8>)]) -> Result<usize, DeviceError> {
         if self.connection() != "receiver" {
             return Err(DeviceError::InvalidData("仅接收器通道可写入 LCD 图片".into()));
         }
-        let packets = build_type1_program_packets(width, height, kind, data)
-            .map_err(DeviceError::InvalidData)?;
-        // Official UI: setLocateImageLCD(2), then program all 32-byte chunks.
-        self.send_receiver_image_command(0x04, &[2], 1, COMMON_DELAY.as_millis() as u64)?;
-        for packet in &packets {
-            self.program_receiver_image_packet(packet)?;
+        if images.is_empty() { return Err(DeviceError::InvalidData("没有待写入的接收器图片".into())); }
+        let mut all_packets = Vec::with_capacity(images.len());
+        for (width, height, kind, data) in images {
+            all_packets.push(build_type1_program_packets(*width, *height, *kind, data).map_err(DeviceError::InvalidData)?);
         }
-        // Official UI drains the image command, then signals update completion.
-        self.send_receiver_image_command(0x80, &[0, 0, 0, 0, 9], 5, COMMON_DELAY.as_millis() as u64)?;
+        self.send_receiver_image_command(0x04, &[2], 1, COMMON_DELAY.as_millis() as u64)?;
+        let mut total = 0usize;
+        for packets in &all_packets {
+            for packet in packets { self.program_receiver_image_packet(packet)?; }
+            total += packets.len();
+            self.send_receiver_image_command(0x80, &[0, 0, 0, 0, 9], 5, COMMON_DELAY.as_millis() as u64)?;
+        }
         self.send_receiver_image_command(0x05, &[], 1, COMMON_DELAY.as_millis() as u64)?;
-        Ok(packets.len())
+        Ok(total)
+    }
+
+    /// Official setDeleteUsrImage: clears ALL user LCD images (no per-index form).
+    /// Callers must have verified restorable backups of every stored image.
+    pub fn clear_receiver_images(&mut self) -> Result<(), DeviceError> {
+        if self.connection() != "receiver" {
+            return Err(DeviceError::InvalidData("仅接收器通道可清空 LCD 图片".into()));
+        }
+        // Official setDeleteUsrImage uses retrySetGetWithDelay(..., 30); the
+        // receiver may answer busy for a while before accepting the clear.
+        // Enter the LCD image workspace first (same locate command as upload).
+        self.send_receiver_image_command(0x04, &[2], 1, COMMON_DELAY.as_millis() as u64)?;
+        self.exchange_with_type_len(5, 0x09, &[2], 0, 30, Some(1))?;
+        Ok(())
     }
 
     /// Some HUAN read commands echo the requested total size in byte [3] while
