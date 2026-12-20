@@ -2349,9 +2349,13 @@ impl HubService {
             .map_err(|err| format!("写入接收器鼠标 PID 失败：{err}"))?;
         sleep(Duration::from_millis(500));
         receiver.default_device_4_7_02_c0(1).map_err(|err| format!("接收器进入配对状态失败：{err}"))?;
+        drop(receiver);
         sleep(Duration::from_millis(2000));
+        let mut receiver = HuanHid::wait_receiver_ready().map_err(|err| format!("等待接收器配对重启后重新枚举失败：{err}"))?;
         receiver.default_device_4_7_02_c0(0).map_err(|err| format!("接收器退出配对状态失败：{err}"))?;
+        drop(receiver);
         sleep(Duration::from_millis(2000));
+        let _receiver = HuanHid::wait_receiver_ready().map_err(|err| format!("等待接收器退出配对状态后重新枚举失败：{err}"))?;
         mouse.switch_dongle_type(2, 3).map_err(|err| format!("切换鼠标到 8K 接收器类型失败：{err}"))?;
         log_event(
             &self.store,

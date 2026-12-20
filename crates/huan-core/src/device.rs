@@ -174,6 +174,42 @@ impl HuanHid {
         }
     }
 
+    /// Reopen only the 8K receiver after a pairing-state reboot. The caller
+    /// polls `is_receiver_ready` while the device re-enumerates.
+    pub fn open_receiver_standalone() -> Result<Self, DeviceError> {
+        let api = HidApi::new()?;
+        for info in api.device_list().filter(|info| {
+            info.vendor_id() == VENDOR_ID
+                && info.product_id() == PID_RECEIVER
+                && info.usage_page() == 0xFFFF
+                && info.usage() == 0
+        }) {
+            if let Ok(dev) = info.open_device(&api) {
+                return Ok(Self::new(dev, PID_RECEIVER, format!("36A7:A863 / interface {} / pairing reopen", info.interface_number())));
+            }
+        }
+        Err(DeviceError::Unavailable("配对重启后尚未重新发现 HUAN 8K 接收器".into()))
+    }
+
+    /// Read-only firmware handshake used to wait until the receiver has rebooted.
+    pub fn is_receiver_ready(&mut self) -> bool {
+        self.exchange_with_type(0, 0x81, &[], 0, 1)
+            .ok()
+            .and_then(|data| parse_handshake(&data).ok())
+            .map(|handshake| handshake.device_pid == PID_RECEIVER)
+            .unwrap_or(false)
+    }
+
+    pub fn wait_receiver_ready() -> Result<Self, DeviceError> {
+        for _ in 0..100 {
+            if let Ok(mut receiver) = Self::open_receiver_standalone() {
+                if receiver.is_receiver_ready() { return Ok(receiver); }
+            }
+            sleep(Duration::from_millis(50));
+        }
+        Err(DeviceError::Unavailable("配对重启后接收器固件握手超时".into()))
+    }
+
     /// Official getRFAddr (report type 1, group 0, cmd 0x8A).
     pub fn get_rf_addr(&mut self) -> Result<[u8; 4], DeviceError> {
         let data = self.exchange_with_type_len(0, 0x8A, &[], 1, 1, Some(4))?;
