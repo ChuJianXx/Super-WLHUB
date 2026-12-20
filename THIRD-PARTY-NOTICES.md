@@ -12,9 +12,9 @@
 以下图片从本机已有的 HUAN-HUB 成品目录复制，用于本地界面的品牌识别与设备展示，其著作权归原权利人所有，不包含在本项目的 MIT 许可范围内：
 
 - `public/brand/wlmouse-light.png`、`public/brand/wlmouse-dark.png`：WLMOUSE 标识。
-- `public/brand/huan-hero.png`：万灵幻 HUAN 产品展示图。
+- `public/brand/huan-hero.png`、`public/brand/huan-black.png`：万灵幻 HUAN 星粉与曜黑官方渲染图（分别与官方 `WLX_HUAN/Colors/5.png`、`Colors/3.png` 一致）。
 - `public/brand/receiver.png`：8K 接收器展示图。
-- `public/brand/huan-black.png`：幻系列黑色款展示图（备用）。
+- `public/models/**`：官方 HUB 1.0.43 各鼠标型号的颜色/样式渲染图；来源目录、公开路径与逐文件 SHA-256 见 `public/models/SOURCES.json`。这些图片原样复制，未修改像素，不属于本项目 MIT 许可范围。
 
 应用图标 `src-tauri/icons/*` 与 `public/brand/app-icon.png` 为本项目用脚本绘制的原创图标。
 

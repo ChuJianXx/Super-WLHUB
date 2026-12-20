@@ -64,6 +64,14 @@ function rangeStyle(value: number, min: number, max: number): CSSProperties {
   return { ["--range-percent" as string]: `${percent}%` };
 }
 
+function markerInk(hex: string): string {
+  const value = normalizeHex(hex).slice(1);
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 168 ? "#10231d" : "#ffffff";
+}
+
 function lightModeLabel(mode: number): string {
   switch (mode) {
     case 0: return "关闭";
@@ -295,6 +303,7 @@ export function ProfilesPage({
   }
 
   const working = draft ?? sourceProfile;
+  const stageColors = (working.dpiStageColors?.length === 6 ? working.dpiStageColors : DPI_STAGE_COLORS).map(normalizeHex);
   const meta = profileMeta.find((item) => item.slot === selected) ?? profileMeta[0];
   const activeMeta = profileMeta.find((item) => item.slot === device.activeProfile) ?? profileMeta[0];
   const stageCount = working.dpiStageCount;
@@ -651,7 +660,10 @@ export function ProfilesPage({
                   <div
                     key={index}
                     className={`dpi-stage ${active ? "is-active" : ""} ${!enabled ? "is-inactive" : ""}`}
-                    style={{ ["--stage-accent" as string]: meta.color }}
+                    style={{
+                      ["--stage-accent" as string]: stageColors[index] ?? DPI_STAGE_COLORS[index],
+                      ["--stage-ink" as string]: markerInk(stageColors[index] ?? DPI_STAGE_COLORS[index]),
+                    }}
                   >
                     <button
                       type="button"
@@ -659,13 +671,13 @@ export function ProfilesPage({
                       onClick={() => enabled && patch({ activeDpiStage: index + 1 }, 0)}
                       disabled={!enabled}
                       title={enabled ? `设为当前 DPI 阶段` : "此阶段未启用"}
+                      aria-current={active ? "true" : undefined}
+                      aria-label={`阶段 ${index + 1}${active ? "，当前使用" : ""}`}
                     >
                       <span>{index + 1}</span>
-                      {active && <i>当前</i>}
                     </button>
                     <div className="stage-inputs">
-                      <label className="dpi-input">
-                        <span>{working.independentXy ? "X 轴" : "灵敏度"}</span>
+                      <label className={`dpi-input ${working.independentXy ? "has-axis" : ""}`} data-axis={working.independentXy ? "X" : undefined}>
                         <input
                           type="number"
                           min={50}
@@ -679,8 +691,7 @@ export function ProfilesPage({
                         <small>DPI</small>
                       </label>
                       {working.independentXy && (
-                        <label className="dpi-input">
-                          <span>Y 轴</span>
+                        <label className="dpi-input has-axis" data-axis="Y">
                           <input
                             type="number"
                             min={50}
@@ -700,7 +711,10 @@ export function ProfilesPage({
               })}
               <div
                 className={`dpi-stage dpi-stage-sixth ${working.activeDpiStage === 6 ? "is-active" : ""} ${stageCount < 6 ? "is-inactive" : ""}`}
-                style={{ ["--stage-accent" as string]: meta.color }}
+                style={{
+                  ["--stage-accent" as string]: stageColors[5] ?? DPI_STAGE_COLORS[5],
+                  ["--stage-ink" as string]: markerInk(stageColors[5] ?? DPI_STAGE_COLORS[5]),
+                }}
               >
                 <button
                   type="button"
@@ -708,13 +722,13 @@ export function ProfilesPage({
                   onClick={() => stageCount >= 6 && patch({ activeDpiStage: 6 }, 0)}
                   disabled={stageCount < 6}
                   title={stageCount >= 6 ? "设为当前 DPI 阶段" : "此阶段未启用"}
+                  aria-current={working.activeDpiStage === 6 ? "true" : undefined}
+                  aria-label={`阶段 6${working.activeDpiStage === 6 ? "，当前使用" : ""}`}
                 >
                   <span>6</span>
-                  {working.activeDpiStage === 6 && <i>当前</i>}
                 </button>
                 <div className="stage-inputs">
-                  <label className="dpi-input">
-                    <span>{working.independentXy ? "X 轴" : "灵敏度"}</span>
+                  <label className={`dpi-input ${working.independentXy ? "has-axis" : ""}`} data-axis={working.independentXy ? "X" : undefined}>
                     <input
                       type="number"
                       min={50}
@@ -728,8 +742,7 @@ export function ProfilesPage({
                     <small>DPI</small>
                   </label>
                   {working.independentXy && (
-                    <label className="dpi-input">
-                      <span>Y 轴</span>
+                    <label className="dpi-input has-axis" data-axis="Y">
                       <input
                         type="number"
                         min={50}
@@ -753,7 +766,7 @@ export function ProfilesPage({
                 
               </div>
               <div className="dpi-color-list">
-                {(working.dpiStageColors?.length === 6 ? working.dpiStageColors : DPI_STAGE_COLORS).map((color, index) => (
+                {stageColors.map((color, index) => (
                   <label key={index} className={`dpi-color-item ${index >= stageCount ? "is-inactive" : ""}`}>
                     <input
                       type="color"

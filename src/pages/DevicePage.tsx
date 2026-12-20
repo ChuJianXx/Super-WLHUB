@@ -36,20 +36,55 @@ export interface DeviceAppearance {
   src: string;
 }
 
-/** 机型外观扩展点：仅 huan 提供专属素材，其余机型自动回落为通用矢量外观。 */
+const officialArt = (group: string, id: number, label: string): DeviceAppearance => ({
+  id: String(id),
+  label,
+  src: `/models/${group}/${id}.png`,
+});
+
+const variantSet = (group: string, labels: [string, string, string]) =>
+  labels.map((label, index) => officialArt(group, index + 1, label));
+
+const huanAppearances: readonly DeviceAppearance[] = [
+  { id: "pink", label: "星粉", src: "/brand/huan-hero.png" },
+  { id: "black", label: "曜黑", src: "/brand/huan-black.png" },
+  { id: "white", label: "皓白", src: "/models/wlx-huan/1.png" },
+  { id: "rose", label: "樱粉", src: "/models/wlx-huan/2.png" },
+];
+
+/**
+ * Official HUB 1.0.43 artwork, grouped by each model's vendor `UIFolder`.
+ * HUAN and HUAN M share the WLX_HUAN renders in the vendor package.
+ * Source paths and SHA-256 hashes are recorded in public/models/SOURCES.json.
+ */
 export const DEVICE_APPEARANCES: Record<string, readonly DeviceAppearance[]> = {
-  huan: [
-    { id: "pink", label: "粉白", src: "/brand/huan-hero.png" },
-    { id: "black", label: "曜黑", src: "/brand/huan-black.png" },
-  ],
+  huan: huanAppearances,
+  "huan-m": huanAppearances,
+  "beast-miao": variantSet("wlx-miao", ["冰蓝", "樱粉", "玫黑"]),
+  strider: variantSet("wlx-strider", ["霜花", "赤纹", "鎏金"]),
+  ying: variantSet("wl-ying", ["曜石黑", "墨纹黑", "松石黑"]),
+  "sword-x": variantSet("wl-sword-x", ["碧青", "雾蓝", "玄黑"]),
+  "beast-mini": variantSet("wl", ["薄荷绿", "薰衣紫", "柠金"]),
+  "beast-mini-pro": variantSet("wl-mini-pro", ["星云蓝", "霜银", "雪白"]),
+  "beast-max": variantSet("wlx-max", ["皓白", "珍珠白", "翡翠绿"]),
+  "beast-x": variantSet("wlx-eid", ["赤纹", "墨白", "紫纹"]),
+  "beast-x-pro": variantSet("wl-x-pro", ["银白", "雾银", "钛银"]),
+  "beast-g": variantSet("wl-g", ["玄黑", "钛银", "冰蓝插画"]),
 };
 
 const APPEARANCE_STORAGE_KEY = "huan-hub:device-appearance";
 
-function readStoredAppearance() {
+function appearanceStorageKey(modelKey: string) {
+  return `${APPEARANCE_STORAGE_KEY}:${modelKey}`;
+}
+
+function readStoredAppearance(modelKey: string) {
   if (typeof window === "undefined") return "";
   try {
-    return window.localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? "";
+    const perModel = window.localStorage.getItem(appearanceStorageKey(modelKey));
+    if (perModel !== null) return perModel;
+    // Migrate the single-model preference written by v0.23.0.
+    return modelKey === "huan" ? window.localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? "" : "";
   } catch {
     return "";
   }
@@ -167,7 +202,7 @@ export function DevicePage({
   refreshing: boolean;
 }) {
   const { notify } = useToast();
-  const [appearanceId, setAppearanceId] = useState<string>(() => readStoredAppearance());
+  const [appearanceByModel, setAppearanceByModel] = useState<Record<string, string>>({});
   const [switching, setSwitching] = useState<number | null>(null);
   const [togglingAuto, setTogglingAuto] = useState(false);
   const [metaDialogSlot, setMetaDialogSlot] = useState<number | null>(null);
@@ -175,13 +210,15 @@ export function DevicePage({
   const selectedInfo: DeviceInfo | undefined =
     live.devices.find((item) => item.id === live.selectedDeviceId) ?? live.devices[0];
   const sleeping = Boolean(selectedInfo?.sleeping);
-  const appearanceOptions = DEVICE_APPEARANCES[selectedInfo?.modelKey ?? ""] ?? [];
+  const appearanceModelKey = selectedInfo?.modelKey ?? "";
+  const appearanceOptions = DEVICE_APPEARANCES[appearanceModelKey] ?? [];
+  const appearanceId = appearanceByModel[appearanceModelKey] ?? readStoredAppearance(appearanceModelKey);
   const activeAppearance = appearanceOptions.find((item) => item.id === appearanceId) ?? appearanceOptions[0];
 
   const selectAppearance = (nextId: string) => {
-    setAppearanceId(nextId);
+    setAppearanceByModel((current) => ({ ...current, [appearanceModelKey]: nextId }));
     try {
-      window.localStorage.setItem(APPEARANCE_STORAGE_KEY, nextId);
+      window.localStorage.setItem(appearanceStorageKey(appearanceModelKey), nextId);
     } catch {
       // 本地存储不可用时仅保留本次会话的外观选择。
     }

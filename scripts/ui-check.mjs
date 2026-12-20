@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 const BASE = process.env.HUAN_UI_URL || "http://127.0.0.1:1420";
@@ -73,12 +74,27 @@ await step("final-user-layout", async () => {
   const deviceText = await page.locator(".page-device").innerText();
   check("我的设备不再展示最近动态和本地保障营销模块", !deviceText.includes("最近动态") && !deviceText.includes("本地保障") && (await page.locator(".page-device .backup-item").count()) === 0);
   check("鼠标大图没有叠加三档配置选项", (await page.locator(".device-visual .dock-slot, .device-visual .quick-profile-card").count()) === 0);
+  const sourceHash = async (file) => createHash("sha256").update(await readFile(file)).digest("hex");
+  const officialBlack = await sourceHash("public/models/wlx-huan/3.png");
+  check("HUAN 曜黑使用官方 WLX_HUAN 渲染而非花兽图片", officialBlack === "dbc120b666de7b1851d7eaceb8e512cf474facd0575d060c5e7fe3b446cc849e" && (await sourceHash("public/brand/huan-black.png")) === officialBlack);
+  const artworkManifest = JSON.parse(await readFile("public/models/SOURCES.json", "utf8"));
+  let artworkHashesOk = artworkManifest.assets.length === 34;
+  for (const asset of artworkManifest.assets) {
+    if ((await sourceHash(`public/${asset.publicPath}`)) !== asset.sha256) artworkHashesOk = false;
+  }
+  check("11 个官方 UI 素材组共 34 张型号图片逐字节保留并校验", artworkHashesOk);
   await page.locator('.ud-appearance-option', { hasText: "曜黑" }).click();
   await page.waitForTimeout(150);
-  check("鼠标图案可切换为曜黑外观并持久化", (await page.locator(".device-visual").getAttribute("data-appearance")) === "black" && (await page.locator(".hero-mouse").getAttribute("src")).includes("huan-black") && (await page.evaluate(() => localStorage.getItem("huan-hub:device-appearance"))) === "black");
-  await page.locator('.ud-appearance-option', { hasText: "粉白" }).click();
+  check("鼠标图案可切换为官方曜黑外观并持久化", (await page.locator(".device-visual").getAttribute("data-appearance")) === "black" && (await page.locator(".hero-mouse").getAttribute("src")).includes("huan-black") && (await page.evaluate(() => localStorage.getItem("huan-hub:device-appearance:huan"))) === "black");
+  await page.locator('.ud-appearance-option', { hasText: "星粉" }).click();
   await page.waitForTimeout(120);
-  check("鼠标图案可切回原厂粉白外观", (await page.locator(".device-visual").getAttribute("data-appearance")) === "pink");
+  check("鼠标图案可切回官方星粉外观", (await page.locator(".device-visual").getAttribute("data-appearance")) === "pink");
+  await switchPill("影 YING").click(); await page.waitForTimeout(450);
+  check("影 YING 显示自身官方图片而非通用占位", (await page.locator(".hero-mouse").getAttribute("src")).includes("/models/wl-ying/1.png") && (await page.locator(".ud-generic").count()) === 0);
+  await page.locator('.ud-appearance-option').nth(1).click(); await page.waitForTimeout(120);
+  check("非 HUAN 型号也可切换官方外观且按型号保存", (await page.locator(".hero-mouse").getAttribute("src")).includes("/models/wl-ying/2.png") && (await page.evaluate(() => localStorage.getItem("huan-hub:device-appearance:ying"))) === "2");
+  await switchPill("幻 HUAN 8K").click(); await page.waitForTimeout(450);
+  check("切回 HUAN 保持其独立外观选择", (await page.locator(".hero-mouse").getAttribute("src")).includes("huan-hero") && (await page.locator(".device-visual").getAttribute("data-appearance")) === "pink");
   check("配置小图标提供自定义入口", (await page.locator(".qp-icon-button").count()) === 3 && (await page.locator('.qp-icon-button[aria-label*="自定义"]').count()) === 3);
 
   await nav("配置");
@@ -95,6 +111,31 @@ await step("final-user-layout", async () => {
   const mapBox = await page.locator(".button-map-card").boundingBox();
   const dpiBox = await page.locator(".dpi-primary-card").boundingBox();
   check("按键映射在左、DPI与回报率在右且同一行", Boolean(mapBox && dpiBox && mapBox.x < dpiBox.x && Math.abs(mapBox.y - dpiBox.y) < 4), JSON.stringify({ mapBox, dpiBox }));
+  const activeMarker = page.locator(".dpi-stage.is-active .stage-marker");
+  const markerBox = await activeMarker.boundingBox();
+  check("当前 DPI 阶段标记保持固定圆形且不含椭圆当前标签", Boolean(markerBox && Math.abs(markerBox.width - markerBox.height) < 1 && (await activeMarker.locator("i").count()) === 0 && !(await activeMarker.innerText()).includes("当前")) && (await activeMarker.getAttribute("aria-current")) === "true", JSON.stringify(markerBox));
+  check("DPI 输入框不显示灵敏度文字标签", !(await page.locator(".dpi-primary-card").innerText()).includes("灵敏度") && (await page.locator(".dpi-primary-card .dpi-input > span").count()) === 0);
+  const xyToggle = page.locator('.dpi-primary-card button[role="switch"][aria-label="独立 XY 轴灵敏度"]');
+  await xyToggle.click(); await page.waitForTimeout(250);
+  check("独立 XY 模式也仅用框内 X/Y 区分轴且无灵敏度标签", (await page.locator('.dpi-input.has-axis[data-axis="X"]').count()) >= 1 && (await page.locator('.dpi-input.has-axis[data-axis="Y"]').count()) >= 1 && !(await page.locator(".dpi-primary-card").innerText()).includes("灵敏度"));
+  await xyToggle.click(); await page.waitForTimeout(250);
+  const activeStageNumber = (await activeMarker.innerText()).trim();
+  const activeColorInput = page.locator(`input[aria-label="第 ${activeStageNumber} 阶段指示灯色"]`);
+  const originalStageColor = await activeColorInput.inputValue();
+  const stageAccent = () => page.locator(".dpi-stage.is-active").evaluate((node) => node.style.getPropertyValue("--stage-accent").trim().toUpperCase());
+  check("阶段框颜色取自对应阶段指示灯色", (await stageAccent()) === originalStageColor.toUpperCase(), `${await stageAccent()} vs ${originalStageColor}`);
+  const tabsBeforeSave = await page.locator(".profile-top-tabs .profile-tab").evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+  const saveStatusWidth = (await page.locator(".profile-top-actions .profile-save-status").boundingBox())?.width ?? 0;
+  await activeColorInput.fill("#ff8800");
+  const accentUpdated = await waitFor(async () => (await stageAccent()) === "#FF8800", 25, 80);
+  await page.waitForTimeout(240);
+  const markerColor = accentUpdated ? await page.locator(".dpi-stage.is-active .stage-marker span").evaluate((node) => getComputedStyle(node).backgroundColor) : "";
+  check("修改阶段指示灯色后当前阶段框与圆形标记同步变色", accentUpdated && markerColor === "rgb(255, 136, 0)", `${await stageAccent()} / ${markerColor}`);
+  await waitFor(async () => (await page.locator(".profile-save-status.state-saved").count()) === 1, 25, 80);
+  const tabsAfterSave = await page.locator(".profile-top-tabs .profile-tab").evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+  check("自动保存提示变化时三档控件位置尺寸保持稳定", saveStatusWidth >= 170 && JSON.stringify(tabsBeforeSave) === JSON.stringify(tabsAfterSave), JSON.stringify({ saveStatusWidth, tabsBeforeSave, tabsAfterSave }));
+  await activeColorInput.fill(originalStageColor);
+  await waitFor(async () => (await stageAccent()) === originalStageColor.toUpperCase(), 25, 80);
 });
 
 await step("auto-multi-device", async () => {

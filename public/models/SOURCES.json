@@ -1,0 +1,279 @@
+{
+    "source":  "Official WLHUB Desktop HUB 1.0.43 packaged frontend resources",
+    "copiedWithoutPixelChanges":  true,
+    "replacedWrongHuanBlack":  "public/brand/huan-black.png now equals Config/WLX_HUAN/Colors/3.png",
+    "assets":  [
+                   {
+                       "modelGroup":  "wlx-huan",
+                       "officialUiFolder":  "WLX_HUAN",
+                       "officialRelativePath":  "Config/WLX_HUAN/Colors/1.png",
+                       "publicPath":  "models/wlx-huan/1.png",
+                       "sha256":  "e56439b19b62c2163485e91ff707ec04c77353cde75484c2e16932cd325560a4",
+                       "bytes":  48523
+                   },
+                   {
+                       "modelGroup":  "wlx-huan",
+                       "officialUiFolder":  "WLX_HUAN",
+                       "officialRelativePath":  "Config/WLX_HUAN/Colors/2.png",
+                       "publicPath":  "models/wlx-huan/2.png",
+                       "sha256":  "1f0ed515f88f5ec3a1e0c1a8adb4b22bee422f6a9eb17764d4440d854c7f8898",
+                       "bytes":  53662
+                   },
+                   {
+                       "modelGroup":  "wlx-huan",
+                       "officialUiFolder":  "WLX_HUAN",
+                       "officialRelativePath":  "Config/WLX_HUAN/Colors/3.png",
+                       "publicPath":  "models/wlx-huan/3.png",
+                       "sha256":  "dbc120b666de7b1851d7eaceb8e512cf474facd0575d060c5e7fe3b446cc849e",
+                       "bytes":  63685
+                   },
+                   {
+                       "modelGroup":  "wlx-huan",
+                       "officialUiFolder":  "WLX_HUAN",
+                       "officialRelativePath":  "Config/WLX_HUAN/Colors/5.png",
+                       "publicPath":  "models/wlx-huan/5.png",
+                       "sha256":  "f11dbf7c9087aa5efce9caee52119544ce30714420e08bb12e1b85842ec04ebc",
+                       "bytes":  43339
+                   },
+                   {
+                       "modelGroup":  "wlx-miao",
+                       "officialUiFolder":  "WLX_MIAO",
+                       "officialRelativePath":  "Config/WLX_MIAO/Colors/1.png",
+                       "publicPath":  "models/wlx-miao/1.png",
+                       "sha256":  "65aa2974a805ca698487887f1320bac42601ac9fe796ce1d250b403e19eb2bbb",
+                       "bytes":  82200
+                   },
+                   {
+                       "modelGroup":  "wlx-miao",
+                       "officialUiFolder":  "WLX_MIAO",
+                       "officialRelativePath":  "Config/WLX_MIAO/Colors/2.png",
+                       "publicPath":  "models/wlx-miao/2.png",
+                       "sha256":  "c38643ce22403ed77f2b2e5599ea56c3cefa354937051dc93533fd9d60155155",
+                       "bytes":  79476
+                   },
+                   {
+                       "modelGroup":  "wlx-miao",
+                       "officialUiFolder":  "WLX_MIAO",
+                       "officialRelativePath":  "Config/WLX_MIAO/Colors/3.png",
+                       "publicPath":  "models/wlx-miao/3.png",
+                       "sha256":  "628a850a8b81091b0b76754dfb1cf4ac506fb939857851461ef98cd5533954f4",
+                       "bytes":  62415
+                   },
+                   {
+                       "modelGroup":  "wlx-strider",
+                       "officialUiFolder":  "WLX_STRIDER",
+                       "officialRelativePath":  "Config/WLX_STRIDER/Colors/1.png",
+                       "publicPath":  "models/wlx-strider/1.png",
+                       "sha256":  "37c34ee5e6d7268f0e89e20cc7d24fdd1b4151d2634eedac30e3e80e93926461",
+                       "bytes":  78114
+                   },
+                   {
+                       "modelGroup":  "wlx-strider",
+                       "officialUiFolder":  "WLX_STRIDER",
+                       "officialRelativePath":  "Config/WLX_STRIDER/Colors/2.png",
+                       "publicPath":  "models/wlx-strider/2.png",
+                       "sha256":  "7a613391b6edb6beed2968ba06e28c254c9ec899089269d41d446477526d77f0",
+                       "bytes":  64020
+                   },
+                   {
+                       "modelGroup":  "wlx-strider",
+                       "officialUiFolder":  "WLX_STRIDER",
+                       "officialRelativePath":  "Config/WLX_STRIDER/Colors/3.png",
+                       "publicPath":  "models/wlx-strider/3.png",
+                       "sha256":  "6f5db7330d741e56bb1fc8fde59069fde638fa60fc5e786c62ffe92d89d28126",
+                       "bytes":  83037
+                   },
+                   {
+                       "modelGroup":  "wl-ying",
+                       "officialUiFolder":  "WL_YING",
+                       "officialRelativePath":  "Config/WL_YING/Colors/1.png",
+                       "publicPath":  "models/wl-ying/1.png",
+                       "sha256":  "7cc1610f3320272a929f41c6863b3d0c0bd31ab81e73eb14b8a59198ccf60f4a",
+                       "bytes":  62787
+                   },
+                   {
+                       "modelGroup":  "wl-ying",
+                       "officialUiFolder":  "WL_YING",
+                       "officialRelativePath":  "Config/WL_YING/Colors/2.png",
+                       "publicPath":  "models/wl-ying/2.png",
+                       "sha256":  "be92429bea89a6b429f7a52062bb4b0d45a54964c3690000d343c99f5fb2fa88",
+                       "bytes":  52853
+                   },
+                   {
+                       "modelGroup":  "wl-ying",
+                       "officialUiFolder":  "WL_YING",
+                       "officialRelativePath":  "Config/WL_YING/Colors/3.png",
+                       "publicPath":  "models/wl-ying/3.png",
+                       "sha256":  "cb6b3c8852219ce442c3d047a9aefecd44b1cc463a51762df0a37e6d305161e8",
+                       "bytes":  56503
+                   },
+                   {
+                       "modelGroup":  "wl-sword-x",
+                       "officialUiFolder":  "WL_SWORD_X",
+                       "officialRelativePath":  "Config/WL_SWORD_X/Colors/1.png",
+                       "publicPath":  "models/wl-sword-x/1.png",
+                       "sha256":  "28eb52357ab212ff9f59815cd8d72d7fa624da029fa3b89070611aa34905c020",
+                       "bytes":  80866
+                   },
+                   {
+                       "modelGroup":  "wl-sword-x",
+                       "officialUiFolder":  "WL_SWORD_X",
+                       "officialRelativePath":  "Config/WL_SWORD_X/Colors/2.png",
+                       "publicPath":  "models/wl-sword-x/2.png",
+                       "sha256":  "1f9288e1eee9f30a95cad6ca3e6e6b0409fafe359aaa84cddfb2222768df1d40",
+                       "bytes":  80214
+                   },
+                   {
+                       "modelGroup":  "wl-sword-x",
+                       "officialUiFolder":  "WL_SWORD_X",
+                       "officialRelativePath":  "Config/WL_SWORD_X/Colors/3.png",
+                       "publicPath":  "models/wl-sword-x/3.png",
+                       "sha256":  "77ae3329b8b152d7a6b1cd748376d6e2455f4a3c36272bafdedb4dded4407a67",
+                       "bytes":  75217
+                   },
+                   {
+                       "modelGroup":  "wl",
+                       "officialUiFolder":  "WL",
+                       "officialRelativePath":  "Config/WL/Colors/1.png",
+                       "publicPath":  "models/wl/1.png",
+                       "sha256":  "abc780798bcc3ea770dc11c63e23bcd05cc37911d9f71bb3b4184a749c0368f0",
+                       "bytes":  71347
+                   },
+                   {
+                       "modelGroup":  "wl",
+                       "officialUiFolder":  "WL",
+                       "officialRelativePath":  "Config/WL/Colors/2.png",
+                       "publicPath":  "models/wl/2.png",
+                       "sha256":  "caed1296ba621490d56af87e90326fbad21e467e2c98521a93f9b743a2c3085d",
+                       "bytes":  78034
+                   },
+                   {
+                       "modelGroup":  "wl",
+                       "officialUiFolder":  "WL",
+                       "officialRelativePath":  "Config/WL/Colors/3.png",
+                       "publicPath":  "models/wl/3.png",
+                       "sha256":  "32fec1d5d050f4eb4be6a85eb75de1666bdc0929ebd6b555cad3e7a29222e3a4",
+                       "bytes":  60326
+                   },
+                   {
+                       "modelGroup":  "wl-mini-pro",
+                       "officialUiFolder":  "WL_MINI_PRO",
+                       "officialRelativePath":  "Config/WL_MINI_PRO/Colors/1.png",
+                       "publicPath":  "models/wl-mini-pro/1.png",
+                       "sha256":  "a7090ef2a774823af6a2cfd06e2f96a38b6fbbd6ec78dad796f0a644f21b1593",
+                       "bytes":  118269
+                   },
+                   {
+                       "modelGroup":  "wl-mini-pro",
+                       "officialUiFolder":  "WL_MINI_PRO",
+                       "officialRelativePath":  "Config/WL_MINI_PRO/Colors/2.png",
+                       "publicPath":  "models/wl-mini-pro/2.png",
+                       "sha256":  "b2e5a3771a3b427df962f1bf493b2ab1249f76219a3eea3444a6f687d97c5456",
+                       "bytes":  82856
+                   },
+                   {
+                       "modelGroup":  "wl-mini-pro",
+                       "officialUiFolder":  "WL_MINI_PRO",
+                       "officialRelativePath":  "Config/WL_MINI_PRO/Colors/3.png",
+                       "publicPath":  "models/wl-mini-pro/3.png",
+                       "sha256":  "b5fb23f67d4723d4a6ae0b690bd464707e7e6b9095bfdbfcee67d54e7ce9ab4f",
+                       "bytes":  70582
+                   },
+                   {
+                       "modelGroup":  "wlx-max",
+                       "officialUiFolder":  "WLX_MAX",
+                       "officialRelativePath":  "Config/WLX_MAX/Colors/1.png",
+                       "publicPath":  "models/wlx-max/1.png",
+                       "sha256":  "93ff4df9b9e66914bafde5c4034f39c9f1ebd70ce2427dff972ea47f6343d012",
+                       "bytes":  85963
+                   },
+                   {
+                       "modelGroup":  "wlx-max",
+                       "officialUiFolder":  "WLX_MAX",
+                       "officialRelativePath":  "Config/WLX_MAX/Colors/2.png",
+                       "publicPath":  "models/wlx-max/2.png",
+                       "sha256":  "d04994754f48b73533e0ab7b68493a732d7b1fef4526460c227fb7bda5fbca8a",
+                       "bytes":  65240
+                   },
+                   {
+                       "modelGroup":  "wlx-max",
+                       "officialUiFolder":  "WLX_MAX",
+                       "officialRelativePath":  "Config/WLX_MAX/Colors/3.png",
+                       "publicPath":  "models/wlx-max/3.png",
+                       "sha256":  "d42a7acf39579a75ad8faecb919f2806c6425be602e5bb7ce54d482dd6330250",
+                       "bytes":  87989
+                   },
+                   {
+                       "modelGroup":  "wlx-eid",
+                       "officialUiFolder":  "WLX_EID",
+                       "officialRelativePath":  "Config/WLX_EID/Colors/1.png",
+                       "publicPath":  "models/wlx-eid/1.png",
+                       "sha256":  "ecfc9f54ea6898864d73c6f51ac233e4b271497deab3f26ed5104547ce86fe82",
+                       "bytes":  86046
+                   },
+                   {
+                       "modelGroup":  "wlx-eid",
+                       "officialUiFolder":  "WLX_EID",
+                       "officialRelativePath":  "Config/WLX_EID/Colors/2.png",
+                       "publicPath":  "models/wlx-eid/2.png",
+                       "sha256":  "14ea75b347bdb0c217feb6499412a68aa7d6da3092dc5d7611ac6882dcdc2dcb",
+                       "bytes":  79111
+                   },
+                   {
+                       "modelGroup":  "wlx-eid",
+                       "officialUiFolder":  "WLX_EID",
+                       "officialRelativePath":  "Config/WLX_EID/Colors/3.png",
+                       "publicPath":  "models/wlx-eid/3.png",
+                       "sha256":  "d5f9069f1031bdba806e9b5dd60f7c22f3c8b9f99c0e7fb4befccbcc826c3463",
+                       "bytes":  88223
+                   },
+                   {
+                       "modelGroup":  "wl-x-pro",
+                       "officialUiFolder":  "WL_X_PRO",
+                       "officialRelativePath":  "Config/WL_X_PRO/Colors/1.png",
+                       "publicPath":  "models/wl-x-pro/1.png",
+                       "sha256":  "9359c23bb19af77ed7895e4ce5c310d18ad690368929bacef15ad091a3916b5f",
+                       "bytes":  62144
+                   },
+                   {
+                       "modelGroup":  "wl-x-pro",
+                       "officialUiFolder":  "WL_X_PRO",
+                       "officialRelativePath":  "Config/WL_X_PRO/Colors/2.png",
+                       "publicPath":  "models/wl-x-pro/2.png",
+                       "sha256":  "5aa4a91be8b5c2c5a3597cba0f526b160854a416b70733260e5d4bc91c77122d",
+                       "bytes":  86798
+                   },
+                   {
+                       "modelGroup":  "wl-x-pro",
+                       "officialUiFolder":  "WL_X_PRO",
+                       "officialRelativePath":  "Config/WL_X_PRO/Colors/3.png",
+                       "publicPath":  "models/wl-x-pro/3.png",
+                       "sha256":  "38d72a3e0ca3a6659860650b53d5213a623517de3ecd79eb6b1d6b7bd0fbeb6b",
+                       "bytes":  86180
+                   },
+                   {
+                       "modelGroup":  "wl-g",
+                       "officialUiFolder":  "WL_G",
+                       "officialRelativePath":  "Config/WL_G/Colors/1.png",
+                       "publicPath":  "models/wl-g/1.png",
+                       "sha256":  "84480dcf7ec9c39d1db1baa469d5ed23fc2163170a3f5644075f60a5bbd4e983",
+                       "bytes":  79124
+                   },
+                   {
+                       "modelGroup":  "wl-g",
+                       "officialUiFolder":  "WL_G",
+                       "officialRelativePath":  "Config/WL_G/Colors/2.png",
+                       "publicPath":  "models/wl-g/2.png",
+                       "sha256":  "40252cf8496254bfe8a752311b4f04e415630ea3977d6890ed4ac216f3d1bb90",
+                       "bytes":  116283
+                   },
+                   {
+                       "modelGroup":  "wl-g",
+                       "officialUiFolder":  "WL_G",
+                       "officialRelativePath":  "Config/WL_G/Colors/3.png",
+                       "publicPath":  "models/wl-g/3.png",
+                       "sha256":  "60a5c5e07f842215ce6b6c3bc70afda6886adbb5baaa711bd38410d0be813798",
+                       "bytes":  86577
+                   }
+               ]
+}

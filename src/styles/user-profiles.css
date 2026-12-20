@@ -1,7 +1,7 @@
 /* Super WLHUB · compact profile studio */
 .super-profiles { max-width: none !important; padding-top: 14px !important; }
 .super-profiles .profile-topline { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; flex-wrap: wrap; }
-.super-profiles .profile-top-tabs { position: static; flex-direction: row; flex: 1 1 600px; min-width: 0; gap: 8px; }
+.super-profiles .profile-top-tabs { position: static; flex-direction: row; flex: 1 1 0; min-width: 0; gap: 8px; }
 .super-profiles .profile-tab { flex: 1 1 0; min-width: 0; padding: 10px 12px; border-radius: 15px; gap: 9px; }
 .super-profiles .profile-tab-bar { display: none; }
 .super-profiles .profile-tab-icon { width: 34px; height: 34px; border-radius: 11px; flex: none; display: grid; place-items: center; }
@@ -10,8 +10,9 @@
 .super-profiles .profile-tab-top b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .super-profiles .profile-tab-top i { font-size: 9px; padding: 1px 5px; }
 .super-profiles .profile-tab-specs { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.super-profiles .profile-top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.super-profiles .profile-save-status { box-shadow: none; white-space: nowrap; }
+.super-profiles .profile-top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; flex-wrap: nowrap; }
+.super-profiles .profile-top-actions .profile-save-status { width: 172px; flex: 0 0 172px; justify-content: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: none; }
+.super-profiles .profile-top-actions .btn { flex: 0 0 auto; white-space: nowrap; }
 .super-profiles .profiles-layout { display: block; }
 .super-profiles .editor-column { gap: 12px; }
 .super-profiles .editor-toolbar { padding: 12px 15px; border-radius: 18px; }
@@ -23,18 +24,27 @@
 .super-profiles .edit-card-head h3 { font-size: 14px; }
 .super-profiles .profile-primary-row { display: grid; grid-template-columns: minmax(0, 1.04fr) minmax(0, .96fr); gap: 12px; align-items: stretch; }
 .super-profiles .profile-primary-row > .edit-card { margin-top: 0; height: 100%; }
-.super-profiles .dpi-primary-card { order: 2; }
+.super-profiles .dpi-primary-card { order: 2; display: flex; flex-direction: column; }
 .super-profiles .button-map-card { order: 1; }
 .super-profiles .dpi-grid { gap: 6px; }
-.super-profiles .dpi-primary-card .dpi-stage { padding: 6px; gap: 4px; border-radius: 12px; }
-.super-profiles .dpi-primary-card .stage-marker { width: 25px; min-width: 25px; height: 28px; border-radius: 8px; }
+.super-profiles .dpi-primary-card .dpi-stage { padding: 8px 6px; gap: 5px; border-radius: 12px; border-color: color-mix(in srgb, var(--stage-accent) 24%, var(--line)); background: color-mix(in srgb, var(--stage-accent) 3%, var(--surface-soft)); }
+.super-profiles .dpi-primary-card .dpi-stage.is-active { border-color: color-mix(in srgb, var(--stage-accent) 72%, var(--line)); background: color-mix(in srgb, var(--stage-accent) 10%, var(--surface)); box-shadow: 0 5px 13px color-mix(in srgb, var(--stage-accent) 13%, transparent); }
+.super-profiles .dpi-primary-card .stage-marker { width: 26px; min-width: 26px; height: 26px; border-radius: 50%; padding: 0; gap: 0; background: transparent !important; }
+.super-profiles .dpi-primary-card .stage-marker span { width: 24px; height: 24px; border-color: color-mix(in srgb, var(--stage-accent) 42%, var(--line)); background: color-mix(in srgb, var(--stage-accent) 10%, var(--surface)); color: var(--text); }
+.super-profiles .dpi-primary-card .dpi-stage.is-active .stage-marker span { color: var(--stage-ink, #fff) !important; background: var(--stage-accent) !important; border-color: var(--stage-accent) !important; box-shadow: 0 3px 8px color-mix(in srgb, var(--stage-accent) 26%, transparent); }
+.super-profiles .dpi-primary-card .stage-marker i { display: none; }
+.super-profiles .dpi-primary-card .dpi-input input { height: 30px; padding-left: 7px; }
+.super-profiles .dpi-primary-card .dpi-input.has-axis input { padding-left: 21px; }
+.super-profiles .dpi-primary-card .dpi-input.has-axis::before { content: attr(data-axis); position: absolute; left: 8px; bottom: 9px; z-index: 1; color: var(--text-3); font-size: 9px; font-weight: 800; line-height: 1; pointer-events: none; }
+.super-profiles .dpi-primary-card .dpi-input > span { display: none; }
+.super-profiles .dpi-primary-card .dpi-input small { bottom: 9px; right: 6px; font-size: 7.5px; }
 .super-profiles .dpi-primary-card .dpi-input small { font-size: 8px; }
 .super-profiles .dpi-primary-card .dpi-input input { font-size: 11px; }
 .super-profiles .dpi-primary-card .dpi-footer { gap: 8px; margin-top: 9px; }
 .super-profiles .dpi-primary-card .dpi-presets { display: none; }
 .super-profiles .dpi-primary-card .dpi-colors-row { margin-top: 8px; padding: 8px 0; }
 .super-profiles .dpi-primary-card .dpi-colors-label small { display: none; }
-.super-profiles .dpi-primary-card .polling-row { padding-top: 9px; gap: 8px; }
+.super-profiles .dpi-primary-card .polling-row { padding-top: 12px; gap: 8px; margin-top: auto; border-top: 1px solid var(--line); }
 .super-profiles .dpi-primary-card .polling-label small { display: none; }
 .super-profiles .dpi-primary-card .polling-segmented { flex-wrap: wrap; }
 .super-profiles .sensor-grid { gap: 9px; }
