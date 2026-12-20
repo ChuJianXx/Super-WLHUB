@@ -345,8 +345,16 @@ await step("settings", async () => {
   await page.locator('input[aria-label="选择用于替换主图的 PNG 文件"]').setInputFiles({ name: "main.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0]) });
   await page.waitForTimeout(900);
   check("接收器主图 PNG 替换返回备份路径与回读确认", (await page.locator(".receiver-image-list").innerText()).includes("pre-write-demo") && ((await page.locator(".toast").allInnerTexts()).join(" ").includes("主图已写入并整包回读一致")), (await page.locator(".receiver-image-list").innerText()).replace(/\n/g, " | "));
-  const pairButton = page.locator("button", { hasText: "RF 配对（实验暂停）" });
-  check("HUAN 设置页已暂停实验性 RF 配对入口", (await pairButton.count()) === 1 && (await pairButton.isDisabled()));
+  const pairButton = page.locator("button", { hasText: "RF 配对（双有线）" });
+  check("HUAN 设置页已恢复双有线 RF 配对入口", (await pairButton.count()) === 1 && !(await pairButton.isDisabled()));
+  await pairButton.click();
+  await page.waitForSelector(".modal-card");
+  const pairDialog = await page.locator(".modal-card").innerText();
+  check("RF 配对先显示双有线、重启与恢复默认提示", pairDialog.includes("HUAN 8K RF 配对") && pairDialog.includes("数据线直连且接收器同时在线") && pairDialog.includes("两次重启接收器") && pairDialog.includes("恢复默认"), pairDialog.replace(/\n/g, " | "));
+  await page.locator(".modal-foot .btn", { hasText: "执行 RF 配对" }).click();
+  await page.waitForTimeout(900);
+  check("RF 配对确认后返回官方流程完成提示（演示）", ((await page.locator(".toast").allInnerTexts()).join(" ").includes("已按官方流程完成 RF 配对请求")), (await page.locator(".toast").allInnerTexts()).join(" | "));
+  check("RF 配对演示完成后入口恢复可用", !(await pairButton.isDisabled()));
   await page.locator("button", { hasText: "清除表情关联（逻辑）" }).click();
   await page.waitForSelector(".modal-card");
   const logicalClearDialog = await page.locator(".modal-card").innerText();

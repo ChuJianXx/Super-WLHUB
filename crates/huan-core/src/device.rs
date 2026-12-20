@@ -8,7 +8,7 @@ use crate::models::{
     now_iso, parse_hex_color, ButtonMapping, DeviceSnapshot, DpiStage, ProfileSettings, ReceiverImageInfo,
     WheelLighting, DPI_MAX, DPI_MIN, MAX_DPI_STAGES, PROFILE_COUNT, STANDARD_BUTTON_CODES,
 };
-use crate::protocol::{build_request, parse_response, ProtocolError};
+use crate::protocol::{build_request, canonical_response, parse_response, ProtocolError};
 use crate::receiver_image::build_type1_program_packets;
 use crate::{PID_RECEIVER, PID_WIRED, VENDOR_ID};
 use encoding_rs::{GBK, UTF_16LE};
@@ -212,8 +212,7 @@ impl HuanHid {
         sleep(Duration::from_millis(100));
         let mut rx = [0u8; HID_BUFFER_LEN];
         let read = self.device.get_feature_report(&mut rx)?;
-        let response = parse_response(&rx[..read], 0, 0x81)?;
-        let handshake = parse_handshake(&response.data)?;
+        let handshake = parse_pairing_firmware_response(&rx[..read])?;
         if handshake.firmware == "0.0.0.0" {
             Err(DeviceError::InvalidData("配对重启后的固件版本仍为 0.0.0.0".into()))
         } else {
@@ -1457,6 +1456,33 @@ fn build_pairing_firmware_probe(report_type: u8) -> Result<[u8; 64], ProtocolErr
     Ok(packet)
 }
 
+/// Parse the raw official HUB response for getFirmwareVersionDeviceID(t).
+/// During pairing reboot the receiver answers report type 1 with declared
+/// payload length 6 (`A1 00 01 06 00 81 <fw4> <pid2>`). The generic parser
+/// intentionally accepts only normal report types 0/2, so pairing readiness
+/// must follow the vendor helper's raw layout instead.
+fn parse_pairing_firmware_response(raw: &[u8]) -> Result<Handshake, DeviceError> {
+    let frame = canonical_response(raw)?;
+    if frame[4] != 0 || frame[5] != 0x81 {
+        return Err(ProtocolError::CommandMismatch {
+            group: 0,
+            cmd: 0x81,
+            actual_group: frame[4],
+            actual_cmd: frame[5],
+        }
+        .into());
+    }
+    let declared = frame[3] as usize;
+    if declared > 58 || frame.len() < 6 + declared {
+        return Err(ProtocolError::PayloadTooShort {
+            declared,
+            available: frame.len().saturating_sub(6),
+        }
+        .into());
+    }
+    parse_handshake(&frame[6..6 + declared])
+}
+
 fn parse_handshake(data: &[u8]) -> Result<Handshake, DeviceError> {
     if data.len() < 6 {
         return Err(DeviceError::InvalidData(format!(
@@ -1624,6 +1650,21 @@ mod tests {
             assert_eq!(&packet[..6], &[0, 0, report_type, 16, 0, 0x81]);
             assert!(packet[6..].iter().all(|byte| *byte == 0));
         }
+    }
+
+    #[test]
+    fn pairing_firmware_parser_accepts_real_report_type1_response() {
+        let mut raw = [0u8; 64];
+        raw[..12].copy_from_slice(&[0xA1, 0x00, 0x01, 0x06, 0x00, 0x81, 0x00, 0x01, 0x01, 0x04, 0xA8, 0x63]);
+        let parsed = parse_pairing_firmware_response(&raw).unwrap();
+        assert_eq!(parsed.firmware, "0.1.1.4");
+        assert_eq!(parsed.device_pid, PID_RECEIVER);
+        // WebHID exposes the unnumbered report with a leading zero report ID.
+        let mut with_report_id = [0u8; 65];
+        with_report_id[1..].copy_from_slice(&raw);
+        let parsed = parse_pairing_firmware_response(&with_report_id).unwrap();
+        assert_eq!(parsed.firmware, "0.1.1.4");
+        assert_eq!(parsed.device_pid, PID_RECEIVER);
     }
 
     #[test]

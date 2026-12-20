@@ -1,0 +1,32 @@
+﻿HUAN HUB Local v0.21.2 real RF pairing validation
+User instruction: 同步做真机配对吧
+
+[svc] 已按官方流程完成 RF 配对请求；请确认鼠标无线连接恢复后重新读取设备状态
+RF PAIR SERVICE CHECK PASSED
+
+Receiver trace: pair-v0212b-rx.pcap size=
+64876
+ sha256=
+e9a5f9e8d5653a227d9fd5a943f8ccfeb16d3b49646e5049f435002b855a8084
+Mouse trace: pair-v0212b-mouse.pcap size=
+90794
+ sha256=
+482594a5c5e8848e5d4ec01c1c81e647b6fc51b573405e9dd992c41716ef434c
+
+Receiver SET_REPORT sequence:
+frame 55  t=1.107  00 00 01 04 00 8A ...                         get RF address
+frame 59  t=1.358  00 00 01 04 00 0A C6 9D F9 7B          setRFAddr(1,C6.9D.F9.7B)
+frame 63  t=1.609  00 00 00 06 00 0B 02 01 36 A7 A8 64 writeMousePIDToDongle(0,36A7,A864)
+frame 67  t=2.311  00 00 01 00 00 00 C0 ...                 defaultDevice c0(1) enter pairing reboot
+frame 533 t=4.444  00 00 01 10 00 81 ...                 phase-1 firmware probe type=1 declared=16
+frame 536 t=4.545  A1 00 01 06 00 81 00 01 01 04 A8 63 ... response 0.1.1.4 PID A863
+frame 537 t=4.545  00 00 00 00 00 00 C0 ...                 defaultDevice c0(0) exit pairing state
+frame 1003 t=6.724 00 00 00 10 00 81 ...                 phase-2 firmware probe type=0 declared=16
+frame 1006 t=6.825 A1 00 00 06 00 81 00 01 01 04 A8 63 ... response 0.1.1.4 PID A863
+
+Mouse SET_REPORT sequence:
+frame 55   t=0.849  00 00 01 04 00 8A ... get RF address
+frame 1491 t=6.820  00 00 02 01 00 0F 03 ... switchDongleType(2,3)
+frame 1494 t=7.021  A3 00 02 01 00 0F 03 ... reply echoes cmd0F/mode3 with A3 status; wireless recovered after unplug
+
+USER UNPLUGGED CABLE at 00:37:06; stability monitor follows in phase3y-rf-wireless-monitor.log

@@ -130,6 +130,7 @@ export function SettingsPage({
   const [writeMainBusy, setWriteMainBusy] = useState(false);
   const [writeMainResult, setWriteMainResult] = useState<ReceiverImageWriteResult | null>(null);
   const [pairBusy, setPairBusy] = useState(false);
+  const [pairConfirmTarget, setPairConfirmTarget] = useState(false);
   const [restoreAllBusy, setRestoreAllBusy] = useState(false);
   const [logicalClearBusy, setLogicalClearBusy] = useState(false);
   const [logicalClearTarget, setLogicalClearTarget] = useState(false);
@@ -217,6 +218,7 @@ export function SettingsPage({
     try {
       const message = await api.pairHuanReceiver(live.selectedDeviceId);
       notify(message);
+      setPairConfirmTarget(false);
       await onRefreshAll();
     } catch (error) {
       notify(errorMessage(error), "error");
@@ -521,7 +523,7 @@ export function SettingsPage({
                 <Switch checked={Boolean(receiverState?.micEnabled)} onChange={(checked) => void toggleReceiver("mic", checked)} disabled={receiverBusy || !receiverState?.supported} label="接收器麦克风状态" />
               </SettingRow>
               <div className="receiver-image-list">
-                <div className="receiver-image-head"><b>已存 LCD 图片元数据 · {receiverImages.length} 张</b><small>原图可备份；主图可替换并回读验证</small><Button className="receiver-export-btn" variant="secondary" size="sm" icon={<Download size={14} />} onClick={() => void exportReceiverImages()} loading={exportImagesBusy} disabled={!receiverState?.supported || receiverImages.length === 0 || writeMainBusy || pairBusy || restoreAllBusy || logicalClearBusy}>导出原始备份</Button><Button variant="secondary" size="sm" onClick={() => mainImageInputRef.current?.click()} loading={writeMainBusy} disabled={!receiverState?.supported || exportImagesBusy || receiverImages.length === 0 || pairBusy || restoreAllBusy || logicalClearBusy}>替换主图 PNG</Button>{selectedInfo?.modelKey === "huan" && <Button variant="secondary" size="sm" onClick={() => void restoreAllImages()} loading={restoreAllBusy} disabled={receiverBusy || exportImagesBusy || writeMainBusy || pairBusy || restoreAllBusy || logicalClearBusy}>从最近导出恢复全部</Button>}{selectedInfo?.modelKey === "huan" && <Button variant="secondary" size="sm" title="官方 cmd0x09 [02]：只清除主/随机表情激活状态，不擦除原始图片槽" onClick={() => setLogicalClearTarget(true)} loading={logicalClearBusy} disabled={receiverBusy || exportImagesBusy || writeMainBusy || pairBusy || restoreAllBusy || logicalClearBusy || !receiverState?.supported}>清除表情关联（逻辑）</Button>}{selectedInfo?.modelKey === "huan" && <Button variant="secondary" size="sm" title="v0.20.0 实测后暂停：请使用官方 HUB 配对" disabled>RF 配对（实验暂停）</Button>}<input ref={mainImageInputRef} type="file" accept="image/png" aria-label="选择用于替换主图的 PNG 文件" style={{ display: "none" }} onChange={(event) => void replaceMainImage(event)} /></div>
+                <div className="receiver-image-head"><b>已存 LCD 图片元数据 · {receiverImages.length} 张</b><small>原图可备份；主图可替换并回读验证</small><Button className="receiver-export-btn" variant="secondary" size="sm" icon={<Download size={14} />} onClick={() => void exportReceiverImages()} loading={exportImagesBusy} disabled={!receiverState?.supported || receiverImages.length === 0 || writeMainBusy || pairBusy || restoreAllBusy || logicalClearBusy}>导出原始备份</Button><Button variant="secondary" size="sm" onClick={() => mainImageInputRef.current?.click()} loading={writeMainBusy} disabled={!receiverState?.supported || exportImagesBusy || receiverImages.length === 0 || pairBusy || restoreAllBusy || logicalClearBusy}>替换主图 PNG</Button>{selectedInfo?.modelKey === "huan" && <Button variant="secondary" size="sm" onClick={() => void restoreAllImages()} loading={restoreAllBusy} disabled={receiverBusy || exportImagesBusy || writeMainBusy || pairBusy || restoreAllBusy || logicalClearBusy}>从最近导出恢复全部</Button>}{selectedInfo?.modelKey === "huan" && <Button variant="secondary" size="sm" title="官方 cmd0x09 [02]：只清除主/随机表情激活状态，不擦除原始图片槽" onClick={() => setLogicalClearTarget(true)} loading={logicalClearBusy} disabled={receiverBusy || exportImagesBusy || writeMainBusy || pairBusy || restoreAllBusy || logicalClearBusy || !receiverState?.supported}>清除表情关联（逻辑）</Button>}{selectedInfo?.modelKey === "huan" && <Button variant="secondary" size="sm" title="需鼠标数据线直连且接收器同时在线；执行前二次确认" onClick={() => setPairConfirmTarget(true)} loading={pairBusy} disabled={receiverBusy || exportImagesBusy || writeMainBusy || restoreAllBusy || logicalClearBusy || pairBusy || !receiverState?.supported}>RF 配对（双有线）</Button>}<input ref={mainImageInputRef} type="file" accept="image/png" aria-label="选择用于替换主图的 PNG 文件" style={{ display: "none" }} onChange={(event) => void replaceMainImage(event)} /></div>
                 {receiverImages.length === 0 ? (
                   <span className="receiver-image-empty">当前未读取到已存图片元数据（演示模式或设备未存图片）</span>
                 ) : receiverImages.map((image) => (
@@ -547,7 +549,7 @@ export function SettingsPage({
               </div>
               <div className="data-note">
                 <Info size={15} />
-                <p>切换前先读取原值；写入后回读，不一致会自动恢复原值并报错。仅 HUAN 接收器通道开放真实状态与图片操作，演示模式只模拟界面。<b>“清除表情关联（逻辑）”</b>按官方抓包结果发送 cmd0x09 data[02]，只清除主/随机表情的激活状态；固件 0.1.1.4 不会擦除已存原始图片槽，本页仍会显示并从设备读回的图片元数据，不能用它清除隐私数据或释放存储。RF 配对实验已暂停。</p>
+                <p>切换前先读取原值；写入后回读，不一致会自动恢复原值并报错。仅 HUAN 接收器通道开放真实状态与图片操作，演示模式只模拟界面。<b>“清除表情关联（逻辑）”</b>按官方抓包结果发送 cmd0x09 data[02]，只清除主/随机表情的激活状态；固件 0.1.1.4 不会擦除已存原始图片槽，本页仍会显示并从设备读回的图片元数据，不能用它清除隐私数据或释放存储。RF 配对仅在鼠标数据线直连且接收器同时在线时可用，执行前需二次确认，写入期间设备会短暂断开。</p>
               </div>
             </section>
           )}
@@ -646,6 +648,16 @@ export function SettingsPage({
         </div>
       </div>
 
+      <ConfirmDialog
+        open={pairConfirmTarget}
+        title="HUAN 8K RF 配对"
+        message="将按官方 HUB 1.0.43 顺序读取两端 RF 地址，向接收器写入 RF 地址与有线鼠标 VID/PID，两次重启接收器并切换鼠标到 8K 模式。需要鼠标数据线直连且接收器同时在线；写入期间设备会短暂断开。若配对后出现异常，请在官方 HUB 中对接收器恢复默认。是否继续？"
+        confirmLabel="执行 RF 配对"
+        danger
+        busy={pairBusy}
+        onClose={() => { if (!pairBusy) setPairConfirmTarget(false); }}
+        onConfirm={() => void pairReceiver()}
+      />
       <ConfirmDialog
         open={logicalClearTarget}
         title="清除主/随机表情关联"
