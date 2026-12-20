@@ -1,4 +1,4 @@
-import { Check, Image as ImageIcon, MonitorSmartphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Check, ExternalLink, Image as ImageIcon, MonitorSmartphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import type { LiveState, ReceiverImagePreview, ReceiverImageSelection, ReceiverState } from "../types";
@@ -75,6 +75,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
   const [staged, setStaged] = useState<StagedImage[] | null>(null);
   const [applyBusy, setApplyBusy] = useState(false);
   const [preparingImages, setPreparingImages] = useState(false);
+  const [hubLaunching, setHubLaunching] = useState(false);
   const mainUploadRef = useRef<HTMLInputElement>(null);
   const randomUploadRef = useRef<HTMLInputElement>(null);
   const current = live ?? fetched;
@@ -166,6 +167,23 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
       // The long read-only transfer yields to a real control write and resumes
       // automatically once the switch has been confirmed.
       if (previews === null) setPreviewReload((value) => value + 1);
+    }
+  };
+
+  const openOfficialHub = async () => {
+    if (hubLaunching) return;
+    setHubLaunching(true);
+    try {
+      const path = await api.detectOfficialHub();
+      if (!path) {
+        notify("请先在“设置 → 官方 HUB”选择官方 HUB 安装位置", "info");
+        return;
+      }
+      notify(await api.launchOfficialHub(path), "success");
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    } finally {
+      setHubLaunching(false);
     }
   };
 
@@ -324,12 +342,22 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
         <span className="receiver-user-icon"><MonitorSmartphone size={19} /></span>
         <div>
           <h3>接收器屏幕</h3>
-          <p>三档配置共用 · {RECEIVER_WRITE_ENABLED ? info?.displayName ?? "接收器" : "只读安全模式 · 图片写入已暂停"}</p>
+          <p>{RECEIVER_WRITE_ENABLED ? `三档配置共用 · ${info?.displayName ?? "接收器"}` : "三档配置共用 · 功能已冻结，请前往官方 HUB"}</p>
         </div>
         <button type="button" className="receiver-refresh" aria-label="刷新接收器当前图片" title="刷新当前图片" onClick={refreshPreviews} disabled={previews === null && !previewError}>
           <RefreshCw size={14} className={previews === null && !previewError ? "spin" : ""} />
         </button>
       </header>
+
+      <div className="receiver-official-notice" role="note" aria-label="幻接收器模块暂停维护说明">
+        <div>
+          <b>幻接收器模块暂停开发</b>
+          <p>屏幕图片、随机图、配对与固件升级请使用万灵官方 HUB。本页仅保留只读预览，已移出后续 UI 设计范围。</p>
+        </div>
+        <button type="button" onClick={() => void openOfficialHub()} disabled={hubLaunching}>
+          <ExternalLink size={12} />{hubLaunching ? "正在启动…" : "前往官方 HUB"}
+        </button>
+      </div>
 
       <div className="receiver-screen-main">
         <div className="receiver-current-pane">

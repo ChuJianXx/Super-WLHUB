@@ -830,9 +830,11 @@
   transition: border-color 0.16s ease, background 0.16s ease, opacity 0.16s ease;
 }
 
+/* Scene rows are read-only containers; their switches and action buttons carry
+   the hover feedback. Cancel the legacy .rule-row:hover lift as well. */
 .v2-auto-page.user-auto .v2-scenes-panel .v2-scene-row:hover {
-  border-color: color-mix(in srgb, var(--mint) 32%, var(--line));
-  background: var(--surface);
+  border-color: var(--line);
+  background: var(--surface-soft);
   box-shadow: none;
 }
 
@@ -1908,5 +1910,126 @@
 
   .ua-quick-panel {
     padding: 12px;
+  }
+}
+
+/* Runtime cards use one restrained state language across the page. */
+.v2-auto-page.user-auto .v2-auto-hero {
+  border-color: color-mix(in srgb, var(--line) 82%, var(--mint-soft));
+  box-shadow: 0 14px 30px color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.v2-auto-page.user-auto .v2-runtime-card {
+  border-color: color-mix(in srgb, var(--line) 80%, var(--mint-soft));
+  background: linear-gradient(150deg, var(--surface) 0%, color-mix(in srgb, var(--surface) 96%, var(--mint-soft)) 100%);
+}
+
+.v2-auto-page.user-auto .v2-scenes-panel {
+  border-color: color-mix(in srgb, var(--line) 86%, var(--mint-soft));
+}
+
+.v2-auto-page.user-auto .v2-scene-row {
+  border-color: color-mix(in srgb, var(--line) 78%, transparent);
+}
+
+/* Keep persistent copy focused on the state and the next action. */
+.v2-auto-page.user-auto .v2-runtime-card > header {
+  align-items: center;
+}
+
+.v2-auto-page.user-auto .v2-runtime-meta small {
+  font-size: 10.5px;
+}
+
+.v2-auto-page.user-auto .v2-runtime-meta b {
+  font-size: 12.5px;
+}
+
+.v2-auto-page.user-auto .v2-runtime-message {
+  min-height: 0;
+  font-size: 12px;
+}
+
+.v2-auto-page.user-auto .v2-runtime-card.tone-red .v2-runtime-message {
+  display: block;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 1121px) and (max-width: 1699px) {
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-control {
+    grid-template-columns: minmax(170px, .9fr) minmax(180px, 1fr);
+  }
+}
+
+@media (min-width: 721px) and (max-width: 1120px) {
+  .v2-auto-page.user-auto .v2-auto-control,
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-control {
+    grid-template-columns: minmax(170px, .9fr) minmax(180px, 1fr);
+  }
+}
+
+/* The quick switch is a floating panel: opening it must not squeeze or reflow
+   the page beneath it. Match the closed-page geometry at every width. */
+.v2-auto-page.user-auto.has-quick-panel.ua-dock-left,
+.v2-auto-page.user-auto.has-quick-panel.ua-dock-right {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.v2-auto-page.user-auto.has-quick-panel .v2-auto-hero {
+  grid-template-columns: minmax(0, 1fr) minmax(304px, 340px);
+}
+
+.v2-auto-page.user-auto.has-quick-panel .v2-auto-control {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px 18px;
+  border-top: 0;
+  border-left: 1px solid var(--line);
+}
+
+.v2-auto-page.user-auto.has-quick-panel .v2-auto-columns {
+  grid-template-columns: minmax(0, 1fr) minmax(310px, 352px);
+}
+
+.v2-auto-page.user-auto.has-quick-panel .v2-auto-side {
+  display: flex;
+}
+
+@media (max-width: 1280px) {
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-hero {
+    grid-template-columns: minmax(0, 1fr) minmax(288px, 318px);
+  }
+
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(292px, 320px);
+  }
+}
+
+@media (max-width: 1120px) {
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-hero {
+    grid-template-columns: 1fr;
+  }
+
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-control {
+    display: grid;
+    grid-template-columns: minmax(170px, .9fr) minmax(180px, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .v2-auto-page.user-auto.has-quick-panel .v2-auto-side {
+    display: block;
   }
 }

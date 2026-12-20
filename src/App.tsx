@@ -42,6 +42,7 @@ function HubApp() {
   const liveRef = useRef<LiveState | null>(null);
   const liveSignatureRef = useRef("");
   const profileSaveFlushRef = useRef<(() => Promise<boolean>) | null>(null);
+  const deviceSwitchSeqRef = useRef(0);
   liveRef.current = live;
 
   const registerProfileSaveFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -118,13 +119,38 @@ function HubApp() {
   const selectDevice = useCallback(
     async (id: string) => {
       if (id === liveRef.current?.selectedDeviceId) return;
+      // Rapid clicks must not let an older response land on top of a newer one.
+      const seq = ++deviceSwitchSeqRef.current;
+      const stale = () => seq !== deviceSwitchSeqRef.current;
+      // The profile editor autosaves on a debounce and also on blur. Switching the
+      // device re-reads the snapshot and unmounts that editor, so a pending write
+      // must finish first or it would land on the newly selected device.
+      const flush = profileSaveFlushRef.current;
+      if (flush) {
+        let saved = false;
+        try {
+          saved = await flush();
+        } catch (error) {
+          if (!stale()) notify(errorMessage(error), "error");
+          return;
+        }
+        if (stale()) return;
+        if (!saved) {
+          notify("当前配置尚未成功保存，已取消切换设备", "error");
+          return;
+        }
+        // The flush re-reads the device; ignore a click that a newer selection made stale.
+        if (id === liveRef.current?.selectedDeviceId) return;
+      }
       try {
         const next = await api.selectDevice(id);
+        if (stale()) return;
         applyLive(next);
         const full = await api.bootstrap();
+        if (stale()) return;
         applyBootstrap(full);
       } catch (error) {
-        notify(errorMessage(error), "error");
+        if (!stale()) notify(errorMessage(error), "error");
       }
     },
     [applyBootstrap, applyLive, notify],
@@ -180,6 +206,21 @@ function HubApp() {
       window.clearInterval(interval);
     };
   }, [applyBootstrap, bootstrap !== null]);
+
+  // Desktop shell: the browser/webview context menu is never part of the product.
+  // A document-level capture listener also covers portals (modal overlays, toasts)
+  // and native select/input menus, which React handlers on the shell would miss.
+  // Only the contextmenu event is cancelled: mousedown/mouseup still deliver the
+  // real right-button events the macro recorder and button mapping rely on.
+  useEffect(() => {
+    const suppressContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+    };
+    document.addEventListener("contextmenu", suppressContextMenu, true);
+    return () => {
+      document.removeEventListener("contextmenu", suppressContextMenu, true);
+    };
+  }, []);
 
   const toggleTheme = useCallback(async () => {
     const current = liveRef.current;

@@ -96,6 +96,14 @@ function statePresentation(state: string) {
   }
 }
 
+/** A stopped master switch overrides passive per-device engine states. */
+function deviceStatePresentation(state: string, autoEnabled: boolean) {
+  const passive = state === "idle" || state === "observing";
+  if (!autoEnabled && passive) return statePresentation("disabled");
+  if (passive) return { title: "守护中", tone: "mint", Icon: Radar };
+  return statePresentation(state);
+}
+
 function sceneApplies(scene: SceneRule, device: DeviceInfo) {
   return scene.scope === "all" || scene.deviceIds.includes(device.id);
 }
@@ -166,10 +174,16 @@ export function AutoPage({
   const runtimeState = selectedRuntime?.state ?? live.runtime.state;
   const pausedAtRest = !live.settings.autoSwitchEnabled && (runtimeState === "observing" || runtimeState === "idle");
   const runtimeMessage = pausedAtRest ? "自动切换已暂停，仍可手动切换" : (selectedRuntime?.message ?? live.runtime.message);
+  const showRuntimeMessage = Boolean(selectedDevice?.sleeping || pausedAtRest || !["idle", "observing", "disabled"].includes(runtimeState));
   const presentation = statePresentation(pausedAtRest ? "disabled" : runtimeState);
   const RuntimeIcon = presentation.Icon;
   const selectedLocals = localProfiles.filter((profile) => profile.deviceId === selectedDevice?.id);
   const dockSide = quickDock.endsWith("left") ? "left" : "right";
+  const matchedSceneLabel = (id?: string | null) => {
+    if (!id) return null;
+    const scene = scenes.find((item) => item.id === id);
+    return scene ? scene.processName.replace(/\.exe$/i, "") : id;
+  };
 
   useLayoutEffect(() => {
     if (!quickOpen) return;
@@ -378,7 +392,6 @@ export function AutoPage({
               {live.settings.autoSwitchEnabled ? "已开启" : "已暂停"}
             </span>
           </div>
-          <p>目标应用在前台时临时切换，退出恢复原选择；手动选择会成为新的原选择。</p>
         </div>
         <div className="page-actions">
           <span className="ua-quick-trigger" ref={quickTriggerRef}>
@@ -406,7 +419,7 @@ export function AutoPage({
             <span className={`v2-status-icon tone-${presentation.tone}`}><RuntimeIcon size={19} /></span>
             <div className="ua-status-copy">
               <h2>{presentation.title}</h2>
-              <p title={runtimeMessage}>{runtimeMessage}</p>
+              {showRuntimeMessage && <p title={runtimeMessage}>{runtimeMessage}</p>}
             </div>
             <div className="v2-auto-stats" aria-label="自动切换概况">
               <div><small>启用场景</small><b>{enabledSceneCount}<span> / {scenes.length}</span></b></div>
@@ -419,9 +432,7 @@ export function AutoPage({
               <div className="ua-node-copy">
                 <small>当前前台</small>
                 <b title={currentApp?.processName}>{currentApp?.processName ?? "等待前台窗口"}</b>
-                <span title={currentApp?.windowTitle || undefined}>
-                  {currentApp?.windowTitle || (demo ? "在演示控制台模拟应用" : "等待应用来到前台")}
-                </span>
+                {currentApp?.windowTitle && <span title={currentApp.windowTitle}>{currentApp.windowTitle}</span>}
               </div>
             </div>
             <ArrowRight size={16} className="v2-flow-arrow" />
@@ -430,9 +441,7 @@ export function AutoPage({
               <div className="ua-node-copy">
                 <small>当前选中设备 · {selectedDevice?.displayName ?? "—"}</small>
                 <b title={selectedRuntime?.targetLabel}>{selectedRuntime?.targetLabel ?? "保持当前"}</b>
-                <span>
-                  {selectedRuntime?.matchedRuleId ? `命中场景 ${selectedRuntime.matchedRuleId}` : "当前应用不是目标，原选择配置生效"}
-                </span>
+                {selectedRuntime?.matchedRuleId && <span title={selectedRuntime.matchedRuleId}>命中场景 {matchedSceneLabel(selectedRuntime.matchedRuleId)}</span>}
               </div>
             </div>
           </div>
@@ -440,8 +449,7 @@ export function AutoPage({
         <aside className="v2-auto-control">
           <div className="master-switch-card">
             <div>
-              <strong>自动切换</strong>
-              <small>{live.settings.autoSwitchEnabled ? "已开启" : "已暂停"} · 防抖 {live.settings.debounceMs} ms</small>
+              <strong title="目标应用在前台时临时切换，退出恢复原选择。手动选择会成为新的原选择。">自动切换</strong>
             </div>
             <Switch
               checked={live.settings.autoSwitchEnabled}
@@ -464,14 +472,12 @@ export function AutoPage({
               ))}
             </select>
           </label>
-          <p className="v2-control-note">退出目标应用后恢复原选择；手动选择成为新的原选择。</p>
         </aside>
       </section>
 
       <section className="v2-runtime-section">
         <div className="v2-section-head">
           <h2>设备运行状态</h2>
-          <span className="v2-soft-note">串行写入 · 回读校验</span>
         </div>
         {live.devices.length === 0 ? (
           <div className="ua-runtime-empty panel">
@@ -488,25 +494,27 @@ export function AutoPage({
               const localActive = localProfiles.find(
                 (profile) => profile.id === (view?.activeLocalProfileId ?? device.activeLocalProfileId),
               );
-              const state = statePresentation(view?.state ?? "idle");
+              const rawState = view?.state ?? "idle";
+              const state = deviceStatePresentation(rawState, live.settings.autoSwitchEnabled);
               const StateIcon = state.Icon;
-              const boardCount = device.capabilities?.profileCount ?? device.profileCount;
+              const showDeviceMessage = view && (device.sleeping || !["idle", "observing", "disabled"].includes(rawState));
               const lastSource = view?.lastSwitch?.source === "auto"
                 ? "自动"
                 : view?.lastSwitch?.source === "restore" ? "恢复" : "手动";
+              const footerDetail = view?.suppressedProcess
+                ? "手动保持当前应用"
+                : view?.lastSwitch
+                  ? `最近：配置 ${view.lastSwitch.profile} · ${lastSource}`
+                  : null;
               return (
                 <article key={device.id} className={`v2-runtime-card tone-${state.tone} ${device.id === selectedId ? "is-selected" : ""}`}>
                   <header>
                     <div className="ua-runtime-title">
-                      <span className="v2-device-model">{device.modelNameEn || device.modelName}</span>
-                      <h3>{device.displayName}</h3>
-                      <small title={`固件 ${device.firmware}`}>
-                        {device.modelName} · {device.connectionLabel} · {boardCount} 档板载
-                      </small>
+                      <h3 title={`${device.connectionLabel} · 固件 ${device.firmware}`}>{device.displayName}</h3>
                     </div>
                     <span className={`v2-runtime-badge tone-${state.tone}`}><StateIcon size={12} /> {state.title}</span>
                   </header>
-                  <p className="v2-runtime-message" title={view?.message}>{view?.message ?? "等待自动引擎评估"}</p>
+                  {showDeviceMessage && <p className="v2-runtime-message" title={view.message}>{view.message}</p>}
                   <div className="v2-runtime-meta">
                     <div>
                       <small>目标</small>
@@ -522,18 +530,12 @@ export function AutoPage({
                     </div>
                     <div>
                       <small>命中场景</small>
-                      <b title={view?.matchedRuleId ?? undefined}>{view?.matchedRuleId ?? "—"}</b>
+                      <b title={view?.matchedRuleId ?? undefined}>{matchedSceneLabel(view?.matchedRuleId) ?? "—"}</b>
                     </div>
                   </div>
                   <footer>
                     <span><span className={`device-dot ${device.connected ? "" : "is-offline"}`} /> {device.connected ? "在线" : "离线"}</span>
-                    <span>
-                      {view?.suppressedProcess
-                        ? "手动保持当前应用"
-                        : view?.lastSwitch
-                          ? `最近：配置 ${view.lastSwitch.profile} · ${lastSource}`
-                          : "尚未切换"}
-                    </span>
+                    {footerDetail && <span>{footerDetail}</span>}
                   </footer>
                 </article>
               );
@@ -548,7 +550,6 @@ export function AutoPage({
             <span className="demo-console-icon"><FlaskConical size={16} /></span>
             <div>
               <b>演示控制台 · {live.devices.length} 台虚拟设备</b>
-              <p>模拟前台应用，验证各设备的目标解析。</p>
             </div>
           </div>
           <div className="demo-console-actions">
@@ -594,7 +595,6 @@ export function AutoPage({
           <div className="rules-head">
             <div>
               <h2>应用场景 <span>{scenes.length}</span></h2>
-              <p>按优先级匹配，每台设备可应用不同目标。</p>
             </div>
             <Button variant="primary" icon={<Plus size={16} />} onClick={openNew}>新增场景</Button>
           </div>
@@ -661,7 +661,7 @@ export function AutoPage({
             <div className="v2-side-head">
               <div>
                 <h2>本地软件配置</h2>
-                <p>{selectedDevice ? `${selectedDevice.displayName} · 将当前配置另存并用于场景` : "连接设备后可保存本地配置"}</p>
+                <p>{selectedDevice?.displayName ?? "连接设备后可保存本地配置"}</p>
               </div>
               <span className="v2-count-badge">{selectedLocals.length}</span>
             </div>

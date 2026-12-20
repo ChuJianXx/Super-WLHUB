@@ -110,7 +110,7 @@ await step("final-user-layout", async () => {
   await page.waitForTimeout(100);
   check("可返回查看设备当前主图片", (await page.locator(".receiver-preview-caption").innerText()).includes("当前图片 · 360×360") && (await page.locator(".receiver-preview-stage img").getAttribute("src")).includes("WL24.png"));
   const receiverReadOnlyText = await page.locator(".receiver-user-card").innerText();
-  check("v0.23.5接收器明确显示只读安全模式并暂停图片写入", receiverReadOnlyText.includes("只读安全模式 · 图片写入已暂停"));
+  check("接收器卡片明确冻结幻接收器模块并引导前往官方HUB", receiverReadOnlyText.includes("幻接收器模块暂停开发") && receiverReadOnlyText.includes("屏幕图片、随机图、配对与固件升级请使用万灵官方 HUB") && receiverReadOnlyText.includes("已移出后续 UI 设计范围") && (await page.locator(".receiver-official-notice button").innerText()).includes("前往官方 HUB"));
   check("安全回滚版不渲染应用、暂存、上传或修改图片按钮", (await page.locator(".receiver-staging, .receiver-picked-actions, .receiver-apply-btn, .receiver-gallery-tools button, input[aria-label=导入自定义主图], input[aria-label=导入自定义随机图片]").count()) === 0);
   check("只读模式下当前两张图片与官方图库预览完整保留", (await page.locator(".receiver-current-thumb:not(.is-loading) img").count()) === 2 && (await page.locator(".receiver-preset").count()) === 25);
   const autoCardPlacement = await page.locator(".device-info-card .hero-auto-card").boundingBox();
@@ -207,7 +207,7 @@ await step("auto-multi-device", async () => {
   check("快速开关弹窗可关闭", (await page.locator("#ua-quick-switch-panel").count()) === 0);
   await page.locator('select[aria-label="切换防抖时长"]').selectOption("200");
   await page.waitForTimeout(700);
-  check("切换防抖可在界面调整", (await page.locator(".v2-auto-control").innerText()).includes("防抖 200 ms"), (await page.locator(".v2-auto-control").innerText()).replace(/\s+/g, " "));
+  check("切换防抖可在界面调整", (await page.locator('select[aria-label="切换防抖时长"]').inputValue()) === "200", await page.locator('select[aria-label="切换防抖时长"]').inputValue());
   await page.locator(".demo-app-btn", { hasText: "HuanDemo-Work" }).click();
   await page.waitForTimeout(180);
   await shot("03-auto-candidate.png");

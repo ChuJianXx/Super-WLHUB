@@ -1,0 +1,116 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "viewport": "1428x932 and responsive widths",
+  "checks": [
+    {
+      "name": "浏览器 Mock，无 Tauri runtime",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "非交互指标卡悬停不位移、不改变底色或描边",
+      "ok": true,
+      "detail": "{\"statBefore\":{\"transform\":\"none\",\"backgroundColor\":\"rgb(244, 247, 245)\",\"borderColor\":\"color(srgb 0.887373 0.933804 0.916235)\"},\"statAfter\":{\"transform\":\"none\",\"backgroundColor\":\"rgb(244, 247, 245)\",\"borderColor\":\"color(srgb 0.887373 0.933804 0.916235)\"}}"
+    },
+    {
+      "name": "活动板载配置卡同时保留圆角内描边与外阴影",
+      "ok": true,
+      "detail": "color(srgb 0.164706 0.784314 0.647059 / 0.24) 0px 0px 0px 1px inset, color(srgb 0.137255 0.792157 0.65098 / 0.1) 0px 10px 24px 0px"
+    },
+    {
+      "name": "设置项悬停不右移，不暗示整行可点击",
+      "ok": true,
+      "detail": "{\"transform\":\"none\",\"cursor\":\"auto\"}"
+    },
+    {
+      "name": "活动页所有时间线卡片四边完整，含最后一张",
+      "ok": true,
+      "detail": "[{\"top\":\"1px\",\"right\":\"1px\",\"bottom\":\"1px\",\"left\":\"1px\",\"radius\":\"14px\"},{\"top\":\"1px\",\"right\":\"1px\",\"bottom\":\"1px\",\"left\":\"1px\",\"radius\":\"14px\"},{\"top\":\"1px\",\"right\":\"1px\",\"bottom\":\"1px\",\"left\":\"1px\",\"radius\":\"14px\"}]"
+    },
+    {
+      "name": "只读活动记录悬停不位移、不变色",
+      "ok": true,
+      "detail": "{\"timelineBefore\":{\"transform\":\"none\",\"backgroundColor\":\"color(srgb 0.968941 0.977412 0.971765)\",\"borderColor\":\"color(srgb 0.890196 0.921569 0.905882 / 0.88)\"},\"timelineAfter\":{\"transform\":\"none\",\"backgroundColor\":\"color(srgb 0.968941 0.977412 0.971765)\",\"borderColor\":\"color(srgb 0.890196 0.921569 0.905882 / 0.88)\"}}"
+    },
+    {
+      "name": "总开关开启且无前台应用时设备卡显示守护中",
+      "ok": true,
+      "detail": "[\"守护中\",\"守护中\",\"守护中\"]"
+    },
+    {
+      "name": "设备运行卡页脚没有空占位节点",
+      "ok": true,
+      "detail": "[[\"在线\"],[\"在线\"],[\"在线\"]]"
+    },
+    {
+      "name": "关闭自动切换后所有空闲设备卡同步显示已暂停，不再显示守护中",
+      "ok": true,
+      "detail": "[\"自动切换已暂停\",\"自动切换已暂停\",\"自动切换已暂停\"]"
+    },
+    {
+      "name": "暂停时页头显示已暂停并给出仍可手动切换的说明",
+      "ok": true,
+      "detail": "自动切换已暂停 |  | 自动切换已暂停，仍可手动切换 |  | 启用场景 | 3 / 3 | 在线设备 | 3 / 3 | 当前前台 | 等待前台窗口 | 当前选中设备 · 幻 HUAN 8K | 保持当前"
+    },
+    {
+      "name": "恢复总开关后空闲设备卡回到守护中",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "弹窗遮罩空白处右键按下不关闭弹窗",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "弹窗遮罩空白处左键按下保持原有可关闭行为",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "命中场景对用户显示场景名称而非原始规则 ID",
+      "ok": true,
+      "detail": "{\"runtimeInfo\":{\"ruleId\":\"demo-game\",\"name\":\"HuanDemo-Game\"},\"targetLabel\":\"命中场景 HuanDemo-Game\"}"
+    },
+    {
+      "name": "打开快速开关浮层在1428/1280/980宽均不挤压或移动主卡、运行区与下方栏目",
+      "ok": true,
+      "detail": "[{\"width\":1428,\"before\":[[\"v2-auto-hero panel\",49,269,1330,134.39],[\"v2-runtime-section\",49,415.39,1330,150.09],[\"v2-auto-columns\",49,637.48,1330,340.81]],\"after\":[[\"v2-auto-hero panel\",49,269,1330,134.39],[\"v2-runtime-section\",49,415.39,1330,150.09],[\"v2-auto-columns\",49,637.48,1330,340.81]],\"delta\":[0,0,0]},{\"width\":1280,\"before\":[[\"v2-auto-hero panel\",42,267,1196,134.39],[\"v2-runtime-section\",42,413.39,1196,150.09],[\"v2-auto-columns\",42,635.48,1196,340.81]],\"after\":[[\"v2-auto-hero panel\",42,267,1196,134.39],[\"v2-runtime-section\",42,413.39,1196,150.09],[\"v2-auto-columns\",42,635.48,1196,340.81]],\"delta\":[0,0,0]},{\"width\":980,\"before\":[[\"v2-auto-hero panel\",36,265,908,198.39],[\"v2-runtime-section\",36,475.39,908,150.09],[\"v2-auto-columns\",36,697.48,908,534.2]],\"after\":[[\"v2-auto-hero panel\",36,265,908,198.39],[\"v2-runtime-section\",36,475.39,908,150.09],[\"v2-auto-columns\",36,697.48,908,534.2]],\"delta\":[0,0,0]}]"
+    },
+    {
+      "name": "自动切换只读运行卡悬停不抬升、不变色",
+      "ok": true,
+      "detail": "{\"runtimeBefore\":{\"transform\":\"none\",\"borderColor\":\"color(srgb 0.498667 0.854275 0.773333)\"},\"runtimeAfter\":{\"transform\":\"none\",\"borderColor\":\"color(srgb 0.498667 0.854275 0.773333)\"}}"
+    },
+    {
+      "name": "场景容器悬停不冒充可点击卡片，按钮各自保留交互反馈",
+      "ok": true,
+      "detail": "{\"sceneBefore\":{\"borderColor\":\"rgb(227, 235, 231)\",\"backgroundColor\":\"rgb(244, 247, 245)\",\"boxShadow\":\"none\"},\"sceneAfter\":{\"borderColor\":\"rgb(227, 235, 231)\",\"backgroundColor\":\"rgb(244, 247, 245)\",\"boxShadow\":\"none\"}}"
+    },
+    {
+      "name": "按键映射含2/3/4个控件时都在单行排列，行高一致",
+      "ok": true,
+      "detail": "[{\"code\":\"1\",\"fields\":2,\"height\":52.88,\"fieldWidths\":[190,190]},{\"code\":\"2\",\"fields\":2,\"height\":52.88,\"fieldWidths\":[190,190]},{\"code\":\"3\",\"fields\":3,\"height\":52.88,\"fieldWidths\":[125,125,125]},{\"code\":\"4\",\"fields\":4,\"height\":52.88,\"fieldWidths\":[92,92,92,92]},{\"code\":\"5\",\"fields\":2,\"height\":52.88,\"fieldWidths\":[190,190]}]"
+    },
+    {
+      "name": "按键映射动态列宽没有压缩为负值或溢出列表",
+      "ok": true,
+      "detail": "[[\"1\",[190,190]],[\"2\",[190,190]],[\"3\",[125,125,125]],[\"4\",[92,92,92,92]],[\"5\",[190,190]]]"
+    },
+    {
+      "name": "桌面并排时按键映射卡缩短至与 DPI 卡完全同高并上下对齐",
+      "ok": true,
+      "detail": "{\"buttonTop\":392.796875,\"buttonBottom\":761.171875,\"buttonHeight\":368.375,\"dpiTop\":392.796875,\"dpiBottom\":761.171875,\"dpiHeight\":368.375}"
+    },
+    {
+      "name": "备份条目悬停不位移、不变色，不冒充整行可点击",
+      "ok": true,
+      "detail": "{\"transform\":\"none\",\"cursor\":\"auto\",\"backgroundColor\":\"rgb(244, 247, 245)\",\"borderColor\":\"color(srgb 0.890196 0.921569 0.905882 / 0.78)\"}"
+    }
+  ],
+  "errors": [],
+  "passed": 21,
+  "total": 21,
+  "ok": true
+}

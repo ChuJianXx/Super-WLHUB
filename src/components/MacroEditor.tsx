@@ -1,4 +1,5 @@
 import { Circle, Clock3, Keyboard, MousePointer2, Plus, RotateCcw, Save, Square, Trash2, X } from "lucide-react";
+import { ScrollWheelIcon } from "./ScrollWheelIcon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { keyEventToMacro, mouseButtonToMacro, recordingDelay, type RecordDelayMode } from "../lib/macroRecorder";
@@ -445,7 +446,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
             <div className="macro-step-list">
               {steps.map((step, index) => (
                 <div className="macro-step-row" key={index} data-step-index={index + 1}>
-                <span className={`macro-step-icon ${step.kind}`}>{step.kind === "delay" ? <Clock3 size={14} /> : step.kind === "scrollUp" || step.kind === "scrollDown" || step.kind === "mouseDown" || step.kind === "mouseUp" ? <MousePointer2 size={14} /> : <Keyboard size={14} />}</span>
+                <span className={`macro-step-icon ${step.kind}`}>{step.kind === "delay" ? <Clock3 size={14} /> : step.kind === "scrollUp" || step.kind === "scrollDown" ? <ScrollWheelIcon direction={step.kind === "scrollUp" ? "up" : "down"} size={16} /> : step.kind === "mouseDown" || step.kind === "mouseUp" ? <MousePointer2 size={14} /> : <Keyboard size={14} />}</span>
                   {step.kind === "delay" ? (
                     <>
                       <b>延时</b>
@@ -491,8 +492,8 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
             </label>
             <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={addTap} disabled={saving || recording}>添加按键（按下 + 松开）</Button>
             <Button variant="secondary" size="sm" icon={<Clock3 size={14} />} onClick={addDelay} disabled={saving || recording}>添加延时 200 ms</Button>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addScroll(true)} disabled={saving || recording}>添加滚轮上滚</Button>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addScroll(false)} disabled={saving || recording}>添加滚轮下滚</Button>
+            <Button variant="secondary" size="sm" icon={<ScrollWheelIcon direction="up" />} onClick={() => addScroll(true)} disabled={saving || recording}>添加滚轮上滚</Button>
+            <Button variant="secondary" size="sm" icon={<ScrollWheelIcon direction="down" />} onClick={() => addScroll(false)} disabled={saving || recording}>添加滚轮下滚</Button>
             <label>
               <span>选择鼠标键</span>
               <select aria-label="要添加的宏鼠标键" value={newMouseButton} onChange={(event) => setNewMouseButton(event.target.value as MacroMouseButton)} disabled={saving || recording}>

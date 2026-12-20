@@ -1,0 +1,189 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "Empty input remains empty without a write",
+      "ok": true
+    },
+    {
+      "name": "Typing 1 stays local across autosave and polling intervals",
+      "ok": true
+    },
+    {
+      "name": "Typing 11 stays local across autosave and polling intervals",
+      "ok": true
+    },
+    {
+      "name": "Typing 110 stays local across autosave and polling intervals",
+      "ok": true
+    },
+    {
+      "name": "Typing 1100 stays local across autosave and polling intervals",
+      "ok": true
+    },
+    {
+      "name": "Enter commits 1100 and updates both axes when XY is linked",
+      "ok": true
+    },
+    {
+      "name": "Only one profile application for the completed value",
+      "ok": true
+    },
+    {
+      "name": "Enter on unchanged value does not write again",
+      "ok": true
+    },
+    {
+      "name": "Invalid value \"\" is rejected without rounding or a write",
+      "ok": true
+    },
+    {
+      "name": "Invalid value \"0\" is rejected without rounding or a write",
+      "ok": true
+    },
+    {
+      "name": "Invalid value \"-50\" is rejected without rounding or a write",
+      "ok": true
+    },
+    {
+      "name": "Invalid value \"1100.5\" is rejected without rounding or a write",
+      "ok": true
+    },
+    {
+      "name": "Invalid value \"30050\" is rejected without rounding or a write",
+      "ok": true
+    },
+    {
+      "name": "Typing 1 is not normalized or saved until submission",
+      "ok": true
+    },
+    {
+      "name": "Submitting 1 uses the supported 50 DPI step",
+      "ok": true
+    },
+    {
+      "name": "Typing 49 is not normalized or saved until submission",
+      "ok": true
+    },
+    {
+      "name": "Submitting 49 uses the supported 50 DPI step",
+      "ok": true
+    },
+    {
+      "name": "Typing 51 is not normalized or saved until submission",
+      "ok": true
+    },
+    {
+      "name": "Submitting 51 uses the supported 50 DPI step",
+      "ok": true
+    },
+    {
+      "name": "Typing 1125 is not normalized or saved until submission",
+      "ok": true
+    },
+    {
+      "name": "Submitting 1125 uses the supported 1150 DPI step",
+      "ok": true
+    },
+    {
+      "name": "Typing 1101 is not normalized or saved until submission",
+      "ok": true
+    },
+    {
+      "name": "Submitting 1101 uses the supported 1100 DPI step",
+      "ok": true
+    },
+    {
+      "name": "A valid correction commits after an invalid value",
+      "ok": true
+    },
+    {
+      "name": "Escape restores the last committed value without a write",
+      "ok": true
+    },
+    {
+      "name": "Blur submits the completed input once",
+      "ok": true
+    },
+    {
+      "name": "Blur to another setting submits the final DPI before auto-save",
+      "ok": true
+    },
+    {
+      "name": "Navigation submits the completed DPI on blur",
+      "ok": true
+    },
+    {
+      "name": "Profile switch submits to the previous profile before switching",
+      "ok": true,
+      "detail": "{\"current\":2,\"lastWrite\":1,\"lastX\":2450,\"writes\":9,\"targets\":[\"demo-huan\",\"demo-huan\",\"demo-huan\",\"demo-huan\",\"demo-huan\",\"demo-huan\",\"demo-huan\",\"demo-huan\",\"demo-huan\"]}"
+    },
+    {
+      "name": "Returning to a profile keeps its blur-committed DPI",
+      "ok": true
+    },
+    {
+      "name": "Independent Y input is also local until Enter",
+      "ok": true
+    },
+    {
+      "name": "Enter commits only the selected Y axis",
+      "ok": true
+    },
+    {
+      "name": "Enter commits only the selected X axis",
+      "ok": true
+    },
+    {
+      "name": "Sixth-stage X does not auto-save while typing",
+      "ok": true
+    },
+    {
+      "name": "Sixth-stage X accepts the 30000 boundary on Enter",
+      "ok": true
+    },
+    {
+      "name": "Sixth-stage Y does not auto-save while typing",
+      "ok": true
+    },
+    {
+      "name": "Sixth-stage Y accepts the 50 boundary on Enter",
+      "ok": true
+    },
+    {
+      "name": "Turning XY off keeps the confirmed X value on both axes",
+      "ok": true
+    },
+    {
+      "name": "Delayed readback does not overwrite newer typing",
+      "ok": true
+    },
+    {
+      "name": "Device switching waits for a blur-triggered delayed save",
+      "ok": true
+    },
+    {
+      "name": "Device selection completes after the pending save",
+      "ok": true
+    },
+    {
+      "name": "Blur-triggered save stays on the original device",
+      "ok": true
+    },
+    {
+      "name": "A failed save prevents switching devices",
+      "ok": true
+    },
+    {
+      "name": "Failed DPI save can be retried",
+      "ok": true
+    },
+    {
+      "name": "Every applied payload uses valid DPI values",
+      "ok": true
+    }
+  ],
+  "errors": [],
+  "passed": true
+}

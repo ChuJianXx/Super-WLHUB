@@ -31,3 +31,89 @@
 .super-settings .about-wide code { word-break: break-all; font-size: 10px; }
 .super-settings .about-line { margin: 12px 0 0; font-size: 10px; color: var(--text-3); }
 @media (min-width: 1050px) { .super-settings .settings-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+
+/* Quiet workbench utility surfaces */
+.super-settings .settings-card {
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--line) 86%, var(--mint-soft));
+  background: linear-gradient(145deg, var(--surface) 0%, color-mix(in srgb, var(--surface) 96%, var(--mint-soft)) 100%);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.super-settings .settings-card-head {
+  padding-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+}
+
+.super-settings .settings-head-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--mint-soft) 82%, var(--surface));
+}
+
+.super-settings .setting-row {
+  margin: 0 -8px;
+  padding: 9px 8px;
+  border-radius: 11px;
+  border-top-color: color-mix(in srgb, var(--line) 72%, transparent);
+  transition: background .16s ease;
+}
+
+.super-settings .setting-row:hover {
+  background: color-mix(in srgb, var(--surface-hover) 72%, transparent);
+}
+
+.super-settings .setting-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-soft) 84%, var(--mint-soft));
+}
+
+.super-settings .data-action-row {
+  padding: 2px 0 6px;
+}
+
+.super-settings .backup-item {
+  border-color: color-mix(in srgb, var(--line) 78%, transparent);
+}
+
+.super-settings .official-hub-card {
+  border-color: color-mix(in srgb, var(--mint) 34%, var(--line));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--mint-soft) 65%, var(--surface)) 0%, var(--surface) 62%);
+  box-shadow: 0 14px 30px color-mix(in srgb, var(--mint) 10%, transparent);
+}
+
+.super-settings .official-hub-card .settings-head-icon {
+  background: var(--mint);
+  color: #07382d;
+}
+
+.super-settings .official-hub-field input {
+  border-color: color-mix(in srgb, var(--mint) 23%, var(--line));
+  background: color-mix(in srgb, var(--surface) 88%, var(--mint-soft));
+}
+
+.super-settings .hub-helper {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 3px;
+}
+
+.super-settings .hub-helper::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 15%, transparent);
+}
+
+:root[data-theme="dark"] .super-settings .official-hub-card .settings-head-icon {
+  color: #06261f;
+}

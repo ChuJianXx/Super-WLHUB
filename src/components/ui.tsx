@@ -268,7 +268,7 @@ export function Modal({
     <div
       className="modal-overlay"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.button === 0 && event.target === event.currentTarget) onClose();
       }}
     >
       <div className={`modal-card modal-${size}`} role="dialog" aria-modal="true" aria-label={title}>

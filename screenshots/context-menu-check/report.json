@@ -1,0 +1,188 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "浏览器 Mock（无 Tauri runtime）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "初始选中幻 HUAN 8K",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "标题栏/导航/设备主卡/主区域各自派发 contextmenu",
+      "ok": true,
+      "detail": "4"
+    },
+    {
+      "name": "全应用渲染区域取消浏览器右键菜单",
+      "ok": true,
+      "detail": "[{\"target\":\"span\",\"prevented\":true},{\"target\":\"button\",\"prevented\":true},{\"target\":\"button\",\"prevented\":true},{\"target\":\"div\",\"prevented\":true}]"
+    },
+    {
+      "name": "右键仍投递真实 mousedown/mouseup(button=2)",
+      "ok": true,
+      "detail": "mousedown:2,mouseup:2,mousedown:2,mouseup:2,mousedown:2,mouseup:2,mousedown:2,mouseup:2"
+    },
+    {
+      "name": "左键点击仍正常派发 click 且导航生效",
+      "ok": true,
+      "detail": "mousedown:0,mouseup:0,click:0"
+    },
+    {
+      "name": "键盘 Shift+F10 与菜单键唤起的右键菜单同样被取消",
+      "ok": true,
+      "detail": "[{\"target\":\"div\",\"prevented\":true},{\"target\":\"div\",\"prevented\":true}]"
+    },
+    {
+      "name": "按键 2 仍映射为鼠标右键且功能下拉保留右键选项",
+      "ok": true,
+      "detail": "2 / 左键,右键,中键,后退,前进,按键 6,按键 7,按键 8,滚轮上滚,滚轮下滚,DPI +,DPI −,DPI 循环上,DPI 循环下,回报率循环上,回报率循环下,回报率 +,回报率 −,LOD +,LOD −,LOD 循环上,LOD 循环下,接收器 DPI 键,接收器回报率键,接收器 LOD 键"
+    },
+    {
+      "name": "右键映射下拉框上的 contextmenu 也被取消",
+      "ok": true,
+      "detail": "[{\"target\":\"select\",\"prevented\":true}]"
+    },
+    {
+      "name": "下拉框右键后选项数量与选中值不变",
+      "ok": true,
+      "detail": "2 / 25"
+    },
+    {
+      "name": "左键交互仍可修改映射",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "录制期间右键菜单被取消但右键事件仍被记录",
+      "ok": true,
+      "detail": "mousedown:2,mouseup:2 | 鼠标按下 · 右键\n操作码 1 · 累积按键掩码 / 延时\nms / 鼠标松开 · 右键\n操作码 1 · 累积按键掩码"
+    },
+    {
+      "name": "确认弹窗通过 portal 挂到 body",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "portal 弹窗内右键菜单同样被取消",
+      "ok": true,
+      "detail": "[{\"target\":\"p\",\"prevented\":true},{\"target\":\"p\",\"prevented\":true}]"
+    },
+    {
+      "name": "右键弹窗内容不会关闭弹窗",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "遮罩层右键 mousedown 不再误关弹窗",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "遮罩层左键 mousedown 仍可关闭弹窗",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "切换到影 YING 生效",
+      "ok": true,
+      "detail": "影 YING\nYING\n配置 1"
+    },
+    {
+      "name": "切换设备前先完成旧设备保存（写入调用早于 selectDevice）",
+      "ok": true,
+      "detail": "[{\"kind\":\"renameProfile\",\"deviceId\":\"demo-huan\",\"slot\":1},{\"kind\":\"applyProfile\",\"deviceId\":\"demo-huan\",\"slot\":1},{\"kind\":\"applyProfileDone\",\"deviceId\":\"demo-huan\",\"slot\":1},{\"kind\":\"selectDevice\",\"deviceId\":\"demo-ying\"}]"
+    },
+    {
+      "name": "待保存写入只落在旧设备",
+      "ok": true,
+      "detail": "[{\"kind\":\"renameProfile\",\"deviceId\":\"demo-huan\",\"slot\":1},{\"kind\":\"applyProfile\",\"deviceId\":\"demo-huan\",\"slot\":1}]"
+    },
+    {
+      "name": "新设备没有被旧设备草稿覆盖",
+      "ok": true,
+      "detail": "{\"deviceId\":\"demo-ying\",\"names\":[\"配置 1\",\"配置 2\",\"配置 3\"]}"
+    },
+    {
+      "name": "旧设备保存内容已落库",
+      "ok": true,
+      "detail": "{\"deviceId\":\"demo-huan\",\"names\":[\"竞态检查保存\",\"配置 2\",\"配置 3\"]}"
+    },
+    {
+      "name": "输入 1125 期间不写入配置（局部字符串）",
+      "ok": true,
+      "detail": "1125 / stored=800"
+    },
+    {
+      "name": "输入未提交 DPI 后切换设备成功",
+      "ok": true,
+      "detail": "影 YING\nYING\n配置 1"
+    },
+    {
+      "name": "失焦提交的 DPI 在 selectDevice 之前完成写入",
+      "ok": true,
+      "detail": "[{\"kind\":\"applyProfile\",\"deviceId\":\"demo-huan\",\"slot\":1},{\"kind\":\"applyProfileDone\",\"deviceId\":\"demo-huan\",\"slot\":1},{\"kind\":\"selectDevice\",\"deviceId\":\"demo-ying\"}]"
+    },
+    {
+      "name": "规范化后的 1150 落在旧设备而非新设备",
+      "ok": true,
+      "detail": "{\"deviceId\":\"demo-ying\",\"x\":800}"
+    },
+    {
+      "name": "旧设备按 50 步进保存为 1150",
+      "ok": true,
+      "detail": "{\"deviceId\":\"demo-huan\",\"x\":1150}"
+    },
+    {
+      "name": "提交后的输入框显示规范化值",
+      "ok": true,
+      "detail": "1150"
+    },
+    {
+      "name": "记录现状：非法 DPI 草稿不落盘，切设备仍按“无待保存内容”放行",
+      "ok": true,
+      "detail": "[{\"kind\":\"selectDevice\",\"deviceId\":\"demo-ying\"}]"
+    },
+    {
+      "name": "保存失败时不调用 selectDevice",
+      "ok": true,
+      "detail": "[{\"kind\":\"renameProfile\",\"deviceId\":\"demo-huan\",\"slot\":1},{\"kind\":\"applyProfile\",\"deviceId\":\"demo-huan\",\"slot\":1}]"
+    },
+    {
+      "name": "保存失败时停留在幻 HUAN 8K",
+      "ok": true,
+      "detail": "幻 HUAN 8K\nHUAN\n配置 1"
+    },
+    {
+      "name": "保存失败时给出取消切换的错误提示",
+      "ok": true,
+      "detail": "第 1 阶段 DPI 请输入 1–30000 之间的整数 | 模拟写入失败 | 当前配置尚未成功保存，已取消切换设备"
+    },
+    {
+      "name": "保存失败后进入错误态并提供重试入口",
+      "ok": true,
+      "detail": "自动保存失败：模拟写入失败"
+    },
+    {
+      "name": "保存失败时离开配置页仍被拦截（原有 navigate 规则）",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "错误恢复后仍可正常离开配置页",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "重试保存成功后错误态清除",
+      "ok": true,
+      "detail": "修改后自动保存并回读"
+    }
+  ],
+  "errors": [],
+  "passed": true
+}

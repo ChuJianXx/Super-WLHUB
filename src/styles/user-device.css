@@ -1281,3 +1281,26 @@
     font-size: 14px;
   }
 }
+
+/* Status-first device stage */
+.page-device .device-hero {
+  border-color: color-mix(in srgb, var(--line) 84%, var(--mint-soft));
+  box-shadow: 0 16px 34px color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.page-device .device-info-card.ud-info {
+  background: linear-gradient(150deg, var(--surface) 0%, color-mix(in srgb, var(--surface) 95%, var(--mint-soft)) 100%);
+}
+
+.page-device .stat-tile {
+  border-color: color-mix(in srgb, var(--line) 76%, var(--mint-soft));
+}
+
+.page-device .ud-info .hero-auto-card {
+  border-color: color-mix(in srgb, var(--mint) 32%, var(--line));
+  background: color-mix(in srgb, var(--mint-soft) 52%, var(--surface));
+}
+
+.page-device .quick-profile-card.is-active {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--qp-color) 24%, transparent), 0 10px 24px color-mix(in srgb, var(--mint) 10%, transparent);
+}

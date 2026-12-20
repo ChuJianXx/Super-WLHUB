@@ -9,6 +9,15 @@
 .receiver-refresh:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
 .receiver-refresh:disabled { opacity: .55; cursor: default; }
 
+/* Scope freeze: receiver-specific work moves to the official HUAN HUB. */
+.receiver-official-notice { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 11px; border: 1px solid color-mix(in srgb, var(--amber) 28%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--amber-soft) 68%, var(--surface)); }
+.receiver-official-notice > div { min-width: 0; }
+.receiver-official-notice b { display: block; font-size: 11px; line-height: 1.35; color: var(--text); }
+.receiver-user-card .receiver-official-notice p { margin: 1px 0 0; font-size: 9.5px; line-height: 1.45; color: var(--text-2); }
+.receiver-official-notice button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: 27px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--line)); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 9.5px; font-weight: 750; white-space: nowrap; cursor: pointer; }
+.receiver-official-notice button:hover:not(:disabled) { border-color: var(--amber); }
+.receiver-official-notice button:disabled { opacity: .55; cursor: default; }
+
 .receiver-screen-main { display: grid; grid-template-columns: 148px minmax(0, 330px); align-items: center; gap: 13px; }
 .receiver-current-pane { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .receiver-preview-stage { position: relative; width: 126px; height: 126px; display: grid; place-items: center; overflow: hidden; border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent); border-radius: 26px; background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--mint) 9%, var(--surface)), var(--surface-soft)); color: var(--text-3); box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--surface) 72%, transparent); }
@@ -86,6 +95,7 @@
 }
 @media (max-width: 560px) {
   .receiver-user-card { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+  .receiver-official-notice { align-items: flex-start; flex-direction: column; gap: 7px; }
   .receiver-screen-main { grid-template-columns: 126px minmax(0, 1fr); gap: 9px; }
   .receiver-preview-stage { width: 110px; height: 110px; }
   .receiver-user-rows > div { padding: 7px; }

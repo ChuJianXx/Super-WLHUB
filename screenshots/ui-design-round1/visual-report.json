@@ -1,0 +1,208 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "errors": [],
+  "layouts": [
+    {
+      "name": "device-light",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "auto-light",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "profiles-light",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "activity-light",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "settings-light",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "device-dark",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "auto-dark",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "profiles-dark",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "activity-dark",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "settings-dark",
+      "width": 1792,
+      "documentWidth": 1792,
+      "mainWidth": 1754,
+      "mainScrollWidth": 1754,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "device-dark-1280",
+      "width": 1280,
+      "documentWidth": 1280,
+      "mainWidth": 1242,
+      "mainScrollWidth": 1242,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "auto-dark-1280",
+      "width": 1280,
+      "documentWidth": 1280,
+      "mainWidth": 1242,
+      "mainScrollWidth": 1242,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "profiles-dark-1280",
+      "width": 1280,
+      "documentWidth": 1280,
+      "mainWidth": 1242,
+      "mainScrollWidth": 1242,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "activity-dark-1280",
+      "width": 1280,
+      "documentWidth": 1280,
+      "mainWidth": 1242,
+      "mainScrollWidth": 1242,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "settings-dark-1280",
+      "width": 1280,
+      "documentWidth": 1280,
+      "mainWidth": 1242,
+      "mainScrollWidth": 1242,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "device-dark-980",
+      "width": 980,
+      "documentWidth": 980,
+      "mainWidth": 954,
+      "mainScrollWidth": 954,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "auto-dark-980",
+      "width": 980,
+      "documentWidth": 980,
+      "mainWidth": 954,
+      "mainScrollWidth": 954,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "profiles-dark-980",
+      "width": 980,
+      "documentWidth": 980,
+      "mainWidth": 954,
+      "mainScrollWidth": 954,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "activity-dark-980",
+      "width": 980,
+      "documentWidth": 980,
+      "mainWidth": 954,
+      "mainScrollWidth": 954,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "settings-dark-980",
+      "width": 980,
+      "documentWidth": 980,
+      "mainWidth": 954,
+      "mainScrollWidth": 954,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "device-dark-760",
+      "width": 760,
+      "documentWidth": 760,
+      "mainWidth": 734,
+      "mainScrollWidth": 734,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "auto-dark-760",
+      "width": 760,
+      "documentWidth": 760,
+      "mainWidth": 734,
+      "mainScrollWidth": 734,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "profiles-dark-760",
+      "width": 760,
+      "documentWidth": 760,
+      "mainWidth": 734,
+      "mainScrollWidth": 734,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "activity-dark-760",
+      "width": 760,
+      "documentWidth": 760,
+      "mainWidth": 734,
+      "mainScrollWidth": 734,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "settings-dark-760",
+      "width": 760,
+      "documentWidth": 760,
+      "mainWidth": 734,
+      "mainScrollWidth": 734,
+      "horizontalOverflow": false
+    }
+  ],
+  "passed": true
+}

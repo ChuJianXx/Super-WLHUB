@@ -1,0 +1,459 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "checks": [
+    {
+      "name": "Browser Mock only",
+      "ok": true
+    },
+    {
+      "name": "Debounce setting has an icon",
+      "ok": true
+    },
+    {
+      "name": "Scroll-up button has upward wheel icon",
+      "ok": true
+    },
+    {
+      "name": "Scroll-down button has downward wheel icon",
+      "ok": true
+    },
+    {
+      "name": "Scroll-up event uses matching icon",
+      "ok": true
+    },
+    {
+      "name": "Scroll-down event uses matching icon",
+      "ok": true
+    },
+    {
+      "name": "light 2180 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 2180,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "light 2180 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "light 2180 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "light 2180 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "light 1792 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1792,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "light 1792 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "light 1792 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "light 1792 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "light 1428 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1428,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "light 1428 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "light 1428 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "light 1428 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "light 1280 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1280,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "light 1280 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "light 1280 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "light 1280 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "light 1120 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1120,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "light 1120 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "light 1120 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "light 1120 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "light 980 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 980,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "light 980 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "light 980 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "light 980 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "light 760 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 760,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "light 760 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "light 760 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "light 760 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "dark 2180 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 2180,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "dark 2180 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "dark 2180 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "dark 2180 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "dark 1792 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1792,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "dark 1792 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "dark 1792 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "dark 1792 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "dark 1428 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1428,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "dark 1428 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "dark 1428 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "dark 1428 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "dark 1280 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1280,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "dark 1280 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "dark 1280 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "dark 1280 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "dark 1120 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 1120,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "dark 1120 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "dark 1120 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "dark 1120 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "dark 980 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 980,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "dark 980 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "dark 980 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "dark 980 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "dark 760 compact profile layout",
+      "ok": true,
+      "detail": {
+        "width": 760,
+        "dpiHeight": 368,
+        "mappingHeight": 368,
+        "pollingGap": 12,
+        "consistentOrder": true,
+        "alignedWhenSideBySide": true,
+        "parallelFields": true,
+        "overflow": false
+      }
+    },
+    {
+      "name": "dark 760 XY controls fit",
+      "ok": true
+    },
+    {
+      "name": "dark 760 full five-digit XY values remain readable",
+      "ok": true
+    },
+    {
+      "name": "dark 760 concise auto layout",
+      "ok": true,
+      "detail": {
+        "overflow": false,
+        "idleMessages": 0
+      }
+    },
+    {
+      "name": "Candidate switch keeps status feedback",
+      "ok": true
+    },
+    {
+      "name": "Active auto-switch keeps target and last action",
+      "ok": true
+    }
+  ],
+  "errors": [],
+  "passed": true
+}

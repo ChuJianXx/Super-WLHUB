@@ -8,6 +8,7 @@ import {
   Layers3,
   Lightbulb,
   MousePointer2,
+  MousePointerClick,
   Palette,
   Pencil,
   Plus,
@@ -45,6 +46,7 @@ import {
   withAlpha,
 } from "../types";
 import { ProfileMetaDialog } from "../components/ProfileMetaDialog";
+import { DpiValueInput } from "../components/DpiValueInput";
 import "../styles/user-profiles.css";
 import { ButtonMapper, validateButtonMappings } from "../components/ButtonMapper";
 import { MacroEditor } from "../components/MacroEditor";
@@ -94,6 +96,7 @@ function RangeField({
   onChange,
   ends,
   accent,
+  icon,
 }: {
   label: string;
   value: number;
@@ -104,11 +107,15 @@ function RangeField({
   onChange: (value: number) => void;
   ends?: [string, string, string?];
   accent?: string;
+  icon?: ReactNode;
 }) {
   return (
-    <div className="range-field" style={{ ["--field-accent" as string]: accent ?? "var(--mint)" }}>
+    <div className={`range-field${icon ? " has-icon" : ""}`} style={{ ["--field-accent" as string]: accent ?? "var(--mint)" }}>
       <div className="range-head">
-        <label>{label}</label>
+        <div className="range-label">
+          {icon && <span className="field-icon" aria-hidden="true">{icon}</span>}
+          <label>{label}</label>
+        </div>
         <span className="range-value">
           {value}
           <small>{unit}</small>
@@ -425,8 +432,8 @@ export function ProfilesPage({
     }
     const normalizedLighting = normalizeLighting(working.lighting);
     const stages = working.dpiStages.map((stage) => ({
-      x: clamp(Math.round(Number(stage.x) / 50) * 50, 50, 30000),
-      y: working.independentXy ? clamp(Math.round(Number(stage.y) / 50) * 50, 50, 30000) : clamp(Math.round(Number(stage.x) / 50) * 50, 50, 30000),
+      x: Number(stage.x),
+      y: Number(working.independentXy ? stage.y : stage.x),
     }));
     const activeIndex = clamp(working.activeDpiStage, 1, working.dpiStageCount) - 1;
     const next: ProfileSettings = {
@@ -652,6 +659,7 @@ export function ProfilesPage({
                 <Switch checked={working.independentXy} onChange={changeIndependentXy} label="独立 XY 轴灵敏度" size="sm" />
               </label>
             </div>
+            <p className="dpi-entry-hint">回车或离开输入框保存，按 50 步进取值，Esc 取消</p>
             <div className="dpi-grid">
               {working.dpiStages.slice(0, 5).map((stage, index) => {
                 const enabled = index < stageCount;
@@ -678,29 +686,23 @@ export function ProfilesPage({
                     </button>
                     <div className="stage-inputs">
                       <label className={`dpi-input ${working.independentXy ? "has-axis" : ""}`} data-axis={working.independentXy ? "X" : undefined}>
-                        <input
-                          type="number"
-                          min={50}
-                          max={30000}
-                          step={50}
-                          disabled={!enabled}
+                        <DpiValueInput
+                          key={`${live.selectedDeviceId}:${selected}:${working.independentXy}:${index}:x`}
+                          disabled={!enabled || Boolean(selectedInfo?.sleeping)}
                           value={stage.x}
-                          aria-label={`第 ${index + 1} 阶段 DPI`}
-                          onChange={(event) => updateStage(index, { x: Number(event.target.value) }, 280)}
+                          label={`第 ${index + 1} 阶段 DPI`}
+                          onCommit={(value) => updateStage(index, { x: value }, 0)}
                         />
                         <small>DPI</small>
                       </label>
                       {working.independentXy && (
                         <label className="dpi-input has-axis" data-axis="Y">
-                          <input
-                            type="number"
-                            min={50}
-                            max={30000}
-                            step={50}
-                            disabled={!enabled}
+                          <DpiValueInput
+                            key={`${live.selectedDeviceId}:${selected}:true:${index}:y`}
+                            disabled={!enabled || Boolean(selectedInfo?.sleeping)}
                             value={stage.y}
-                            aria-label={`第 ${index + 1} 阶段 Y 轴 DPI`}
-                            onChange={(event) => updateStage(index, { y: Number(event.target.value) }, 280)}
+                            label={`第 ${index + 1} 阶段 Y 轴 DPI`}
+                            onCommit={(value) => updateStage(index, { y: value }, 0)}
                           />
                           <small>DPI</small>
                         </label>
@@ -729,29 +731,23 @@ export function ProfilesPage({
                 </button>
                 <div className="stage-inputs">
                   <label className={`dpi-input ${working.independentXy ? "has-axis" : ""}`} data-axis={working.independentXy ? "X" : undefined}>
-                    <input
-                      type="number"
-                      min={50}
-                      max={30000}
-                      step={50}
-                      disabled={stageCount < 6}
+                    <DpiValueInput
+                      key={`${live.selectedDeviceId}:${selected}:${working.independentXy}:5:x`}
+                      disabled={stageCount < 6 || Boolean(selectedInfo?.sleeping)}
                       value={working.dpiStages[5]?.x ?? 24000}
-                      aria-label="第 6 阶段 DPI"
-                      onChange={(event) => updateStage(5, { x: Number(event.target.value) }, 280)}
+                      label="第 6 阶段 DPI"
+                      onCommit={(value) => updateStage(5, { x: value }, 0)}
                     />
                     <small>DPI</small>
                   </label>
                   {working.independentXy && (
                     <label className="dpi-input has-axis" data-axis="Y">
-                      <input
-                        type="number"
-                        min={50}
-                        max={30000}
-                        step={50}
-                        disabled={stageCount < 6}
+                      <DpiValueInput
+                        key={`${live.selectedDeviceId}:${selected}:true:5:y`}
+                        disabled={stageCount < 6 || Boolean(selectedInfo?.sleeping)}
                         value={working.dpiStages[5]?.y ?? 24000}
-                        aria-label="第 6 阶段 Y 轴 DPI"
-                        onChange={(event) => updateStage(5, { y: Number(event.target.value) }, 280)}
+                        label="第 6 阶段 Y 轴 DPI"
+                        onCommit={(value) => updateStage(5, { y: value }, 0)}
                       />
                       <small>DPI</small>
                     </label>
@@ -850,6 +846,7 @@ export function ProfilesPage({
               </div>
               <RangeField
                 label="按键消抖"
+                icon={<MousePointerClick size={17} />}
                 value={working.debounceMs}
                 min={0}
                 max={15}
