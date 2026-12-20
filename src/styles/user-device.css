@@ -547,7 +547,7 @@
 
 .page-device .device-lower-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(360px, 0.88fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 14px;
   margin-top: 12px;
@@ -912,6 +912,29 @@
 .page-device .ud-auto-foot .text-link {
   font-size: 11.5px;
 }
+
+/* Auto-switch control lives directly below DPI / polling / LOD in the hero. */
+.page-device .ud-info .stat-grid { margin: 18px 0 12px; }
+.page-device .ud-info .hero-auto-card {
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 10px 12px 9px;
+  border-color: color-mix(in srgb, var(--mint) 22%, var(--line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--mint-soft) 48%, var(--surface));
+}
+.page-device .ud-info .hero-auto-card.is-sleeping {
+  border-color: color-mix(in srgb, var(--amber) 24%, var(--line));
+  background: color-mix(in srgb, var(--amber-soft) 56%, var(--surface));
+}
+.page-device .ud-info .hero-auto-card .card-heading-row { align-items: center; margin-bottom: 2px; }
+.page-device .ud-info .hero-auto-card .card-kicker { font-size: 9px; }
+.page-device .ud-info .hero-auto-card .card-heading-row h2 { margin-top: 1px; font-size: 13px; }
+.page-device .ud-info .hero-auto-card .auto-toggle-wrap { margin-top: 0; font-size: 10.5px; }
+.page-device .ud-info .hero-auto-card .runtime-message { margin: 0; font-size: 10.5px; line-height: 1.4; }
+.page-device .ud-info .hero-auto-card .ud-auto-foot { margin-top: 2px; }
+.page-device .ud-info .hero-auto-card .ud-auto-foot .text-link { font-size: 10px; }
+.page-device .ud-info .di-actions { margin-top: 0; }
 
 /* Keep the shared receiver card compact when it sits in the device side stack. */
 .page-device .ud-receiver-slot .receiver-user-card {

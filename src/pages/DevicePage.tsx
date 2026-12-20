@@ -511,6 +511,33 @@ export function DevicePage({
             </div>
           </div>
 
+          <section className={`auto-status-card hero-auto-card ${sleeping ? "is-sleeping" : ""}`}>
+            <div className="card-heading-row">
+              <div>
+                <span className="card-kicker">
+                  <span className={`pulse-ring tone-${activeTone}`} /> 自动切换
+                </span>
+                <h2>{headline}</h2>
+              </div>
+              <div className="auto-toggle-wrap">
+                <span>{sleeping ? "睡眠中" : live.settings.autoSwitchEnabled ? "已开启" : "已暂停"}</span>
+                <Switch
+                  checked={live.settings.autoSwitchEnabled}
+                  onChange={(checked) => void toggleAuto(checked)}
+                  disabled={sleeping || togglingAuto}
+                  label="自动切换"
+                  size="sm"
+                />
+              </div>
+            </div>
+            <p className="runtime-message">{autoSummary}</p>
+            <div className="ud-auto-foot">
+              <button type="button" className="text-link" onClick={() => onNavigate("auto")}>
+                管理规则 <ChevronRight size={15} />
+              </button>
+            </div>
+          </section>
+
           <div className="di-actions">
             <Button
               variant="primary"
@@ -631,35 +658,6 @@ export function DevicePage({
           </div>
         </section>
 
-        <div className="ud-side-stack">
-          <section className={`auto-status-card panel ${sleeping ? "is-sleeping" : ""}`}>
-            <div className="card-heading-row">
-              <div>
-                <span className="card-kicker">
-                  <span className={`pulse-ring tone-${activeTone}`} /> 自动切换
-                </span>
-                <h2>{headline}</h2>
-              </div>
-              <div className="auto-toggle-wrap">
-                <span>{sleeping ? "睡眠中" : live.settings.autoSwitchEnabled ? "已开启" : "已暂停"}</span>
-                <Switch
-                  checked={live.settings.autoSwitchEnabled}
-                  onChange={(checked) => void toggleAuto(checked)}
-                  disabled={sleeping || togglingAuto}
-                  label="自动切换"
-                  size="sm"
-                />
-              </div>
-            </div>
-            <p className="runtime-message">{autoSummary}</p>
-            <div className="ud-auto-foot">
-              <button type="button" className="text-link" onClick={() => onNavigate("auto")}>
-                管理规则 <ChevronRight size={15} />
-              </button>
-            </div>
-          </section>
-
-        </div>
       </div>
 
       <div className="ud-receiver-slot">

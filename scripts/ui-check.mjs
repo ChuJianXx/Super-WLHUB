@@ -93,7 +93,14 @@ await step("final-user-layout", async () => {
   const loadingStable = await waitFor(async () => (await page.locator(".receiver-current-thumb.is-loading").count()) === 2, 12, 20);
   const boxesDuringRead = await quickBoxes();
   check("读取真实图片期间接收器以同尺寸骨架占位且不消失", loadingStable && (await page.locator(".receiver-user-card").count()) === 1 && (await page.locator(".receiver-preset").count()) === 25 && JSON.stringify(boxesLoaded) === JSON.stringify(boxesDuringRead), JSON.stringify({ boxesLoaded, boxesDuringRead }));
+  const lcdDuringRead = page.locator('button[role="switch"][aria-label="接收器屏幕显示"]');
+  const switchStarted = Date.now();
+  await lcdDuringRead.click();
+  const switchedDuringRead = await waitFor(async () => (await lcdDuringRead.getAttribute("aria-checked")) === "false", 12, 20);
+  check("当前图片读取期间屏幕开关立即可操作并在完成后回读", switchedDuringRead && Date.now() - switchStarted < 700, `${Date.now() - switchStarted}ms`);
   await waitFor(async () => (await page.locator(".receiver-current-thumb:not(.is-loading) img").count()) === 2, 35, 60);
+  await lcdDuringRead.click();
+  await waitFor(async () => (await lcdDuringRead.getAttribute("aria-checked")) === "true", 15, 30);
   const boxesAfterRead = await quickBoxes();
   check("异步图片返回后三档配置框保持原尺寸不再突然变大", JSON.stringify(boxesLoaded) === JSON.stringify(boxesAfterRead), JSON.stringify({ boxesLoaded, boxesAfterRead }));
   await page.locator('.receiver-preset[aria-label="预览官方预设 WL18"]').click();
@@ -102,6 +109,10 @@ await step("final-user-layout", async () => {
   await page.locator(".receiver-current-thumb").first().click();
   await page.waitForTimeout(100);
   check("可返回查看设备当前主图片", (await page.locator(".receiver-preview-caption").innerText()).includes("当前图片 · 360×360") && (await page.locator(".receiver-preview-stage img").getAttribute("src")).includes("WL24.png"));
+  const autoCardPlacement = await page.locator(".device-info-card .hero-auto-card").boundingBox();
+  const statPlacement = await page.locator(".device-info-card .stat-grid").boundingBox();
+  const heroActionPlacement = await page.locator(".device-info-card .di-actions").boundingBox();
+  check("自动切换调整卡位于DPI回报率静默高度下方且不重复出现在下半区", Boolean(autoCardPlacement && statPlacement && heroActionPlacement && autoCardPlacement.y >= statPlacement.y + statPlacement.height && heroActionPlacement.y >= autoCardPlacement.y + autoCardPlacement.height && (await page.locator(".device-lower-grid .auto-status-card").count()) === 0), JSON.stringify({ statPlacement, autoCardPlacement, heroActionPlacement }));
   const officialBlack = await sourceHash("public/models/wlx-huan/3.png");
   check("HUAN 曜黑使用官方 WLX_HUAN 渲染而非花兽图片", officialBlack === "dbc120b666de7b1851d7eaceb8e512cf474facd0575d060c5e7fe3b446cc849e" && (await sourceHash("public/brand/huan-black.png")) === officialBlack);
   const artworkManifest = JSON.parse(await readFile("public/models/SOURCES.json", "utf8"));

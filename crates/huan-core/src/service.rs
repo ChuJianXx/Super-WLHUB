@@ -2487,6 +2487,7 @@ impl HubService {
             return self.read_receiver_state(Some(&id));
         }
         let result = (|| -> Result<bool, String> {
+            let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
             let _hid_guard = self.hid_lock.lock().unwrap();
             let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
             let original = if kind == "lcd" {
@@ -2579,7 +2580,7 @@ impl HubService {
         let metas = link.read_receiver_images().map_err(|err| format!("读取接收器图片清单失败：{err}"))?;
         let mut previews = Vec::new();
         for meta in metas {
-            let (actual, payload) = link.read_receiver_image(meta.index)
+            let (actual, payload) = link.read_receiver_image_interruptible(meta.index, self.hid_interactive.clone())
                 .map_err(|err| format!("读取接收器图片 {} 失败：{err}", meta.index))?;
             if payload.len() != actual.size as usize {
                 return Err(format!("图片 {} 长度不一致：期望 {}，实际 {}", actual.index, actual.size, payload.len()));

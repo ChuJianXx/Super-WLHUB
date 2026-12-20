@@ -36,12 +36,12 @@
 
 1. 关闭其它正在占用鼠标的配置工具。
 2. 使用数据线直连 HUAN 8K，或插入已配对的 8K 接收器并打开鼠标。
-3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.23.2_x64-setup.exe` 安装。
+3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.23.3_x64-setup.exe` 安装。
 4. 在“我的设备”查看状态；在“配置”修改板载设置；在“自动切换”添加应用规则。
 
 鼠标休眠时会保留最后读取的状态并显示“睡眠中 · 移动鼠标唤醒”，唤醒后自动刷新。首次启动或连接时自动备份当前配置；旧版数据目录继续沿用，已有设置和备份会保留并按新策略轮转。
 
-详细操作见 [使用指南](docs/USAGE.md)。v0.23.0 的正式版交付见 [Super WLHUB 正式版报告](docs/V8_SUPER_WLHUB_USER_RELEASE.md)，v0.23.1 修复见 [v0.23.1 更新说明](docs/V9_DPI_LAYOUT_AND_MODEL_ARTWORK.md)，v0.23.2 见 [接收器图库与布局稳定说明](docs/V10_RECEIVER_GALLERY.md)。
+详细操作见 [使用指南](docs/USAGE.md)。v0.23.0 的正式版交付见 [Super WLHUB 正式版报告](docs/V8_SUPER_WLHUB_USER_RELEASE.md)，v0.23.1 修复见 [v0.23.1 更新说明](docs/V9_DPI_LAYOUT_AND_MODEL_ARTWORK.md)，v0.23.3 见 [接收器图库与布局稳定说明](docs/V10_RECEIVER_GALLERY.md)。
 
 ## 开发与验证
 

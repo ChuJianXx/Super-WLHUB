@@ -486,11 +486,15 @@ impl HuanHid {
         let mut payload = Vec::with_capacity(meta.size as usize);
         let mut offset = 0usize;
         while offset < meta.size as usize {
+            if self.is_cancelled() {
+                return Err(DeviceError::Interrupted);
+            }
             let len = (meta.size as usize - offset).min(chunk_size);
             let mut data = vec![1u8, index];
             data.extend_from_slice(&(offset as u32).to_be_bytes());
             let response = match self.receiver_chunk_fast(index, offset as u32, len as u8) {
                 Ok(chunk) => chunk,
+                Err(DeviceError::Interrupted) => return Err(DeviceError::Interrupted),
                 Err(_) => self.raw_read_with_type(0, 5, 0x88, &data, Some((len + 6) as u8))?,
             };
             if response.len() < 6 + len {
@@ -502,11 +506,27 @@ impl HuanHid {
         Ok((meta, payload))
     }
 
+    /// Read an image while allowing an interactive receiver control to preempt
+    /// the long transfer at the next chunk boundary. Partial data is discarded.
+    pub fn read_receiver_image_interruptible(
+        &mut self,
+        index: u8,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(ReceiverImageInfo, Vec<u8>), DeviceError> {
+        self.cancel = Some(cancel);
+        let result = self.read_receiver_image(index);
+        self.cancel = None;
+        result
+    }
+
     /// Fast path for receiver image chunks: one feature report request followed
     /// by short polls. Response header [1,index,offset_u32_be] rejects stale
     /// chunks from previous offsets. Falls back to the conservative exchange in
     /// `read_receiver_image` if no matching response arrives promptly.
     fn receiver_chunk_fast(&mut self, index: u8, offset: u32, len: u8) -> Result<Vec<u8>, DeviceError> {
+        if self.is_cancelled() {
+            return Err(DeviceError::Interrupted);
+        }
         let declared = len + 6;
         let mut data = vec![1u8, index];
         data.extend_from_slice(&offset.to_be_bytes());
@@ -518,6 +538,9 @@ impl HuanHid {
         self.device.send_feature_report(&tx)?;
         for _ in 0..40 {
             sleep(Duration::from_millis(1));
+            if self.is_cancelled() {
+                return Err(DeviceError::Interrupted);
+            }
             let mut rx = [0u8; HID_BUFFER_LEN];
             let read = self.device.get_feature_report(&mut rx)?;
             if let Ok(response) = parse_response(&rx[..read], 5, 0x88) {

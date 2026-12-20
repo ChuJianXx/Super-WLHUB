@@ -86,7 +86,8 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
       previewCache.set(deviceId, items);
       if (!cancelled) setPreviews(items);
     }).catch((error) => {
-      if (!cancelled) setPreviewError(errorMessage(error));
+      const message = errorMessage(error);
+      if (!cancelled && !message.includes("让路")) setPreviewError(message);
     });
     return () => { cancelled = true; };
   }, [visible, deviceId, previewReload]);
@@ -102,6 +103,9 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
       try { setState(await api.readReceiverState(deviceId)); } catch { /* retain last read */ }
     } finally {
       setBusy(null);
+      // The long read-only transfer yields to a real control write and resumes
+      // automatically once the switch has been confirmed.
+      if (previews === null) setPreviewReload((value) => value + 1);
     }
   };
 
