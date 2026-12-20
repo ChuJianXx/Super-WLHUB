@@ -45,6 +45,8 @@ export type MacroMouseButton = "left" | "right" | "middle" | "backward" | "forwa
 export type MacroStep =
   | { kind: "keyDown"; key: number }
   | { kind: "keyUp"; key: number }
+  | { kind: "modifierDown"; modifier: number }
+  | { kind: "modifierUp"; modifier: number }
   | { kind: "delay"; ms: number }
   | { kind: "scrollUp" }
   | { kind: "scrollDown" }

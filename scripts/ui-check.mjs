@@ -281,6 +281,14 @@ await step("profile-editor", async () => {
   await page.locator(".macro-slot-tab", { hasText: "宏 4" }).click();
   check("切回宏槽 4 重新读取已保存事件", (await page.locator(".macro-step-row").count()) === 6 && ((await page.locator(".toast").allInnerTexts()).join(" ").includes("已保存并通过回读校验")));
   await shot("23-macro-multi-slot.png");
+  await page.locator('select[aria-label="要添加的宏修饰键"]').selectOption("16");
+  await page.locator(".macro-add-row .btn", { hasText: "按下修饰键" }).click();
+  await page.locator(".macro-add-row .btn", { hasText: "松开修饰键" }).click();
+  check("宏编辑器可添加右 Ctrl 修饰键按下与松开（opcode 9/10）", (await page.locator(".macro-step-row").count()) === 8 && (await page.locator('[data-step-index="7"]').innerText()).includes("修饰键按下 · 右 Ctrl") && (await page.locator('[data-step-index="7"]').innerText()).includes("操作码 9") && (await page.locator('[data-step-index="8"]').innerText()).includes("操作码 10"), `${await page.locator('[data-step-index="7"]').innerText()} | ${await page.locator('[data-step-index="8"]').innerText()}`);
+  await page.locator(".macro-actions .btn", { hasText: "保存宏" }).click();
+  await page.waitForTimeout(1100);
+  check("含修饰键的宏保存后回读为 8 步 16 字节", (await page.locator(".macro-step-row").count()) === 8 && (await page.locator(".macro-slot-tab", { hasText: "宏 4" }).innerText()).includes("16 字节"), (await page.locator(".macro-slot-tab", { hasText: "宏 4" }).innerText()).replace(/\n/g, " | "));
+  await shot("23b-macro-modifier.png");
   await page.locator(".macro-actions .btn", { hasText: "删除宏" }).click();
   await page.waitForSelector(".modal-card");
   await page.locator(".modal-foot .btn", { hasText: "删除宏" }).click();

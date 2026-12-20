@@ -38,6 +38,8 @@ function validateSteps(steps: MacroStep[]): string | null {
       if (!Number.isInteger(step.ms) || step.ms < 1 || step.ms > 60000) return "宏延时必须在 1..=60000 ms 之间";
     } else if ((step.kind === "keyDown" || step.kind === "keyUp") && (!Number.isInteger(step.key) || step.key < 1 || step.key > 255)) {
       return "宏键盘事件缺少有效 HID 键码";
+    } else if ((step.kind === "modifierDown" || step.kind === "modifierUp") && !MODIFIER_OPTIONS.some(([value]) => value === step.modifier)) {
+      return "宏修饰键必须为单个官方左/右 Ctrl、Shift、Alt 或 Win 掩码位";
     }
   }
   if (mouseMask !== 0) return "宏结束时仍有未松开的鼠标按键，请补全松开事件";
@@ -53,6 +55,12 @@ const MOUSE_MACRO_LABELS: Record<MacroMouseButton, string> = {
   forward: "前进侧键",
 };
 
+const MODIFIER_OPTIONS: [number, string][] = [
+  [1, "左 Ctrl"], [2, "左 Shift"], [4, "左 Alt"], [8, "左 Win"],
+  [16, "右 Ctrl"], [32, "右 Shift"], [64, "右 Alt"], [128, "右 Win"],
+];
+const MODIFIER_LABELS = Object.fromEntries(MODIFIER_OPTIONS) as Record<number, string>;
+
 export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null; onChanged?: () => void }) {
   const { notify } = useToast();
   const [slots, setSlots] = useState<MacroSlot[]>([]);
@@ -61,6 +69,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
   const [steps, setSteps] = useState<MacroStep[]>([]);
   const [newKey, setNewKey] = useState(0x04);
   const [newMouseButton, setNewMouseButton] = useState<MacroMouseButton>("left");
+  const [newModifier, setNewModifier] = useState(1);
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -123,6 +132,11 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
 
   const addMouse = (down: boolean) => {
     setSteps((previous) => [...previous, down ? { kind: "mouseDown", button: newMouseButton } : { kind: "mouseUp", button: newMouseButton }]);
+    setDirty(true);
+  };
+
+  const addModifier = (down: boolean) => {
+    setSteps((previous) => [...previous, down ? { kind: "modifierDown", modifier: newModifier } : { kind: "modifierUp", modifier: newModifier }]);
     setDirty(true);
   };
 
@@ -244,6 +258,11 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
                       <b>{step.kind === "mouseDown" ? "鼠标按下" : "鼠标松开"} · {MOUSE_MACRO_LABELS[step.button]}</b>
                       <span className="macro-step-unit">操作码 1 · 累积按键掩码</span>
                     </>
+                  ) : step.kind === "modifierDown" || step.kind === "modifierUp" ? (
+                    <>
+                      <b>{step.kind === "modifierDown" ? "修饰键按下" : "修饰键松开"} · {MODIFIER_LABELS[step.modifier] ?? `掩码 0x${step.modifier.toString(16).toUpperCase()}`}</b>
+                      <span className="macro-step-unit">操作码 {step.kind === "modifierDown" ? "9" : "10"} · 掩码 {step.modifier}</span>
+                    </>
                   ) : (
                     <>
                       <b>{step.kind === "keyDown" ? "按键按下" : "按键松开"}</b>
@@ -278,6 +297,14 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
             </label>
             <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(true)} disabled={saving}>添加鼠标按下</Button>
             <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(false)} disabled={saving}>添加鼠标松开</Button>
+            <label>
+              <span>选择修饰键</span>
+              <select aria-label="要添加的宏修饰键" value={newModifier} onChange={(event) => setNewModifier(Number(event.target.value))} disabled={saving}>
+                {MODIFIER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <Button variant="secondary" size="sm" icon={<Keyboard size={14} />} onClick={() => addModifier(true)} disabled={saving}>按下修饰键</Button>
+            <Button variant="secondary" size="sm" icon={<Keyboard size={14} />} onClick={() => addModifier(false)} disabled={saving}>松开修饰键</Button>
           </div>
           <div className="macro-actions">
             <Button variant="ghost" size="sm" icon={<RotateCcw size={14} />} onClick={() => applySlot(current)} disabled={!dirty || saving}>还原修改</Button>

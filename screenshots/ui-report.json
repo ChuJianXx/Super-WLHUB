@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "checks": 85,
-  "passed": 85,
+  "checks": 87,
+  "passed": 87,
   "failedChecks": [],
   "details": [
     {
@@ -310,6 +310,16 @@
       "detail": ""
     },
     {
+      "name": "宏编辑器可添加右 Ctrl 修饰键按下与松开（opcode 9/10）",
+      "ok": true,
+      "detail": "修饰键按下 · 右 Ctrl\n操作码 9 · 掩码 16 | 修饰键松开 · 右 Ctrl\n操作码 10 · 掩码 16"
+    },
+    {
+      "name": "含修饰键的宏保存后回读为 8 步 16 字节",
+      "ok": true,
+      "detail": "宏 4 | 办公宏 · 16 字节"
+    },
+    {
       "name": "删除宏后槽位回读为空",
       "ok": true,
       "detail": "宏 4 | 空槽"
@@ -337,7 +347,7 @@
     {
       "name": "活动页显示多设备自动切换记录",
       "ok": true,
-      "detail": "24"
+      "detail": "25"
     },
     {
       "name": "活动页统计卡片",
@@ -352,7 +362,7 @@
     {
       "name": "本地配置/保存产生设备备份",
       "ok": true,
-      "detail": "7"
+      "detail": "8"
     },
     {
       "name": "HUAN 演示设备显示接收器 LCD 与麦克风状态",
@@ -432,5 +442,5 @@
   ],
   "consoleErrors": [],
   "screenshots": "D:\\DeepSeek\\逆向分析类\\huan-local-hub\\screenshots",
-  "checkedAt": "2026-12-20T14:49:02.837Z"
+  "checkedAt": "2026-12-20T15:06:01.372Z"
 }

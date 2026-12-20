@@ -440,6 +440,9 @@ function encodeMockMacro(steps: MacroStep[]): number[] {
     if (step.kind === "keyDown" || step.kind === "keyUp") {
       if (!Number.isInteger(step.key) || step.key < 1 || step.key > 255) throw new Error("宏键盘事件缺少有效 HID 键码");
       out.push(step.kind === "keyDown" ? 2 : 3, step.key);
+    } else if (step.kind === "modifierDown" || step.kind === "modifierUp") {
+      if (![1, 2, 4, 8, 16, 32, 64, 128].includes(step.modifier)) throw new Error(`宏修饰键必须为单个官方掩码位：0x${step.modifier.toString(16)}`);
+      out.push(step.kind === "modifierDown" ? 9 : 10, step.modifier);
     } else {
       if (!Number.isInteger(step.ms) || step.ms < 1 || step.ms > 60000) throw new Error("宏延时必须在 1..=60000 ms 之间");
       if (step.ms <= 0xff) out.push(32, step.ms);
@@ -688,7 +691,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.17.1-mock",
+    appVersion: "0.18.0-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1000,7 +1003,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.17.1-mock",
+      appVersion: "0.18.0-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],

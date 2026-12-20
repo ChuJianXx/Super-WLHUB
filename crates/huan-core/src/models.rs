@@ -287,6 +287,10 @@ impl MacroMouseButton {
 pub enum MacroStep {
     KeyDown { key: u8 },
     KeyUp { key: u8 },
+    /// Official opcode 9 (0x09): left/right Ctrl, Shift, Alt or GUI down mask.
+    ModifierDown { modifier: u8 },
+    /// Official opcode 10 (0x0A): modifier up mask.
+    ModifierUp { modifier: u8 },
     Delay { ms: u32 },
     ScrollUp,
     ScrollDown,
@@ -331,6 +335,13 @@ pub fn encode_macro_steps(steps: &[MacroStep]) -> Result<Vec<u8>, String> {
                 }
                 out.push(if matches!(step, MacroStep::KeyDown { .. }) { 2 } else { 3 });
                 out.push(*key);
+            }
+            MacroStep::ModifierDown { modifier } | MacroStep::ModifierUp { modifier } => {
+                if !matches!(modifier, 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128) {
+                    return Err(format!("宏修饰键必须为单个官方掩码位：0x{modifier:02X}"));
+                }
+                out.push(if matches!(step, MacroStep::ModifierDown { .. }) { 9 } else { 10 });
+                out.push(*modifier);
             }
             MacroStep::Delay { ms } => {
                 let ms = *ms;
@@ -389,6 +400,17 @@ pub fn decode_macro_steps(raw: &[u8]) -> Result<Vec<MacroStep>, String> {
                 let key = raw[index + 1];
                 index += 2;
                 if opcode == 2 { MacroStep::KeyDown { key } } else { MacroStep::KeyUp { key } }
+            }
+            9 | 10 => {
+                if index + 1 >= raw.len() {
+                    return Err("宏修饰键事件被截断".into());
+                }
+                let modifier = raw[index + 1];
+                index += 2;
+                if !matches!(modifier, 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128) {
+                    return Err(format!("宏修饰键事件掩码不是单个官方位：0x{modifier:02X}"));
+                }
+                if opcode == 9 { MacroStep::ModifierDown { modifier } } else { MacroStep::ModifierUp { modifier } }
             }
             32 => {
                 if index + 1 >= raw.len() { return Err("宏 1 字节延时被截断".into()); }
@@ -1473,4 +1495,25 @@ pub fn now_iso() -> String {
 fn new_id(prefix: &str) -> String {
     let nanos = OffsetDateTime::now_utc().unix_timestamp_nanos();
     format!("{prefix}-{nanos:x}")
+}
+
+#[cfg(test)]
+mod macro_modifier_tests {
+    use super::*;
+
+    #[test]
+    fn official_opcode_9_and_10_round_trip_all_modifier_bits() {
+        for modifier in [1u8, 2, 4, 8, 16, 32, 64, 128] {
+            let steps = vec![MacroStep::ModifierDown { modifier }, MacroStep::ModifierUp { modifier }];
+            let encoded = encode_macro_steps(&steps).unwrap();
+            assert_eq!(encoded, vec![9, modifier, 10, modifier]);
+            assert_eq!(decode_macro_steps(&encoded).unwrap(), steps);
+        }
+        for invalid in [0u8, 3, 0x80 | 1, 255] {
+            assert!(encode_macro_steps(&[MacroStep::ModifierDown { modifier: invalid }]).is_err());
+            assert!(decode_macro_steps(&[9, invalid]).is_err());
+        }
+        assert!(decode_macro_steps(&[9]).is_err());
+        assert!(decode_macro_steps(&[10]).is_err());
+    }
 }

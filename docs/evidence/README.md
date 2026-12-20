@@ -26,5 +26,6 @@
 - `phase3p-two-image-restore.log`：真实两张图片同会话原位重写，10505包24.5s，前后均2张，259200与76872字节回读均与原始备份一致，`TWO IMAGE RESTORE PROBE PASSED`。
 - `phase3p-clear-attempt.log`：发送官方清空命令后仍返回2张；恢复两图24.8s后回读一致，探测因清空期望未满足退出1；设备图片完整，清空能力未开放。
 - `phase3q-delete-inspect.log`：清空后恢复前完整读取主图，LCD/MIC=true、delete payload=[02]、finish payload=[BE]，元数据仍2张、主图259200字节与备份逐字节一致，确认当前固件未擦除图片。
+- `phase3r-macro-modifier.log`：真实服务向空槽1写入 Ctrl+C 修饰键序列 `09 01 02 06 03 06 0A 01`，回读名称/步骤/字节一致，删除后槽位为空，`MACRO MODIFIER CHECK PASSED`。
 
 实机测试专用前台窗口 `HuanAutoTarget.exe` 位于构建目录 `D:\huan-build`，不在发布包内；测试规则仅在隔离数据目录中生效，用户的正式数据目录未写入测试规则。测试结束后真实鼠标活动配置已确认恢复为 1。
