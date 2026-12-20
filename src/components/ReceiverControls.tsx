@@ -15,6 +15,8 @@ export const RECEIVER_PRESETS = [
 // Keep the slow (~tens of seconds) read-only image transfer out of page layout
 // and reuse its result while the app stays open.
 const previewCache = new Map<string, ReceiverImagePreview[]>();
+/** Emergency shutdown after v0.23.4 writes caused receiver periodic disconnects. */
+const RECEIVER_WRITE_ENABLED = false;
 
 type StagedImage = {
   key: string;
@@ -322,7 +324,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
         <span className="receiver-user-icon"><MonitorSmartphone size={19} /></span>
         <div>
           <h3>接收器屏幕</h3>
-          <p>三档配置共用 · {info?.displayName ?? "接收器"}</p>
+          <p>三档配置共用 · {RECEIVER_WRITE_ENABLED ? info?.displayName ?? "接收器" : "只读安全模式 · 图片写入已暂停"}</p>
         </div>
         <button type="button" className="receiver-refresh" aria-label="刷新接收器当前图片" title="刷新当前图片" onClick={refreshPreviews} disabled={previews === null && !previewError}>
           <RefreshCw size={14} className={previews === null && !previewError ? "spin" : ""} />
@@ -356,10 +358,10 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
             {previews !== null && previews.length === 0 && !previewError && <span className="receiver-current-none">未读取到可预览图片</span>}
             {previewError && <button type="button" className="receiver-retry" onClick={refreshPreviews}>重试读取</button>}
           </div>
-          <div className="receiver-picked-actions">
+          {RECEIVER_WRITE_ENABLED && <div className="receiver-picked-actions">
             <button type="button" disabled={!showingPreset || Boolean(presetFile?.toLowerCase().endsWith(".gif")) || applyBusy || preparingImages} title={presetFile?.toLowerCase().endsWith(".gif") ? "GIF 动图用于随机图槽" : undefined} onClick={() => showingPreset && void usePreset(presetFile, "main")}>设为主图</button>
             <button type="button" disabled={!showingPreset || applyBusy || preparingImages} onClick={() => showingPreset && void usePreset(presetFile, "random")}>加入随机图</button>
-          </div>
+          </div>}
         </div>
 
         <div className="receiver-user-rows">
@@ -379,10 +381,10 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
           <span><ImageIcon size={14} /><b>官方预设</b></span>
           <div className="receiver-gallery-tools">
             <small>{RECEIVER_PRESETS.length} 款</small>
-            <button type="button" onClick={() => mainUploadRef.current?.click()} disabled={applyBusy || preparingImages || !staged}><Upload size={11} />更换主图</button>
+            {RECEIVER_WRITE_ENABLED && <><button type="button" onClick={() => mainUploadRef.current?.click()} disabled={applyBusy || preparingImages || !staged}><Upload size={11} />更换主图</button>
             <button type="button" onClick={() => randomUploadRef.current?.click()} disabled={applyBusy || preparingImages || !staged}><Plus size={12} />添加随机图</button>
             <input ref={mainUploadRef} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="导入自定义主图" onChange={(event) => { void addUploads(event.target.files, "main"); event.target.value = ""; }} />
-            <input ref={randomUploadRef} className="visually-hidden" type="file" multiple accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif" aria-label="导入自定义随机图片" onChange={(event) => { void addUploads(event.target.files, "random"); event.target.value = ""; }} />
+            <input ref={randomUploadRef} className="visually-hidden" type="file" multiple accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif" aria-label="导入自定义随机图片" onChange={(event) => { void addUploads(event.target.files, "random"); event.target.value = ""; }} /></>}
           </div>
         </div>
         <div className="receiver-preset-grid" role="group" aria-label="万灵官方预设图片">
@@ -406,7 +408,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
         </div>
       </div>
 
-      <div className="receiver-staging" aria-label="待应用到接收器的图片">
+      {RECEIVER_WRITE_ENABLED && <div className="receiver-staging" aria-label="待应用到接收器的图片">
         <div className="receiver-stage-head">
           <span><b>图片槽</b><small>{staged ? `${staged.length} / 8 · ${(staged.reduce((sum, item) => sum + item.size, 0) / 1024).toFixed(1)} KiB` : "读取板载图片…"}</small></span>
           <button type="button" className="receiver-apply-btn" disabled={!staged || staged.length === 0 || applyBusy || preparingImages} onClick={() => void applyStaged()}>
@@ -424,7 +426,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
             </div>
           ))}
         </div>
-      </div>
+      </div>}
     </section>
   );
 }

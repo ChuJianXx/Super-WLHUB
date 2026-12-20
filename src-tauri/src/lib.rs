@@ -141,11 +141,11 @@ async fn cmd_read_receiver_image_previews(
 
 #[tauri::command]
 async fn cmd_apply_receiver_image_set(
-    state: HubState<'_>,
-    device_id: Option<String>,
-    images: Vec<ReceiverImageSelection>,
+    _state: HubState<'_>,
+    _device_id: Option<String>,
+    _images: Vec<ReceiverImageSelection>,
 ) -> Result<ReceiverImageApplyResult, String> {
-    state.apply_receiver_image_set(device_id.as_deref(), images)
+    Err("接收器图片写入已暂停：v0.23.4 写入后出现周期断连，当前仅允许只读预览".into())
 }
 
 #[tauri::command]
@@ -158,11 +158,11 @@ fn cmd_export_receiver_images(
 
 #[tauri::command]
 fn cmd_replace_receiver_main_image(
-    state: HubState<'_>,
-    device_id: Option<String>,
-    png: Vec<u8>,
+    _state: HubState<'_>,
+    _device_id: Option<String>,
+    _png: Vec<u8>,
 ) -> Result<ReceiverImageWriteResult, String> {
-    state.replace_receiver_main_image(device_id.as_deref(), png)
+    Err("接收器图片写入已暂停，当前仅允许只读预览".into())
 }
 
 #[tauri::command]
@@ -172,12 +172,14 @@ fn cmd_pair_huan_receiver(state: HubState<'_>, device_id: Option<String>) -> Res
 
 #[tauri::command]
 fn cmd_restore_receiver_images_from_latest_export(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
-    state.restore_receiver_images_from_latest_export(device_id.as_deref())
+    let _ = (state, device_id);
+    Err("接收器图片写入已暂停，当前仅允许只读预览".into())
 }
 
 #[tauri::command]
 fn cmd_clear_receiver_image_expressions(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
-    state.clear_receiver_image_expressions(device_id.as_deref())
+    let _ = (state, device_id);
+    Err("接收器图片写入已暂停，当前仅允许只读预览".into())
 }
 
 #[tauri::command]

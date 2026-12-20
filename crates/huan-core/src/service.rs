@@ -2625,11 +2625,13 @@ impl HubService {
     /// original animation bytes as type-4 payloads. Existing raw images can be
     /// retained by index. The complete previous set is backed up and restored
     /// automatically when programming or byte-level readback fails.
+    #[allow(unreachable_code)]
     pub fn apply_receiver_image_set(
         &self,
         device_id: Option<&str>,
         selections: Vec<ReceiverImageSelection>,
     ) -> Result<ReceiverImageApplyResult, String> {
+        return Err("接收器图片写入已暂停：v0.23.4 写入后出现周期断连，需在官方 HUB 中恢复接收器默认。当前版本仅允许只读预览。".into());
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
