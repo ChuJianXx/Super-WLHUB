@@ -92,17 +92,22 @@ for (const theme of ["light", "dark"]) {
     await nav("自动切换");
     const autoLayout = await page.evaluate(() => {
       const main = document.querySelector(".app-main");
-      return { overflow: main.scrollWidth > main.clientWidth + 1, idleMessages: document.querySelectorAll(".v2-runtime-message").length };
+      return {
+        overflow: main.scrollWidth > main.clientWidth + 1,
+        idleMessages: [...document.querySelectorAll(".v2-runtime-message.is-visible")].filter((element) => element.textContent.trim()).length,
+        heroDetails: [...document.querySelectorAll(".ua-status-message.is-visible")].filter((element) => element.textContent.trim()).length,
+      };
     });
-    check(`${theme} ${width} concise auto layout`, !autoLayout.overflow && autoLayout.idleMessages === 0, autoLayout);
+    check(`${theme} ${width} concise auto layout`, !autoLayout.overflow && autoLayout.idleMessages === 0 && autoLayout.heroDetails === 0, autoLayout);
     await shot(`auto-${theme}-${width}`);
   }
 }
 
 await page.setViewportSize({ width: 1428, height: 932 });
 await page.getByRole("button", { name: "HuanDemo-Work", exact: true }).click();
-await page.waitForTimeout(120);
-check("Candidate switch keeps status feedback", await page.locator(".v2-runtime-message").count() > 0);
+const candidateSeen = await page.waitForFunction(() => document.querySelector(".ua-status-copy h2")?.textContent === "准备切换配置", null, { timeout: 1500 }).then(() => true).catch(() => false);
+const candidateVisibleDetails = await page.locator(".ua-status-message.is-visible, .v2-runtime-message.is-visible").count();
+check("Candidate switch keeps concise status feedback without long transient prose", candidateSeen && candidateVisibleDetails === 0, { candidateSeen, candidateVisibleDetails });
 await page.waitForTimeout(900);
 check("Active auto-switch keeps target and last action", (await page.locator(".v2-runtime-card").first().innerText()).includes("板载 2") && (await page.locator(".v2-runtime-card").first().innerText()).includes("自动"));
 await shot("auto-switched-dark");

@@ -173,8 +173,11 @@ export function AutoPage({
   const selectedRuntime = live.runtime.devices.find((view) => view.deviceId === selectedDevice?.id);
   const runtimeState = selectedRuntime?.state ?? live.runtime.state;
   const pausedAtRest = !live.settings.autoSwitchEnabled && (runtimeState === "observing" || runtimeState === "idle");
-  const runtimeMessage = pausedAtRest ? "自动切换已暂停，仍可手动切换" : (selectedRuntime?.message ?? live.runtime.message);
-  const showRuntimeMessage = Boolean(selectedDevice?.sleeping || pausedAtRest || !["idle", "observing", "disabled"].includes(runtimeState));
+  const runtimeMessage = selectedRuntime?.message ?? live.runtime.message;
+  // Routine transitions are already explained by the short state title. Only
+  // surface a detail line for something the user may need to act on; this
+  // keeps normal foreground changes from flashing long, ever-changing prose.
+  const showRuntimeMessage = Boolean(selectedDevice?.sleeping || ["error", "offline", "no_device"].includes(runtimeState));
   const presentation = statePresentation(pausedAtRest ? "disabled" : runtimeState);
   const RuntimeIcon = presentation.Icon;
   const selectedLocals = localProfiles.filter((profile) => profile.deviceId === selectedDevice?.id);
@@ -418,8 +421,8 @@ export function AutoPage({
           <div className="v2-auto-status-head">
             <span className={`v2-status-icon tone-${presentation.tone}`}><RuntimeIcon size={19} /></span>
             <div className="ua-status-copy">
-              <h2>{presentation.title}</h2>
-              {showRuntimeMessage && <p title={runtimeMessage}>{runtimeMessage}</p>}
+              <h2 key={`${pausedAtRest ? "paused" : runtimeState}:${presentation.title}`} className="ua-state-swap">{presentation.title}</h2>
+              <p className={`ua-status-message ${showRuntimeMessage ? "is-visible" : ""}`} title={showRuntimeMessage ? runtimeMessage : undefined} aria-hidden={!showRuntimeMessage}>{showRuntimeMessage ? runtimeMessage : ""}</p>
             </div>
             <div className="v2-auto-stats" aria-label="自动切换概况">
               <div><small>启用场景</small><b>{enabledSceneCount}<span> / {scenes.length}</span></b></div>
@@ -431,8 +434,7 @@ export function AutoPage({
               <span className="v2-node-icon"><AppWindow size={16} /></span>
               <div className="ua-node-copy">
                 <small>当前前台</small>
-                <b title={currentApp?.processName}>{currentApp?.processName ?? "等待前台窗口"}</b>
-                {currentApp?.windowTitle && <span title={currentApp.windowTitle}>{currentApp.windowTitle}</span>}
+                <b key={currentApp?.processName ?? "waiting"} className="ua-value-swap" title={currentApp?.processName}>{currentApp?.processName ?? "等待前台窗口"}</b>
               </div>
             </div>
             <ArrowRight size={16} className="v2-flow-arrow" />
@@ -440,8 +442,7 @@ export function AutoPage({
               <span className="v2-node-icon"><Zap size={16} /></span>
               <div className="ua-node-copy">
                 <small>当前选中设备 · {selectedDevice?.displayName ?? "—"}</small>
-                <b title={selectedRuntime?.targetLabel}>{selectedRuntime?.targetLabel ?? "保持当前"}</b>
-                {selectedRuntime?.matchedRuleId && <span title={selectedRuntime.matchedRuleId}>命中场景 {matchedSceneLabel(selectedRuntime.matchedRuleId)}</span>}
+                <b key={selectedRuntime?.targetLabel ?? "keep"} className="ua-value-swap" title={selectedRuntime?.targetLabel}>{selectedRuntime?.targetLabel ?? "保持当前"}</b>
               </div>
             </div>
           </div>
@@ -497,7 +498,7 @@ export function AutoPage({
               const rawState = view?.state ?? "idle";
               const state = deviceStatePresentation(rawState, live.settings.autoSwitchEnabled);
               const StateIcon = state.Icon;
-              const showDeviceMessage = view && (device.sleeping || !["idle", "observing", "disabled"].includes(rawState));
+              const showDeviceMessage = Boolean(view && (device.sleeping || ["error", "offline", "no_device"].includes(rawState)));
               const lastSource = view?.lastSwitch?.source === "auto"
                 ? "自动"
                 : view?.lastSwitch?.source === "restore" ? "恢复" : "手动";
@@ -512,30 +513,30 @@ export function AutoPage({
                     <div className="ua-runtime-title">
                       <h3 title={`${device.connectionLabel} · 固件 ${device.firmware}`}>{device.displayName}</h3>
                     </div>
-                    <span className={`v2-runtime-badge tone-${state.tone}`}><StateIcon size={12} /> {state.title}</span>
+                    <span key={`${rawState}:${state.title}:${live.settings.autoSwitchEnabled}`} className={`v2-runtime-badge tone-${state.tone} ua-state-swap`}><StateIcon size={12} /> {state.title}</span>
                   </header>
-                  {showDeviceMessage && <p className="v2-runtime-message" title={view.message}>{view.message}</p>}
+                  <p className={`v2-runtime-message ${showDeviceMessage ? "is-visible" : ""}`} title={showDeviceMessage ? view?.message : undefined} aria-hidden={!showDeviceMessage}>{showDeviceMessage ? view?.message : ""}</p>
                   <div className="v2-runtime-meta">
                     <div>
                       <small>目标</small>
-                      <b title={view?.target ? targetLabel(view.target, localProfiles, device.id) : undefined}>
+                      <b key={view?.target ? targetLabel(view.target, localProfiles, device.id) : "keep"} className="ua-value-swap" title={view?.target ? targetLabel(view.target, localProfiles, device.id) : undefined}>
                         {view?.target ? targetLabel(view.target, localProfiles, device.id) : "保持当前"}
                       </b>
                     </div>
                     <div>
                       <small>当前配置</small>
-                      <b title={localActive ? localActive.name : `板载 ${device.activeProfile}`}>
+                      <b key={localActive ? `local:${localActive.id}:${localActive.name}` : `onboard:${device.activeProfile}`} className="ua-value-swap" title={localActive ? localActive.name : `板载 ${device.activeProfile}`}>
                         {localActive ? `本地 · ${localActive.name}` : `板载 ${device.activeProfile}`}
                       </b>
                     </div>
                     <div>
                       <small>命中场景</small>
-                      <b title={view?.matchedRuleId ?? undefined}>{matchedSceneLabel(view?.matchedRuleId) ?? "—"}</b>
+                      <b key={matchedSceneLabel(view?.matchedRuleId) ?? "none"} className="ua-value-swap" title={view?.matchedRuleId ?? undefined}>{matchedSceneLabel(view?.matchedRuleId) ?? "—"}</b>
                     </div>
                   </div>
                   <footer>
                     <span><span className={`device-dot ${device.connected ? "" : "is-offline"}`} /> {device.connected ? "在线" : "离线"}</span>
-                    {footerDetail && <span>{footerDetail}</span>}
+                    <span key={footerDetail ?? "idle"} className={footerDetail ? "ua-value-swap" : undefined} aria-hidden={!footerDetail}>{footerDetail ?? ""}</span>
                   </footer>
                 </article>
               );

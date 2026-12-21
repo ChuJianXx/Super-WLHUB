@@ -1,0 +1,105 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "仅使用内存 Browser Mock，不操作真实设备",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "空闲时顶栏与三张设备卡都不显示说明段落或占位文字",
+      "ok": true,
+      "detail": "{\"status\":{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"},\"cards\":[{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"},{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"},{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"}]}"
+    },
+    {
+      "name": "前台节点只保留标签与应用名，不再渲染窗口标题第二条；两个节点结构一致",
+      "ok": true,
+      "detail": "{\"nodeTexts\":[\"当前前台\\n等待前台窗口\",\"当前选中设备 · 幻 HUAN 8K\\n保持当前\"],\"nodeHeights\":[50.390625,50.390625]}"
+    },
+    {
+      "name": "状态标题、徽章和动态值使用短淡入位移过渡，而非硬切闪烁",
+      "ok": true,
+      "detail": "{\"state\":{\"animationName\":\"ua-soft-swap\",\"animationDuration\":\"0.17s\",\"transitionProperty\":\"all\",\"transitionDuration\":\"0s\"},\"badge\":{\"animationName\":\"ua-soft-swap\",\"animationDuration\":\"0.17s\",\"transitionProperty\":\"all\",\"transitionDuration\":\"0s\"},\"value\":{\"animationName\":\"ua-soft-swap\",\"animationDuration\":\"0.17s\",\"transitionProperty\":\"all\",\"transitionDuration\":\"0s\"},\"heroMessage\":{\"animationName\":\"none\",\"animationDuration\":\"0s\",\"transitionProperty\":\"max-height, opacity, margin-top, transform\",\"transitionDuration\":\"0.22s, 0.16s, 0.22s, 0.22s\"},\"cardMessage\":{\"animationName\":\"none\",\"animationDuration\":\"0s\",\"transitionProperty\":\"max-height, padding, opacity, transform\",\"transitionDuration\":\"0.22s, 0.22s, 0.17s, 0.22s\"}}"
+    },
+    {
+      "name": "异常详情槽使用最大高度/透明度/位移过渡，正常状态高度为0",
+      "ok": true,
+      "detail": "{\"state\":{\"animationName\":\"ua-soft-swap\",\"animationDuration\":\"0.17s\",\"transitionProperty\":\"all\",\"transitionDuration\":\"0s\"},\"badge\":{\"animationName\":\"ua-soft-swap\",\"animationDuration\":\"0.17s\",\"transitionProperty\":\"all\",\"transitionDuration\":\"0s\"},\"value\":{\"animationName\":\"ua-soft-swap\",\"animationDuration\":\"0.17s\",\"transitionProperty\":\"all\",\"transitionDuration\":\"0s\"},\"heroMessage\":{\"animationName\":\"none\",\"animationDuration\":\"0s\",\"transitionProperty\":\"max-height, opacity, margin-top, transform\",\"transitionDuration\":\"0.22s, 0.16s, 0.22s, 0.22s\"},\"cardMessage\":{\"animationName\":\"none\",\"animationDuration\":\"0s\",\"transitionProperty\":\"max-height, padding, opacity, transform\",\"transitionDuration\":\"0.22s, 0.22s, 0.17s, 0.22s\"}}"
+    },
+    {
+      "name": "目标应用进入防抖候选时只显示短标题“准备切换配置”，不再展示倒计时长句",
+      "ok": true,
+      "detail": "{\"title\":\"准备切换配置\",\"status\":{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"},\"badges\":[{\"text\":\"准备切换配置\",\"box\":{\"x\":378.328125,\"y\":459.5,\"width\":90,\"height\":20,\"bottom\":479.5}},{\"text\":\"准备切换配置\",\"box\":{\"x\":825.65625,\"y\":459.5,\"width\":90,\"height\":20,\"bottom\":479.5}},{\"text\":\"准备切换配置\",\"box\":{\"x\":1273,\"y\":459.5,\"width\":90,\"height\":20,\"bottom\":479.5}}],\"cards\":[{\"box\":{\"x\":49,\"y\":443.1875,\"width\":435.328125,\"height\":131.296875,\"bottom\":574.484375},\"message\":{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"}},{\"box\":{\"x\":496.328125,\"y\":443.1875,\"width\":435.328125,\"height\":131.296875,\"bottom\":574.484375},\"message\":{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"}},{\"box\":{\"x\":943.65625,\"y\":443.1875,\"width\":435.34375,\"height\":131.296875,\"bottom\":574.484375},\"message\":{\"text\":\"\",\"visible\":false,\"hidden\":\"true\"}}]}"
+    },
+    {
+      "name": "防抖结束切档后状态回到“守护中”，仅保留目标/当前配置等固定字段",
+      "ok": true,
+      "detail": "[\"幻 HUAN 8K\\n守护中\\n\\n目标\\n配置 2\\n当前配置\\n板载 2\\n命中场景\\nHuanDemo-Work\\n在线\\n最近：配置 2 · 自动\",\"影 YING\\n守护中\\n\\n目标\\n配置 3\\n当前配置\\n板载 3\\n命中场景\\nHuanDemo-Work\\n在线\\n最近：配置 3 · 自动\",\"花•兽 X\\n守护中\\n\\n目标\\n本地配置 · 办公低延迟\\n当前配置\\n本地 · 办公低延迟\\n命中场景\\nHuanDemo-Work\\n在线\\n最近：配置 1 · 自动\"]"
+    },
+    {
+      "name": "原选择恢复时蓝框三类长文案全部消失：顶栏无说明、无窗口标题、设备卡无灰条文字",
+      "ok": true,
+      "detail": "{\"hero\":\"原选择配置已生效\\n\\n启用场景\\n3 / 3\\n在线设备\\n3 / 3\\n当前前台\\nNotATarget.exe\\n当前选中设备 · 幻 HUAN 8K\\n保持当前\\n自动切换\\n切换防抖\\n200 ms\\n350 ms\\n500 ms\\n600 ms\\n800 ms\\n1000 ms\\n1500 ms\\n2000 ms\",\"cards\":[\"幻 HUAN 8K\\n原选择配置已生效\\n\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\\n最近：配置 1 · 自动\",\"影 YING\\n原选择配置已生效\\n\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\\n最近：配置 1 · 自动\",\"花•兽 X\\n原选择配置已生效\\n\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\\n最近：配置 1 · 自动\"]}"
+    },
+    {
+      "name": "恢复后只保留“原选择配置已生效”等短状态、应用名与固定字段",
+      "ok": true,
+      "detail": "{\"title\":\"原选择配置已生效\",\"nodes\":[\"当前前台\\nNotATarget.exe\",\"当前选中设备 · 幻 HUAN 8K\\n保持当前\"],\"badges\":[\"原选择配置已生效\",\"原选择配置已生效\",\"原选择配置已生效\"]}"
+    },
+    {
+      "name": "约60Hz连续采样覆盖空闲/候选/切档后守护/恢复与多次前台应用切换",
+      "ok": true,
+      "detail": "{\"samples\":373,\"titles\":[\"自动切换正在守护\",\"准备切换配置\",\"原选择配置已生效\"],\"foregrounds\":[\"等待前台窗口\",\"HuanDemo-Work.exe\",\"NotATarget.exe\",\"HuanDemo-Game.exe\",\"HuanDemo-Music.exe\"]}"
+    },
+    {
+      "name": "所有常规状态采样中顶栏/设备卡详情始终为空且不可见，不出现闪现文字",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "前台应用、目标与状态变化期间 Hero 与统计区尺寸不变",
+      "ok": true,
+      "detail": "{\"heroHeights\":[134.39],\"heroTops\":[269],\"stats\":[\"864/288.40625/154/33.1875\"],\"arrows\":[\"536/353.1875/16/16\"]}"
+    },
+    {
+      "name": "两个流程节点与三张运行卡的尺寸/位置在各状态间固定，不因文字长短变化跳动",
+      "ok": true,
+      "detail": "{\"nodes\":[\"70/336/458/50.390625\",\"560/336/458/50.390625\"],\"cards\":[\"49/443.1875/435.328125/131.296875\",\"496.328125/443.1875/435.328125/131.296875\",\"943.65625/443.1875/435.34375/131.296875\"]}"
+    },
+    {
+      "name": "深色主题下仍无常规详情文案，卡片高度与几何稳定",
+      "ok": true,
+      "detail": "{\"baseline\":[131.296875,131.296875,131.296875],\"dark\":[131.296875,131.296875,131.296875]}"
+    },
+    {
+      "name": "1428px 下恢复状态无长文案、三张设备卡等高且无横向溢出",
+      "ok": true,
+      "detail": "{\"overflow\":false,\"heights\":[131.296875,131.296875,131.296875],\"badgeWidths\":[110,110,110]}"
+    },
+    {
+      "name": "1280px 下恢复状态无长文案、三张设备卡等高且无横向溢出",
+      "ok": true,
+      "detail": "{\"overflow\":false,\"heights\":[131.296875,131.296875,131.296875],\"badgeWidths\":[110,110,110]}"
+    },
+    {
+      "name": "1121px 下恢复状态无长文案、三张设备卡等高且无横向溢出",
+      "ok": true,
+      "detail": "{\"overflow\":false,\"heights\":[131.296875,131.296875,131.296875],\"badgeWidths\":[110,110,110]}"
+    },
+    {
+      "name": "980px 下恢复状态无长文案、三张设备卡等高且无横向溢出",
+      "ok": true,
+      "detail": "{\"overflow\":false,\"heights\":[131.296875,131.296875,131.296875],\"badgeWidths\":[110,110,110]}"
+    },
+    {
+      "name": "系统要求减少动态效果时，状态/数值过渡及异常详情展开均停用",
+      "ok": true,
+      "detail": "{\"state\":{\"animationName\":\"none\",\"transitionDuration\":\"1e-05s\"},\"badge\":{\"animationName\":\"none\",\"transitionDuration\":\"1e-05s\"},\"value\":{\"animationName\":\"none\",\"transitionDuration\":\"1e-05s\"},\"heroMessage\":{\"animationName\":\"none\",\"transitionDuration\":\"1e-05s\"},\"cardMessage\":{\"animationName\":\"none\",\"transitionDuration\":\"1e-05s\"}}"
+    }
+  ],
+  "errors": [],
+  "passed": 19,
+  "total": 19,
+  "ok": true
+}

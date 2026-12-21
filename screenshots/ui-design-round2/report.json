@@ -52,7 +52,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -82,7 +83,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -112,7 +114,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -142,7 +145,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -172,7 +176,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -202,7 +207,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -232,7 +238,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -262,7 +269,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -292,7 +300,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -322,7 +331,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -352,7 +362,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -382,7 +393,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -412,7 +424,8 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
@@ -442,12 +455,17 @@
       "ok": true,
       "detail": {
         "overflow": false,
-        "idleMessages": 0
+        "idleMessages": 0,
+        "heroDetails": 0
       }
     },
     {
-      "name": "Candidate switch keeps status feedback",
-      "ok": true
+      "name": "Candidate switch keeps concise status feedback without long transient prose",
+      "ok": true,
+      "detail": {
+        "candidateSeen": true,
+        "candidateVisibleDetails": 0
+      }
     },
     {
       "name": "Active auto-switch keeps target and last action",

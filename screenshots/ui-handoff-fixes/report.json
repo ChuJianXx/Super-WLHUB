@@ -39,9 +39,9 @@
       "detail": "[\"守护中\",\"守护中\",\"守护中\"]"
     },
     {
-      "name": "设备运行卡页脚没有空占位节点",
+      "name": "设备运行卡页脚使用固定双槽，未用的右槽为空、不可见且不撑开布局",
       "ok": true,
-      "detail": "[[\"在线\"],[\"在线\"],[\"在线\"]]"
+      "detail": "[[{\"text\":\"在线\",\"hidden\":null,\"width\":33},{\"text\":\"\",\"hidden\":\"true\",\"width\":0}],[{\"text\":\"在线\",\"hidden\":null,\"width\":33},{\"text\":\"\",\"hidden\":\"true\",\"width\":0}],[{\"text\":\"在线\",\"hidden\":null,\"width\":33},{\"text\":\"\",\"hidden\":\"true\",\"width\":0}]]"
     },
     {
       "name": "关闭自动切换后所有空闲设备卡同步显示已暂停，不再显示守护中",
@@ -49,9 +49,9 @@
       "detail": "[\"自动切换已暂停\",\"自动切换已暂停\",\"自动切换已暂停\"]"
     },
     {
-      "name": "暂停时页头显示已暂停并给出仍可手动切换的说明",
+      "name": "暂停时只显示已暂停短标题，不再闪现“仍可手动切换”的临时补充说明",
       "ok": true,
-      "detail": "自动切换已暂停 |  | 自动切换已暂停，仍可手动切换 |  | 启用场景 | 3 / 3 | 在线设备 | 3 / 3 | 当前前台 | 等待前台窗口 | 当前选中设备 · 幻 HUAN 8K | 保持当前"
+      "detail": "{\"heroTextPaused\":\"自动切换已暂停\\n\\n启用场景\\n3 / 3\\n在线设备\\n3 / 3\\n当前前台\\n等待前台窗口\\n当前选中设备 · 幻 HUAN 8K\\n保持当前\",\"pausedDetail\":{\"text\":\"\",\"visible\":false}}"
     },
     {
       "name": "恢复总开关后空闲设备卡回到守护中",
@@ -69,14 +69,14 @@
       "detail": "0"
     },
     {
-      "name": "命中场景对用户显示场景名称而非原始规则 ID",
+      "name": "命中场景在固定元数据字段显示场景名而非原始规则 ID，流程节点不再追加可变第三行",
       "ok": true,
-      "detail": "{\"runtimeInfo\":{\"ruleId\":\"demo-game\",\"name\":\"HuanDemo-Game\"},\"targetLabel\":\"命中场景 HuanDemo-Game\"}"
+      "detail": "{\"runtimeInfo\":{\"ruleId\":\"demo-game\",\"name\":\"HuanDemo-Game\"},\"runtimeMeta\":\"目标\\n配置 1\\n当前配置\\n板载 1\\n命中场景\\nHuanDemo-Game\",\"flowSecondaryLines\":0}"
     },
     {
       "name": "打开快速开关浮层在1428/1280/980宽均不挤压或移动主卡、运行区与下方栏目",
       "ok": true,
-      "detail": "[{\"width\":1428,\"before\":[[\"v2-auto-hero panel\",49,269,1330,134.39],[\"v2-runtime-section\",49,415.39,1330,150.09],[\"v2-auto-columns\",49,637.48,1330,340.81]],\"after\":[[\"v2-auto-hero panel\",49,269,1330,134.39],[\"v2-runtime-section\",49,415.39,1330,150.09],[\"v2-auto-columns\",49,637.48,1330,340.81]],\"delta\":[0,0,0]},{\"width\":1280,\"before\":[[\"v2-auto-hero panel\",42,267,1196,134.39],[\"v2-runtime-section\",42,413.39,1196,150.09],[\"v2-auto-columns\",42,635.48,1196,340.81]],\"after\":[[\"v2-auto-hero panel\",42,267,1196,134.39],[\"v2-runtime-section\",42,413.39,1196,150.09],[\"v2-auto-columns\",42,635.48,1196,340.81]],\"delta\":[0,0,0]},{\"width\":980,\"before\":[[\"v2-auto-hero panel\",36,265,908,198.39],[\"v2-runtime-section\",36,475.39,908,150.09],[\"v2-auto-columns\",36,697.48,908,534.2]],\"after\":[[\"v2-auto-hero panel\",36,265,908,198.39],[\"v2-runtime-section\",36,475.39,908,150.09],[\"v2-auto-columns\",36,697.48,908,534.2]],\"delta\":[0,0,0]}]"
+      "detail": "[{\"width\":1428,\"before\":[[\"v2-auto-hero panel\",49,269,1330,134.39],[\"v2-runtime-section\",49,415.39,1330,159.09],[\"v2-auto-columns\",49,646.48,1330,340.81]],\"after\":[[\"v2-auto-hero panel\",49,269,1330,134.39],[\"v2-runtime-section\",49,415.39,1330,159.09],[\"v2-auto-columns\",49,646.48,1330,340.81]],\"delta\":[0,0,0]},{\"width\":1280,\"before\":[[\"v2-auto-hero panel\",42,267,1196,134.39],[\"v2-runtime-section\",42,413.39,1196,159.09],[\"v2-auto-columns\",42,644.48,1196,340.81]],\"after\":[[\"v2-auto-hero panel\",42,267,1196,134.39],[\"v2-runtime-section\",42,413.39,1196,159.09],[\"v2-auto-columns\",42,644.48,1196,340.81]],\"delta\":[0,0,0]},{\"width\":980,\"before\":[[\"v2-auto-hero panel\",36,265,908,198.39],[\"v2-runtime-section\",36,475.39,908,159.09],[\"v2-auto-columns\",36,706.48,908,534.2]],\"after\":[[\"v2-auto-hero panel\",36,265,908,198.39],[\"v2-runtime-section\",36,475.39,908,159.09],[\"v2-auto-columns\",36,706.48,908,534.2]],\"delta\":[0,0,0]}]"
     },
     {
       "name": "自动切换只读运行卡悬停不抬升、不变色",

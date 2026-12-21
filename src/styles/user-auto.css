@@ -165,6 +165,9 @@
 
 .v2-auto-page.user-auto .ua-status-copy {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .v2-auto-page.user-auto .ua-status-copy h2 {
@@ -175,13 +178,46 @@
 }
 
 .v2-auto-page.user-auto .ua-status-copy p {
-  margin: 3px 0 0;
+  max-height: 0;
+  margin: 0;
+  padding: 0;
   color: var(--text-2);
   font-size: 12px;
   line-height: 1.5;
   overflow: hidden;
+  opacity: 0;
+  transform: translateY(-2px);
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: max-height .22s ease, opacity .16s ease, margin-top .22s ease, transform .22s ease;
+}
+
+.v2-auto-page.user-auto .ua-status-copy p.is-visible {
+  max-height: 36px;
+  margin-top: 3px;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@keyframes ua-soft-swap {
+  from { opacity: .35; transform: translateY(1.25px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.v2-auto-page.user-auto .ua-state-swap,
+.v2-auto-page.user-auto .ua-value-swap {
+  animation: ua-soft-swap .17s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-auto-page.user-auto .ua-state-swap,
+  .v2-auto-page.user-auto .ua-value-swap {
+    animation: none;
+  }
+  .v2-auto-page.user-auto .ua-status-copy p,
+  .v2-auto-page.user-auto .v2-runtime-message {
+    transition: none;
+  }
 }
 
 .v2-auto-page.user-auto .v2-auto-stats {
@@ -1946,14 +1982,43 @@
 }
 
 .v2-auto-page.user-auto .v2-runtime-message {
+  display: block;
+  max-height: 0;
   min-height: 0;
+  margin: 0;
+  padding: 0 9px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
   font-size: 12px;
+  -webkit-line-clamp: unset;
+  transition: max-height .22s ease, padding .22s ease, opacity .17s ease, transform .22s ease;
+}
+
+.v2-auto-page.user-auto .v2-runtime-message.is-visible {
+  max-height: 52px;
+  padding: 7px 9px;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 
 .v2-auto-page.user-auto .v2-runtime-card.tone-red .v2-runtime-message {
   display: block;
   overflow: visible;
   overflow-wrap: anywhere;
+}
+
+.v2-auto-page.user-auto .v2-runtime-card.tone-red .v2-runtime-message.is-visible {
+  max-height: 110px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-auto-page.user-auto .ua-status-copy p,
+  .v2-auto-page.user-auto .v2-runtime-message {
+    transition: none;
+  }
 }
 
 @media (min-width: 1121px) and (max-width: 1699px) {

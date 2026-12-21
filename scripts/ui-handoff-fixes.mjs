@@ -98,14 +98,15 @@ await waitFor(async () => (await master.getAttribute("aria-checked")) === "true"
 await page.waitForTimeout(650);
 const badgesBefore = await page.locator(".v2-runtime-badge").allInnerTexts();
 check("总开关开启且无前台应用时设备卡显示守护中", badgesBefore.length > 0 && badgesBefore.every((text) => text.includes("守护中")), JSON.stringify(badgesBefore));
-const footerShape = await page.locator(".v2-runtime-card footer").evaluateAll((footers) => footers.map((footer) => Array.from(footer.children).map((child) => child.textContent.trim())));
-check("设备运行卡页脚没有空占位节点", footerShape.length > 0 && footerShape.every((items) => items.length > 0 && items.every(Boolean)), JSON.stringify(footerShape));
+const footerShape = await page.locator(".v2-runtime-card footer").evaluateAll((footers) => footers.map((footer) => Array.from(footer.children).map((child) => ({ text: child.textContent.trim(), hidden: child.getAttribute("aria-hidden"), width: child.getBoundingClientRect().width }))));
+check("设备运行卡页脚使用固定双槽，未用的右槽为空、不可见且不撑开布局", footerShape.length > 0 && footerShape.every((items) => items.length === 2 && items[0].text && items[1].text === "" && items[1].hidden === "true" && items[1].width === 0), JSON.stringify(footerShape));
 await master.click();
 const paused = await waitFor(async () => (await master.getAttribute("aria-checked")) === "false" && (await page.locator(".v2-runtime-badge").allInnerTexts()).every((text) => text.includes("自动切换已暂停")), 25, 100);
 const badgesPaused = await page.locator(".v2-runtime-badge").allInnerTexts();
 const heroTextPaused = await page.locator(".v2-auto-status").innerText();
 check("关闭自动切换后所有空闲设备卡同步显示已暂停，不再显示守护中", paused && badgesPaused.length > 0 && badgesPaused.every((text) => !text.includes("守护中")) && badgesPaused.every((text) => text.includes("自动切换已暂停")), JSON.stringify(badgesPaused));
-check("暂停时页头显示已暂停并给出仍可手动切换的说明", (await page.locator(".ua-auto-pill").innerText()).includes("已暂停") && heroTextPaused.includes("自动切换已暂停") && heroTextPaused.includes("仍可手动切换"), heroTextPaused.replace(/\n/g, " | "));
+const pausedDetail = await page.locator(".ua-status-message").evaluate((element) => ({ text: element.textContent, visible: element.classList.contains("is-visible") }));
+check("暂停时只显示已暂停短标题，不再闪现“仍可手动切换”的临时补充说明", (await page.locator(".ua-auto-pill").innerText()).includes("已暂停") && heroTextPaused.includes("自动切换已暂停") && !heroTextPaused.includes("仍可手动切换") && pausedDetail.text === "" && !pausedDetail.visible, JSON.stringify({ heroTextPaused, pausedDetail }));
 await shot("auto-paused");
 await master.click();
 await waitFor(async () => (await master.getAttribute("aria-checked")) === "true" && (await page.locator(".v2-runtime-badge").allInnerTexts()).every((text) => text.includes("守护中")), 25, 100);
@@ -127,7 +128,7 @@ check("弹窗遮罩空白处左键按下保持原有可关闭行为", (await pag
 /* Runtime label: show human scene name, not raw rule id. */
 const firstDemo = page.locator(".demo-console-actions .demo-app-btn").first();
 await firstDemo.click();
-const sceneResolved = await waitFor(async () => (await page.locator(".v2-app-node-target .ua-node-copy span").count()) > 0, 30, 100);
+const sceneResolved = await waitFor(async () => (await page.locator(".v2-runtime-card").first().locator(".v2-runtime-meta").innerText()).includes("HuanDemo-Game"), 30, 100);
 const runtimeInfo = await page.evaluate(async () => {
   const { api } = await import("/src/lib/api.ts");
   const live = await api.liveState();
@@ -135,8 +136,9 @@ const runtimeInfo = await page.evaluate(async () => {
   const view = live.runtime.devices.find((item) => item.deviceId === live.selectedDeviceId) ?? live.runtime.devices[0];
   return { ruleId: view?.matchedRuleId ?? null, name: bootstrap.scenes.find((scene) => scene.id === view?.matchedRuleId)?.processName.replace(/\.exe$/i, "") ?? null };
 });
-const targetLabel = await page.locator(".v2-app-node-target .ua-node-copy span").innerText().catch(() => "");
-check("命中场景对用户显示场景名称而非原始规则 ID", sceneResolved && Boolean(runtimeInfo.name) && targetLabel.includes(runtimeInfo.name) && !targetLabel.includes(runtimeInfo.ruleId ?? "__none__"), JSON.stringify({ runtimeInfo, targetLabel }));
+const runtimeMeta = await page.locator(".v2-runtime-card").first().locator(".v2-runtime-meta").innerText();
+const flowSecondaryLines = await page.locator(".v2-app-node .ua-node-copy > span").count();
+check("命中场景在固定元数据字段显示场景名而非原始规则 ID，流程节点不再追加可变第三行", sceneResolved && Boolean(runtimeInfo.name) && runtimeMeta.includes(runtimeInfo.name) && !runtimeMeta.includes(runtimeInfo.ruleId ?? "__none__") && flowSecondaryLines === 0, JSON.stringify({ runtimeInfo, runtimeMeta, flowSecondaryLines }));
 await page.locator(".demo-console-actions .demo-app-btn", { hasText: "释放前台模拟" }).click();
 await page.waitForTimeout(850);
 
