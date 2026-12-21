@@ -4,7 +4,7 @@ use huan_core::models::{
 };
 use huan_core::service::{default_data_dir, HubService};
 use std::sync::Arc;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WindowEvent};
 
@@ -229,8 +229,14 @@ fn cmd_delete_local_profile(
 }
 
 #[tauri::command]
-fn cmd_update_settings(state: HubState<'_>, settings: AppSettings) -> Result<LiveState, String> {
-    state.update_settings(settings)
+fn cmd_update_settings(
+    app: AppHandle,
+    state: HubState<'_>,
+    settings: AppSettings,
+) -> Result<LiveState, String> {
+    let live = state.update_settings(settings)?;
+    sync_tray_auto_switch(&app, live.settings.auto_switch_enabled);
+    Ok(live)
 }
 
 #[tauri::command]
@@ -347,12 +353,36 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// Native tray handle for the auto-switch setting. Windows draws the check
+/// mark in the leading gutter of a CheckMenuItem when this value is true.
+struct TrayMenuState {
+    auto_switch: CheckMenuItem<tauri::Wry>,
+}
+
+fn sync_tray_auto_switch(app: &AppHandle, enabled: bool) {
+    if let Some(tray) = app.try_state::<TrayMenuState>() {
+        let _ = tray.auto_switch.set_checked(enabled);
+    }
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let auto_switch_enabled = app
+        .state::<Arc<HubService>>()
+        .live_state()
+        .settings
+        .auto_switch_enabled;
     let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-    let toggle_item = MenuItem::with_id(app, "toggle_auto", "暂停 / 恢复自动切换", true, None::<&str>)?;
+    let auto_item = CheckMenuItem::with_id(
+        app,
+        "toggle_auto",
+        "自动切换配置",
+        true,
+        auto_switch_enabled,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 Super WLHUB", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&show_item, &toggle_item, &separator, &quit_item])?;
+    let menu = Menu::with_items(app, &[&show_item, &auto_item, &separator, &quit_item])?;
     let mut builder = TrayIconBuilder::with_id("huan-hub-tray")
         .tooltip("Super WLHUB")
         .menu(&menu)
@@ -363,7 +393,12 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 let service = app.state::<Arc<HubService>>();
                 let mut settings = service.live_state().settings;
                 settings.auto_switch_enabled = !settings.auto_switch_enabled;
-                let _ = service.update_settings(settings);
+                match service.update_settings(settings) {
+                    Ok(live) => sync_tray_auto_switch(app, live.settings.auto_switch_enabled),
+                    Err(_) => {
+                        sync_tray_auto_switch(app, service.live_state().settings.auto_switch_enabled)
+                    }
+                }
             }
             "quit" => {
                 app.state::<Arc<HubService>>().shutdown();
@@ -384,6 +419,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
+    app.manage(TrayMenuState { auto_switch: auto_item });
     builder.build(app)?;
     Ok(())
 }
