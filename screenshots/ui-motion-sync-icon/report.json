@@ -1,0 +1,76 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "selectedConcept": "05-sync-orbit",
+  "checks": [
+    {
+      "name": "仅 Browser Mock，无真实设备通信",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "移动同步使用独立的 Sync Orbit SVG，不再渲染 Waves",
+      "ok": true,
+      "detail": "{\"motion\":null,\"kind\":\"sync-orbit\"}"
+    },
+    {
+      "name": "移动同步图形为选定的双轨道、回向箭头、中心脉冲线与实心节点",
+      "ok": true,
+      "detail": "{\"label\":\"移动同步\",\"tag\":\"svg\",\"className\":null,\"motionKind\":\"sync-orbit\",\"paths\":[\"M4.2 9.3C5.3 5.9 8.3 3.8 12 3.8C15.7 3.8 18.9 5.9 20.1 9.2\",\"M16.9 9.3H20.3V5.9\",\"M19.8 14.7C18.7 18.1 15.7 20.2 12 20.2C8.3 20.2 5.1 18.1 3.9 14.8\",\"M7.1 14.7H3.7V18.1\",\"M12 8.1V15.9\"],\"circles\":1,\"width\":15,\"height\":15,\"top\":490.359375,\"right\":525.328125,\"color\":\"rgb(10, 120, 100)\",\"opacity\":\"0.85\",\"strokeLinecap\":\"round\",\"strokeLinejoin\":\"round\",\"checked\":\"true\"}"
+    },
+    {
+      "name": "波纹控制保留原 Lucide Waves，不被新图标替换",
+      "ok": true,
+      "detail": "{\"label\":\"波纹控制\",\"tag\":\"svg\",\"className\":\"lucide lucide-waves-horizontal lucide-waves\",\"motionKind\":null,\"paths\":[\"M2 12q2.5 2 5 0t5 0 5 0 5 0\",\"M2 19q2.5 2 5 0t5 0 5 0 5 0\",\"M2 5q2.5 2 5 0t5 0 5 0 5 0\"],\"circles\":0,\"width\":15,\"height\":15,\"top\":540.359375,\"right\":525.328125,\"color\":\"rgb(10, 120, 100)\",\"opacity\":\"0.85\",\"strokeLinecap\":\"round\",\"strokeLinejoin\":\"round\",\"checked\":\"false\"}"
+    },
+    {
+      "name": "两者均为15×15且使用相同主题色、透明度和圆端点风格",
+      "ok": true,
+      "detail": "{\"motion\":{\"label\":\"移动同步\",\"tag\":\"svg\",\"className\":null,\"motionKind\":\"sync-orbit\",\"paths\":[\"M4.2 9.3C5.3 5.9 8.3 3.8 12 3.8C15.7 3.8 18.9 5.9 20.1 9.2\",\"M16.9 9.3H20.3V5.9\",\"M19.8 14.7C18.7 18.1 15.7 20.2 12 20.2C8.3 20.2 5.1 18.1 3.9 14.8\",\"M7.1 14.7H3.7V18.1\",\"M12 8.1V15.9\"],\"circles\":1,\"width\":15,\"height\":15,\"top\":490.359375,\"right\":525.328125,\"color\":\"rgb(10, 120, 100)\",\"opacity\":\"0.85\",\"strokeLinecap\":\"round\",\"strokeLinejoin\":\"round\",\"checked\":\"true\"},\"ripple\":{\"label\":\"波纹控制\",\"tag\":\"svg\",\"className\":\"lucide lucide-waves-horizontal lucide-waves\",\"motionKind\":null,\"paths\":[\"M2 12q2.5 2 5 0t5 0 5 0 5 0\",\"M2 19q2.5 2 5 0t5 0 5 0 5 0\",\"M2 5q2.5 2 5 0t5 0 5 0 5 0\"],\"circles\":0,\"width\":15,\"height\":15,\"top\":540.359375,\"right\":525.328125,\"color\":\"rgb(10, 120, 100)\",\"opacity\":\"0.85\",\"strokeLinecap\":\"round\",\"strokeLinejoin\":\"round\",\"checked\":\"false\"}}"
+    },
+    {
+      "name": "同步轨道使用封闭的纵向/环状轮廓，与三道横向波纹明显区分",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "移动同步开关从开/关切换后仍保留 Sync Orbit 图标",
+      "ok": true,
+      "detail": "before=true after=false"
+    },
+    {
+      "name": "还原开关状态后图标与主题色不变",
+      "ok": true,
+      "detail": "before=true restored=true"
+    },
+    {
+      "name": "深色主题下两类图标仍保持相同 currentColor 与15px尺寸",
+      "ok": true,
+      "detail": "{\"light\":\"rgb(10, 120, 100)\",\"dark\":\"rgb(110, 232, 206)\",\"ripple\":\"rgb(110, 232, 206)\"}"
+    },
+    {
+      "name": "1428px 下 Sync Orbit 15px 完整显示、不压住“移动同步”文字、无横向溢出",
+      "ok": true,
+      "detail": "{\"icon\":{\"left\":510.328125,\"right\":525.328125,\"top\":490.359375,\"bottom\":505.359375,\"width\":15,\"height\":15},\"label\":{\"left\":530.328125,\"right\":576.328125},\"tile\":{\"left\":500.328125,\"right\":927.65625},\"overflow\":false}"
+    },
+    {
+      "name": "1280px 下 Sync Orbit 15px 完整显示、不压住“移动同步”文字、无横向溢出",
+      "ok": true,
+      "detail": "{\"icon\":{\"left\":458.65625,\"right\":473.65625,\"top\":715.734375,\"bottom\":730.734375,\"width\":15,\"height\":15},\"label\":{\"left\":478.65625,\"right\":524.65625},\"tile\":{\"left\":448.65625,\"right\":831.328125},\"overflow\":false}"
+    },
+    {
+      "name": "1121px 下 Sync Orbit 15px 完整显示、不压住“移动同步”文字、无横向溢出",
+      "ok": true,
+      "detail": "{\"icon\":{\"left\":403.65625,\"right\":418.65625,\"top\":713.734375,\"bottom\":728.734375,\"width\":15,\"height\":15},\"label\":{\"left\":423.65625,\"right\":469.65625},\"tile\":{\"left\":393.65625,\"right\":727.328125},\"overflow\":false}"
+    },
+    {
+      "name": "980px 下 Sync Orbit 15px 完整显示、不压住“移动同步”文字、无横向溢出",
+      "ok": true,
+      "detail": "{\"icon\":{\"left\":356.65625,\"right\":371.65625,\"top\":713.734375,\"bottom\":728.734375,\"width\":15,\"height\":15},\"label\":{\"left\":376.65625,\"right\":422.65625},\"tile\":{\"left\":346.65625,\"right\":633.328125},\"overflow\":false}"
+    }
+  ],
+  "errors": [],
+  "passed": 13,
+  "total": 13,
+  "ok": true
+}

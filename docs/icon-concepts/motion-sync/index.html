@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>移动同步 · 图标概念稿</title>
+  <style>
+    :root { color-scheme: light; --ink:#13231e; --muted:#60766e; --line:#d6e5de; --mint:#16a67f; --deep:#0b6656; }
+    * { box-sizing: border-box; }
+    body { margin:0; color:var(--ink); font-family:Bahnschrift,"Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif; background:
+      radial-gradient(1100px 480px at 8% -8%, #d4f4e7 0, transparent 64%), radial-gradient(880px 440px at 94% 2%, #e1e8fb 0, transparent 62%), #edf4f0; }
+    .board { width:1600px; margin:0 auto; padding:62px 64px 54px; }
+    header { display:flex; justify-content:space-between; align-items:flex-end; gap:32px; margin-bottom:38px; }
+    .eyebrow { display:flex; align-items:center; gap:11px; color:var(--deep); font-size:15px; font-weight:750; letter-spacing:.14em; text-transform:uppercase; }
+    .eyebrow::before { content:""; width:30px; height:4px; border-radius:4px; background:linear-gradient(90deg,var(--mint),#72c6ab); }
+    h1 { margin:14px 0 11px; font-size:55px; line-height:1.08; letter-spacing:-.025em; font-weight:780; }
+    h1 span { color:#16866f; }
+    .lead { margin:0; max-width:940px; color:var(--muted); font-size:18px; line-height:1.75; }
+    .status { flex:none; display:flex; align-items:center; gap:10px; padding:12px 18px; border:1px solid #bfe1d3; border-radius:999px; background:rgba(255,255,255,.72); color:var(--deep); font-size:14px; font-weight:700; box-shadow:0 8px 30px rgba(24,92,73,.07); }
+    .status i { width:8px; height:8px; border-radius:50%; background:#17ad8b; box-shadow:0 0 0 4px rgba(23,173,139,.13); }
+    .status.chosen { border-color:#b6e0d0; color:#0c725f; }
+    .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:21px; }
+    .card { position:relative; overflow:hidden; padding:25px 26px 23px; border:1px solid rgba(200,221,213,.95); border-radius:27px; background:linear-gradient(150deg,rgba(255,255,255,.96),rgba(248,252,250,.92)); box-shadow:0 16px 48px rgba(26,74,63,.08),inset 0 1px 0 #fff; }
+    .card::after { content:""; position:absolute; right:-55px; top:-70px; width:180px; height:180px; border-radius:50%; background:radial-gradient(circle,rgba(22,166,127,.09),transparent 68%); pointer-events:none; }
+    .card.is-selected { border-color:#77cfb3; background:linear-gradient(150deg,#fff,#effaf5); box-shadow:0 18px 52px rgba(15,139,111,.14),inset 0 1px 0 #fff; }
+    .card.is-selected::before { content:"已选定"; position:absolute; z-index:1; top:24px; right:23px; padding:5px 10px; border:1px solid #91dac2; border-radius:999px; background:#dff7ec; color:#0c7c65; font-size:10.5px; font-weight:800; letter-spacing:.06em; }
+    .top { display:flex; align-items:flex-start; gap:21px; }
+    .hero { flex:none; width:116px; height:116px; display:grid; place-items:center; border:1px solid #c8e8db; border-radius:33px; color:#138b75; background:linear-gradient(145deg,#fff,#e8f8f1 78%); box-shadow:0 13px 28px rgba(15,132,109,.11),inset 0 1px 0 #fff; }
+    .hero img { width:74px; height:74px; display:block; }
+    .identity { padding-top:7px; min-width:0; }
+    .no { display:inline-flex; align-items:center; gap:7px; margin-bottom:5px; color:#188a73; font-size:12px; font-weight:800; letter-spacing:.12em; }
+    .no::before { content:""; width:6px; height:6px; border-radius:50%; background:#1cab89; }
+    h2 { margin:0 0 3px; font-size:27px; line-height:1.25; letter-spacing:-.02em; }
+    .en { color:#879b94; font-size:11px; font-weight:750; letter-spacing:.14em; }
+    .idea { margin:17px 0 14px; min-height:60px; color:#536b62; font-size:14.5px; line-height:1.72; }
+    .tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:21px; }
+    .tags span { padding:4px 9px; border:1px solid #d9eae3; border-radius:7px; background:#f1f8f5; color:#477268; font-size:11px; font-weight:650; }
+    .context { padding:12px; border:1px solid #dbe9e2; border-radius:17px; background:#eef5f1; }
+    .context-label { display:flex; justify-content:space-between; margin:0 3px 8px; color:#82958e; font-size:10px; font-weight:700; letter-spacing:.06em; }
+    .tiles { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .tile { height:43px; display:flex; align-items:center; gap:7px; padding:0 9px; border:1px solid #d5e3dd; border-radius:12px; background:#f7faf8; color:#172720; font-size:11.5px; font-weight:700; white-space:nowrap; }
+    .tile.on { border-color:#c6e8da; background:linear-gradient(135deg,#eaf8f2,#f3fbf7); }
+    .tile img, .tile svg { width:15px; height:15px; flex:none; color:#168f78; opacity:.85; }
+    .tile small { margin-left:auto; color:#7a9088; font-size:8.5px; font-weight:650; }
+    .sw { margin-left:auto; width:27px; height:17px; padding:2px; flex:none; border-radius:99px; background:#cfded8; }
+    .sw::after { content:""; display:block; width:13px; height:13px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(21,57,47,.2); }
+    .on .sw { background:linear-gradient(90deg,#10bea0,#24c8ab); }
+    .on .sw::after { margin-left:10px; }
+    footer { display:flex; justify-content:space-between; align-items:center; gap:20px; margin-top:27px; padding:0 5px; color:#738981; font-size:12.5px; }
+    footer b { color:#3d6559; }
+    .note { display:flex; align-items:center; gap:8px; }
+    .note::before { content:"i"; width:17px; height:17px; display:grid; place-items:center; border-radius:50%; background:#dcece5; color:#3c7665; font-size:10px; font-weight:800; }
+  </style>
+</head>
+<body>
+  <main class="board">
+    <header>
+      <div>
+        <div class="eyebrow">Super WLHUB · Icon Exploration 01</div>
+        <h1>移动同步 <span>· 图标概念稿</span></h1>
+        <p class="lead">目标：让传感器稳定回报节奏、减少帧间抖动的“移动同步”有独立语义；缩小到 15px 仍能与“波纹控制”的三道波纹一眼区分。</p>
+      </div>
+      <div class="status chosen"><i></i> 已选定 · 05 同步轨道</div>
+    </header>
+
+    <section class="grid">
+      <article class="card">
+        <div class="top"><div class="hero"><img src="svg/01-cadence-pulse.svg" alt="" /></div><div class="identity"><div class="no">CONCEPT 01</div><h2>同拍脉冲</h2><div class="en">CADENCE PULSE</div></div></div>
+        <p class="idea">两段等幅、等距的同步脉冲，像稳定的采样节拍。用方波轮廓和脉冲峰顶双点，直接区别于柔和的波纹线。</p>
+        <div class="tags"><span>节拍最明确</span><span>采样信号</span><span>直角轮廓</span></div>
+        <div class="context"><div class="context-label"><span>候选 · 移动同步</span><span>现有参照</span></div><div class="tiles"><div class="tile on"><img src="svg/01-cadence-pulse.svg" alt="" /><span>移动同步</span><i class="sw"></i></div><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>波纹控制</span><i class="sw"></i></div></div></div>
+      </article>
+
+      <article class="card">
+        <div class="top"><div class="hero"><img src="svg/02-merge-flow.svg" alt="" /></div><div class="identity"><div class="no">CONCEPT 02</div><h2>轨迹合流</h2><div class="en">MERGE &amp; STEADY</div></div></div>
+        <p class="idea">两路带抖动的轨迹向中心对齐，汇成一个稳定节点和单一方向箭头；强调“把杂乱运动同步成稳定输出”。</p>
+        <div class="tags"><span>运动感最强</span><span>合流稳定</span><span>方向明确</span></div>
+        <div class="context"><div class="context-label"><span>候选 · 移动同步</span><span>现有参照</span></div><div class="tiles"><div class="tile on"><img src="svg/02-merge-flow.svg" alt="" /><span>移动同步</span><i class="sw"></i></div><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>波纹控制</span><i class="sw"></i></div></div></div>
+      </article>
+
+      <article class="card">
+        <div class="top"><div class="hero"><img src="svg/03-phase-rings.svg" alt="" /></div><div class="identity"><div class="no">CONCEPT 03</div><h2>锁相双环</h2><div class="en">PHASE-LOCKED RINGS</div></div></div>
+        <p class="idea">两个相位环同轴相交，圆心对齐。用“环相扣、点同频”表达同步，轮廓紧凑、安静，适合专业硬件工具。</p>
+        <div class="tags"><span>同步语义直接</span><span>几何稳定</span><span>最克制</span></div>
+        <div class="context"><div class="context-label"><span>候选 · 移动同步</span><span>现有参照</span></div><div class="tiles"><div class="tile on"><img src="svg/03-phase-rings.svg" alt="" /><span>移动同步</span><i class="sw"></i></div><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>波纹控制</span><i class="sw"></i></div></div></div>
+      </article>
+
+      <article class="card">
+        <div class="top"><div class="hero"><img src="svg/04-cadence-bars.svg" alt="" /></div><div class="identity"><div class="no">CONCEPT 04</div><h2>节拍采样</h2><div class="en">CADENCE SAMPLER</div></div></div>
+        <p class="idea">五根竖向采样柱按对称节拍排列，上方一条相位基准线。横向波纹变成纵向柱群，小尺寸下轮廓差异最大。</p>
+        <div class="tags"><span>小尺寸最好辨认</span><span>纵向轮廓</span><span>数字采样</span></div>
+        <div class="context"><div class="context-label"><span>候选 · 移动同步</span><span>现有参照</span></div><div class="tiles"><div class="tile on"><img src="svg/04-cadence-bars.svg" alt="" /><span>移动同步</span><i class="sw"></i></div><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>波纹控制</span><i class="sw"></i></div></div></div>
+      </article>
+
+      <article class="card is-selected">
+        <div class="top"><div class="hero"><img src="svg/05-sync-orbit.svg" alt="" /></div><div class="identity"><div class="no">CONCEPT 05</div><h2>同步轨道</h2><div class="en">SYNC ORBIT</div></div></div>
+        <p class="idea">上下两条方向相反的轨道围绕中心节点，像回报周期持续对齐。同步箭头最通用，但比链环更强调节拍运行。</p>
+        <div class="tags"><span>循环节奏</span><span>中心锁点</span><span>动效潜力</span></div>
+        <div class="context"><div class="context-label"><span>候选 · 移动同步</span><span>现有参照</span></div><div class="tiles"><div class="tile on"><img src="svg/05-sync-orbit.svg" alt="" /><span>移动同步</span><i class="sw"></i></div><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>波纹控制</span><i class="sw"></i></div></div></div>
+      </article>
+
+      <article class="card">
+        <div class="top"><div class="hero"><img src="svg/06-steady-trail.svg" alt="" /></div><div class="identity"><div class="no">CONCEPT 06</div><h2>稳像轨迹</h2><div class="en">STEADY TRAJECTORY</div></div></div>
+        <p class="idea">一条平滑上扬的运动轨迹，三个等距实心采样点，末端箭头指向稳定输出。更像鼠标“移动”，但采样感略抽象。</p>
+        <div class="tags"><span>鼠标移动语义</span><span>等距采样</span><span>上扬输出</span></div>
+        <div class="context"><div class="context-label"><span>候选 · 移动同步</span><span>现有参照</span></div><div class="tiles"><div class="tile on"><img src="svg/06-steady-trail.svg" alt="" /><span>移动同步</span><i class="sw"></i></div><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>波纹控制</span><i class="sw"></i></div></div></div>
+      </article>
+    </section>
+
+    <footer><div class="note"><b>设计约束</b>　24×24 网格 · 圆端点/圆转角 · 单色 currentColor · 与现有 ToggleTile 的 15px 展示尺寸匹配</div><div>Super WLHUB　·　选定 05 / 已应用配置页　·　版本保持 v0.25.0</div></footer>
+  </main>
+</body>
+</html>

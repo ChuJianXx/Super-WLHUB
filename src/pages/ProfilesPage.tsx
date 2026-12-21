@@ -50,6 +50,7 @@ import { DpiValueInput } from "../components/DpiValueInput";
 import "../styles/user-profiles.css";
 import { ButtonMapper, validateButtonMappings } from "../components/ButtonMapper";
 import { MacroEditor } from "../components/MacroEditor";
+import { MotionSyncIcon } from "../components/MotionSyncIcon";
 import {
   Button,
   ConfirmDialog,
@@ -940,7 +941,7 @@ export function ProfilesPage({
                 description="稳定传感器回报节奏，减少帧间抖动"
                 checked={working.motionSync}
                   onChange={(checked) => patch({ motionSync: checked }, 0)}
-                icon={<Waves size={15} />}
+                icon={<MotionSyncIcon size={15} />}
               />
               <ToggleTile
                 title="按键组合"
