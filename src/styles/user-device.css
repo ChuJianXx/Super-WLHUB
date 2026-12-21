@@ -936,6 +936,72 @@
 .page-device .ud-info .hero-auto-card .ud-auto-foot .text-link { font-size: 10px; }
 .page-device .ud-info .di-actions { margin-top: 0; }
 
+/* Restored sensor performance summary cards, sharing the overview tile style. */
+.page-device .ud-info .performance-grid {
+  margin: 0 0 12px;
+}
+
+/* Auto-switch is one pill button: same size, icon rhythm and motion as Edit. */
+.page-device .di-actions > .btn,
+.page-device .di-actions > .device-auto-switch {
+  min-width: 134px;
+}
+
+.page-device .di-actions .device-auto-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 17px;
+  border: 1px solid color-mix(in srgb, var(--mint) 56%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mint) 4%, transparent);
+  color: var(--mint-ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--mint) 14%, transparent);
+  transition: background 0.16s, color 0.16s, transform 0.16s, box-shadow 0.16s, border-color 0.16s;
+}
+
+.page-device .di-actions .device-auto-switch svg {
+  flex: 0 0 auto;
+}
+
+.page-device .di-actions .device-auto-switch:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--mint) 58%, transparent);
+  outline-offset: 2px;
+}
+
+.page-device .di-actions .device-auto-switch.is-on {
+  border-color: var(--mint-strong);
+  background: linear-gradient(135deg, var(--mint-strong) 0%, var(--mint) 100%);
+  color: #05241e;
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--mint) 28%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.page-device .di-actions .device-auto-switch.is-on:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 11px 24px color-mix(in srgb, var(--mint) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.page-device .di-actions .device-auto-switch.is-off:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--mint) 6%, transparent);
+  box-shadow: 0 11px 24px color-mix(in srgb, var(--mint) 22%, transparent);
+}
+
+.page-device .di-actions .device-auto-switch:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  transform: none;
+  cursor: default;
+}
+
 /* Keep the shared receiver card compact when it sits in the device side stack. */
 .page-device .ud-receiver-slot .receiver-user-card {
   gap: 10px;

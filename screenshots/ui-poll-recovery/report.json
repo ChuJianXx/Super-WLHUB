@@ -10,7 +10,7 @@
     {
       "name": "轮询回复永久丢失时，超时看门狗会释放锁并在下一拍恢复最新界面",
       "ok": true,
-      "detail": "recovered_ms=4167"
+      "detail": "recovered_ms=4184"
     },
     {
       "name": "超时请求迟到返回的旧快照不会覆盖已恢复的新状态",
@@ -30,7 +30,7 @@
     {
       "name": "窗口重新获得焦点后立即恢复轮询，不等待4秒超时，也不重复堆叠旧请求",
       "ok": true,
-      "detail": "focus_to_update_ms=20 total_since_hang_ms=1121"
+      "detail": "focus_to_update_ms=26 total_since_hang_ms=1127"
     },
     {
       "name": "两轮故障注入各只挂起一个读取请求，未产生重试风暴",

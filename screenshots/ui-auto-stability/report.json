@@ -50,7 +50,7 @@
     {
       "name": "约60Hz连续采样覆盖空闲/候选/切档后守护/恢复与多次前台应用切换",
       "ok": true,
-      "detail": "{\"samples\":386,\"titles\":[\"自动切换正在守护\",\"准备切换配置\",\"原选择配置已生效\"],\"foregrounds\":[\"等待前台窗口\",\"HuanDemo-Work.exe\",\"NotATarget.exe\",\"HuanDemo-Game.exe\",\"HuanDemo-Music.exe\"]}"
+      "detail": "{\"samples\":384,\"titles\":[\"自动切换正在守护\",\"准备切换配置\",\"原选择配置已生效\"],\"foregrounds\":[\"等待前台窗口\",\"HuanDemo-Work.exe\",\"NotATarget.exe\",\"HuanDemo-Game.exe\",\"HuanDemo-Music.exe\"]}"
     },
     {
       "name": "所有常规状态采样中顶栏/设备卡详情始终为空且不可见，不出现闪现文字",

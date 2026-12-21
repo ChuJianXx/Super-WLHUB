@@ -4,10 +4,14 @@ import {
   BatteryCharging,
   BatteryMedium,
   ChevronRight,
+  Clock3,
+  Crosshair,
   Gauge,
   Layers3,
+  MousePointerClick,
   Moon,
   Pencil,
+  Radar,
   Radio,
   RefreshCw,
   SlidersHorizontal,
@@ -22,13 +26,12 @@ import {
   PageHeader,
   ProfileIcon,
   StatusDot,
-  Switch,
   useToast,
 } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { formatConnectTime, formatPolling } from "../lib/format";
-import type { ActivityEvent, AutoRuntime, DeviceInfo, LiveState, PageKey, ProfileMeta } from "../types";
-import { withAlpha } from "../types";
+import type { ActivityEvent, DeviceInfo, LiveState, PageKey, ProfileMeta } from "../types";
+import { SLEEP_DISABLED, withAlpha } from "../types";
 
 export interface DeviceAppearance {
   id: string;
@@ -117,71 +120,6 @@ function GenericDeviceArt({ name, mark }: { name: string; mark: string }) {
       {mark && <span className="ud-generic-mark">{mark}</span>}
     </div>
   );
-}
-
-function runtimeHeadline(runtime: AutoRuntime) {
-  switch (runtime.state) {
-    case "disabled":
-      return "自动切换已暂停";
-    case "manual_hold":
-      return "手动选择已生效";
-    case "candidate":
-      return "准备切换配置";
-    case "switched":
-      return "已自动切换配置";
-    case "restored":
-      return "已恢复原选择配置";
-    case "no_device":
-    case "offline":
-      return "等待设备连接";
-    case "error":
-      return "自动切换需要处理";
-    case "observing":
-      return runtime.targetProfile ? "专属配置生效中" : "保持原选择配置";
-    case "sleeping":
-      return "设备睡眠中";
-    case "idle":
-      return "自动切换待命";
-    default:
-      return "自动切换";
-  }
-}
-
-function runtimeTone(runtime: AutoRuntime): "mint" | "amber" | "red" | "muted" {
-  if (runtime.state === "error" || runtime.state === "no_device" || runtime.state === "offline") return "red";
-  if (runtime.state === "disabled" || runtime.state === "manual_hold" || runtime.state === "candidate" || runtime.state === "sleeping") {
-    return "amber";
-  }
-  if (runtime.state === "idle") return "muted";
-  return "mint";
-}
-
-function runtimeSummary(runtime: AutoRuntime) {
-  switch (runtime.state) {
-    case "disabled":
-      return "自动切换已暂停，仍可手动切换配置。";
-    case "manual_hold":
-      return "当前应用期间保持手动选择。";
-    case "candidate":
-      return "即将切换到适合当前应用的配置。";
-    case "switched":
-      return "已为当前应用切换到对应配置。";
-    case "restored":
-      return "已恢复原选择配置。";
-    case "no_device":
-    case "offline":
-      return "等待设备连接。";
-    case "error":
-      return "自动切换遇到问题，请前往管理规则查看。";
-    case "observing":
-      return runtime.targetProfile ? "当前应用正在使用匹配的配置。" : "保持原选择配置，等待应用切换。";
-    case "idle":
-      return "正在监听前台应用。";
-    case "sleeping":
-      return "移动鼠标唤醒后，自动切换将恢复工作。";
-    default:
-      return "自动切换运行中。";
-  }
 }
 
 export function DevicePage({
@@ -357,19 +295,17 @@ export function DevicePage({
         : device.connected
           ? "设备在线"
           : "设备离线";
-  const activeTone = sleeping ? "amber" : runtimeTone(live.runtime);
-  const headline = sleeping ? "设备睡眠中" : runtimeHeadline(live.runtime);
-  const autoSummary = sleeping
-    ? live.settings.autoSwitchEnabled
-      ? "移动鼠标唤醒后，自动切换将恢复工作。"
-      : "自动切换保持暂停，唤醒设备后可重新开启。"
-    : runtimeSummary(live.runtime);
   const dpiLabel = activeProfile.specialDpiActive
     ? "音频 DPI"
     : activeProfile.activeDpiX === activeProfile.activeDpiY
       ? `${activeProfile.activeDpiX}`
       : `${activeProfile.activeDpiX} × ${activeProfile.activeDpiY}`;
   const lodLabel = `${activeProfile.lodMm.toFixed(activeProfile.lodMm === 0.7 ? 1 : 0)} mm`;
+  const debounceLabel = `${activeProfile.debounceMs} ms`;
+  const sleepOff = activeProfile.sleepSeconds === 0 || activeProfile.sleepSeconds === SLEEP_DISABLED;
+  const sleepMinutes = Math.max(1, Math.min(30, Math.round(activeProfile.sleepSeconds / 60) || 1));
+  const sleepLabel = sleepOff ? "关闭" : `${sleepMinutes} min`;
+  const angleLabel = `${activeProfile.angleTuneDeg > 0 ? "+" : ""}${activeProfile.angleTuneDeg}°`;
   const profileActionsDisabled = sleeping || switching !== null;
   const appearancePickerVisible = appearanceOptions.length > 0;
 
@@ -511,32 +447,35 @@ export function DevicePage({
             </div>
           </div>
 
-          <section className={`auto-status-card hero-auto-card ${sleeping ? "is-sleeping" : ""}`}>
-            <div className="card-heading-row">
-              <div>
-                <span className="card-kicker">
-                  <span className={`pulse-ring tone-${activeTone}`} /> 自动切换
-                </span>
-                <h2>{headline}</h2>
-              </div>
-              <div className="auto-toggle-wrap">
-                <span>{sleeping ? "睡眠中" : live.settings.autoSwitchEnabled ? "已开启" : "已暂停"}</span>
-                <Switch
-                  checked={live.settings.autoSwitchEnabled}
-                  onChange={(checked) => void toggleAuto(checked)}
-                  disabled={sleeping || togglingAuto}
-                  label="自动切换"
-                  size="sm"
-                />
-              </div>
+          <div className="stat-grid performance-grid" aria-label="传感器性能">
+            <div className="stat-tile performance-tile" data-performance-card="debounce">
+              <span className="stat-icon">
+                <MousePointerClick size={17} />
+              </span>
+              <span className="stat-copy">
+                <small>消抖</small>
+                <b>{debounceLabel}</b>
+              </span>
             </div>
-            <p className="runtime-message">{autoSummary}</p>
-            <div className="ud-auto-foot">
-              <button type="button" className="text-link" onClick={() => onNavigate("auto")}>
-                管理规则 <ChevronRight size={15} />
-              </button>
+            <div className="stat-tile performance-tile" data-performance-card="sleep">
+              <span className="stat-icon">
+                <Clock3 size={17} />
+              </span>
+              <span className="stat-copy">
+                <small>休眠</small>
+                <b>{sleepLabel}</b>
+              </span>
             </div>
-          </section>
+            <div className="stat-tile performance-tile" data-performance-card="angle">
+              <span className="stat-icon">
+                <Crosshair size={17} />
+              </span>
+              <span className="stat-copy">
+                <small>角度调整</small>
+                <b>{angleLabel}</b>
+              </span>
+            </div>
+          </div>
 
           <div className="di-actions">
             <Button
@@ -548,6 +487,19 @@ export function DevicePage({
             >
               编辑当前配置
             </Button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={live.settings.autoSwitchEnabled}
+              aria-label="自动切换"
+              className={`device-auto-switch ${live.settings.autoSwitchEnabled ? "is-on" : "is-off"}`}
+              disabled={sleeping || togglingAuto}
+              onClick={() => void toggleAuto(!live.settings.autoSwitchEnabled)}
+              data-auto-quick-switch
+            >
+              <Radar size={16} aria-hidden="true" />
+              <span>自动切换</span>
+            </button>
           </div>
         </div>
       </section>

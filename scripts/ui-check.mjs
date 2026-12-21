@@ -113,10 +113,12 @@ await step("final-user-layout", async () => {
   check("接收器卡片明确冻结幻接收器模块并引导前往官方HUB", receiverReadOnlyText.includes("幻接收器模块暂停开发") && receiverReadOnlyText.includes("屏幕图片、随机图、配对与固件升级请使用万灵官方 HUB") && receiverReadOnlyText.includes("已移出后续 UI 设计范围") && (await page.locator(".receiver-official-notice button").innerText()).includes("前往官方 HUB"));
   check("安全回滚版不渲染应用、暂存、上传或修改图片按钮", (await page.locator(".receiver-staging, .receiver-picked-actions, .receiver-apply-btn, .receiver-gallery-tools button, input[aria-label=导入自定义主图], input[aria-label=导入自定义随机图片]").count()) === 0);
   check("只读模式下当前两张图片与官方图库预览完整保留", (await page.locator(".receiver-current-thumb:not(.is-loading) img").count()) === 2 && (await page.locator(".receiver-preset").count()) === 25);
-  const autoCardPlacement = await page.locator(".device-info-card .hero-auto-card").boundingBox();
-  const statPlacement = await page.locator(".device-info-card .stat-grid").boundingBox();
+  const autoCardPlacement = await page.locator(".device-info-card .device-auto-switch").boundingBox();
+  const statPlacement = await page.locator(".device-info-card .stat-grid:not(.performance-grid)").boundingBox();
+  const performancePlacement = await page.locator(".device-info-card .performance-grid").boundingBox();
   const heroActionPlacement = await page.locator(".device-info-card .di-actions").boundingBox();
-  check("自动切换调整卡位于DPI回报率静默高度下方且不重复出现在下半区", Boolean(autoCardPlacement && statPlacement && heroActionPlacement && autoCardPlacement.y >= statPlacement.y + statPlacement.height && heroActionPlacement.y >= autoCardPlacement.y + autoCardPlacement.height && (await page.locator(".device-lower-grid .auto-status-card").count()) === 0), JSON.stringify({ statPlacement, autoCardPlacement, heroActionPlacement }));
+  const editPlacement = await page.locator(".device-info-card .di-actions > .btn").boundingBox();
+  check("三张性能概览卡位于基础指标下方，自动切换纯开关移至编辑按钮右侧且原大卡移除", Boolean(autoCardPlacement && statPlacement && performancePlacement && heroActionPlacement && editPlacement && performancePlacement.y >= statPlacement.y + statPlacement.height && heroActionPlacement.y >= performancePlacement.y + performancePlacement.height && autoCardPlacement.x >= editPlacement.x + editPlacement.width && Math.abs(autoCardPlacement.y - editPlacement.y) < 1 && (await page.locator(".device-lower-grid .auto-status-card, .device-info-card .hero-auto-card").count()) === 0), JSON.stringify({ statPlacement, performancePlacement, autoCardPlacement, editPlacement, heroActionPlacement }));
   const officialBlack = await sourceHash("public/models/wlx-huan/3.png");
   check("HUAN 曜黑使用官方 WLX_HUAN 渲染而非花兽图片", officialBlack === "dbc120b666de7b1851d7eaceb8e512cf474facd0575d060c5e7fe3b446cc849e" && (await sourceHash("public/brand/huan-black.png")) === officialBlack);
   const artworkManifest = JSON.parse(await readFile("public/models/SOURCES.json", "utf8"));

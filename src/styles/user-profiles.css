@@ -12,7 +12,7 @@
 .super-profiles .profile-tab-specs { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .super-profiles .profile-top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; flex-wrap: nowrap; }
 .super-profiles .profile-top-actions .profile-save-status { width: 172px; flex: 0 0 172px; justify-content: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: none; }
-.super-profiles .profile-top-actions .profile-save-status-label { display: inline-block; transform: translateY(.75px); }
+.super-profiles .profile-top-actions .profile-save-status-label { display: inline-block; transform: translateY(2.25px); }
 .super-profiles .profile-top-actions .btn { flex: 0 0 auto; white-space: nowrap; }
 .super-profiles .profiles-layout { display: block; }
 .super-profiles .editor-column { gap: 12px; }

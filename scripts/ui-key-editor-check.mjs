@@ -83,7 +83,7 @@ const saveStatusOptics = await page.locator(".profile-save-status").evaluate((pi
   const iconRect = pill.querySelector("svg").getBoundingClientRect();
   return { textOffset: (textRect.top + textRect.bottom) / 2 - (pillRect.top + pillRect.bottom) / 2, iconOffset: (iconRect.top + iconRect.bottom) / 2 - (pillRect.top + pillRect.bottom) / 2, transform: getComputedStyle(pill.querySelector(".profile-save-status-label")).transform };
 });
-check("保存状态胶囊文字相对时钟图标下移 0.75px 作光学校正，图标保持居中", saveStatusOptics.textOffset > 0.5 && saveStatusOptics.textOffset < 1 && Math.abs(saveStatusOptics.iconOffset) <= 0.1, JSON.stringify(saveStatusOptics));
+check("保存状态胶囊文字下移至2.25px作光学校正，与居中的时钟图标和胶囊中线对齐", saveStatusOptics.textOffset > 2.1 && saveStatusOptics.textOffset < 2.4 && saveStatusOptics.transform.includes("2.25") && Math.abs(saveStatusOptics.iconOffset) <= 0.1, JSON.stringify(saveStatusOptics));
 const initial = await metrics();
 check("初始五条当前映射行等大，按键卡与 DPI 卡上下边和高度一致", initial.rows.length === 5 && Math.max(...initial.rows) - Math.min(...initial.rows) < 0.05 && equalCards(initial), JSON.stringify(initial));
 const firstLevel = await page.evaluate(() => ({

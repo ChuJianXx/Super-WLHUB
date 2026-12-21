@@ -1,0 +1,110 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "仅使用内存 Browser Mock，不写入真实设备",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "设备主卡恢复消抖、休眠、角度调整三张性能卡并显示当前配置真实值",
+      "ok": true,
+      "detail": "{\"expected\":{\"debounce\":\"2 ms\",\"sleep\":\"5 min\",\"angle\":\"0°\",\"enabled\":true},\"tiles\":[{\"label\":\"消抖\",\"value\":\"2 ms\",\"x\":834.734375,\"y\":464.734375,\"width\":224.078125,\"height\":60,\"tag\":\"DIV\",\"role\":null,\"tabIndex\":null},{\"label\":\"休眠\",\"value\":\"5 min\",\"x\":1068.8125,\"y\":464.734375,\"width\":224.09375,\"height\":60,\"tag\":\"DIV\",\"role\":null,\"tabIndex\":null},{\"label\":\"角度调整\",\"value\":\"0°\",\"x\":1302.90625,\"y\":464.734375,\"width\":224.09375,\"height\":60,\"tag\":\"DIV\",\"role\":null,\"tabIndex\":null}]}"
+    },
+    {
+      "name": "三张性能卡为只读概览卡，与顶部DPI/回报率/LOD指标共用样式和三列网格",
+      "ok": true,
+      "detail": "{\"grid\":{\"x\":834.734375,\"y\":464.734375,\"width\":692.265625,\"height\":60,\"top\":464.734375,\"right\":1527,\"bottom\":524.734375,\"left\":834.734375},\"topGrid\":{\"x\":834.734375,\"y\":392.734375,\"width\":692.265625,\"height\":60,\"top\":392.734375,\"right\":1527,\"bottom\":452.734375,\"left\":834.734375},\"tiles\":[{\"label\":\"消抖\",\"value\":\"2 ms\",\"x\":834.734375,\"y\":464.734375,\"width\":224.078125,\"height\":60,\"tag\":\"DIV\",\"role\":null,\"tabIndex\":null},{\"label\":\"休眠\",\"value\":\"5 min\",\"x\":1068.8125,\"y\":464.734375,\"width\":224.09375,\"height\":60,\"tag\":\"DIV\",\"role\":null,\"tabIndex\":null},{\"label\":\"角度调整\",\"value\":\"0°\",\"x\":1302.90625,\"y\":464.734375,\"width\":224.09375,\"height\":60,\"tag\":\"DIV\",\"role\":null,\"tabIndex\":null}]}"
+    },
+    {
+      "name": "原大号自动切换状态卡、说明小字和管理规则链接已从设备主卡移除",
+      "ok": true,
+      "detail": "{\"oldStatusCards\":0,\"oldAutoLinks\":0}"
+    },
+    {
+      "name": "自动切换整张卡片本身是 role=switch 的按钮，左侧图标加固定标签，内部不再嵌套任何开关或按钮",
+      "ok": true,
+      "detail": "{\"tag\":\"BUTTON\",\"role\":\"switch\",\"ariaLabel\":\"自动切换\",\"text\":\"自动切换\",\"className\":\"device-auto-switch is-on\",\"background\":\"rgba(0, 0, 0, 0) linear-gradient(135deg, rgb(12, 167, 134) 0%, rgb(35, 202, 166) 100%) repeat scroll 0% 0% / auto padding-box border-box\",\"backgroundColor\":\"rgba(0, 0, 0, 0)\",\"backgroundImage\":\"linear-gradient(135deg, rgb(12, 167, 134) 0%, rgb(35, 202, 166) 100%)\",\"borderColor\":\"rgb(12, 167, 134)\",\"color\":\"rgb(5, 36, 30)\",\"boxShadow\":\"color(srgb 0.137255 0.792157 0.65098 / 0.28) 0px 8px 18px 0px, rgba(255, 255, 255, 0.3) 0px 1px 0px 0px inset\",\"borderRadius\":\"999px\",\"height\":\"38px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\",\"left\":978.734375,\"right\":1112.734375,\"top\":536.734375,\"width\":134,\"checked\":\"true\",\"tabIndex\":0,\"nestedControls\":0,\"icon\":{\"width\":16,\"height\":16,\"left\":1009.234375,\"right\":1025.234375,\"ariaHidden\":\"true\"},\"label\":{\"text\":\"自动切换\",\"left\":1032.234375,\"right\":1082.234375}}"
+    },
+    {
+      "name": "小卡片与编辑按钮同宽同高同排，圆角、字号、字重、内边距、图标间距与阴影几何完全统一",
+      "ok": true,
+      "detail": "{\"auto\":{\"tag\":\"BUTTON\",\"role\":\"switch\",\"ariaLabel\":\"自动切换\",\"text\":\"自动切换\",\"className\":\"device-auto-switch is-on\",\"background\":\"rgba(0, 0, 0, 0) linear-gradient(135deg, rgb(12, 167, 134) 0%, rgb(35, 202, 166) 100%) repeat scroll 0% 0% / auto padding-box border-box\",\"backgroundColor\":\"rgba(0, 0, 0, 0)\",\"backgroundImage\":\"linear-gradient(135deg, rgb(12, 167, 134) 0%, rgb(35, 202, 166) 100%)\",\"borderColor\":\"rgb(12, 167, 134)\",\"color\":\"rgb(5, 36, 30)\",\"boxShadow\":\"color(srgb 0.137255 0.792157 0.65098 / 0.28) 0px 8px 18px 0px, rgba(255, 255, 255, 0.3) 0px 1px 0px 0px inset\",\"borderRadius\":\"999px\",\"height\":\"38px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\",\"left\":978.734375,\"right\":1112.734375,\"top\":536.734375,\"width\":134,\"checked\":\"true\",\"tabIndex\":0,\"nestedControls\":0,\"icon\":{\"width\":16,\"height\":16,\"left\":1009.234375,\"right\":1025.234375,\"ariaHidden\":\"true\"},\"label\":{\"text\":\"自动切换\",\"left\":1032.234375,\"right\":1082.234375}},\"edit\":{\"text\":\"编辑当前配置\",\"left\":834.734375,\"right\":968.734375,\"top\":536.734375,\"width\":134,\"height\":\"38px\",\"borderRadius\":\"999px\",\"boxShadow\":\"rgba(10, 30, 25, 0.16) 0px 8px 18px 0px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\"},\"gap\":10}"
+    },
+    {
+      "name": "开启时整张自动切换卡片本身为绿色渐变，不再在右侧显示拨动开关",
+      "ok": true,
+      "detail": "{\"tag\":\"BUTTON\",\"role\":\"switch\",\"ariaLabel\":\"自动切换\",\"text\":\"自动切换\",\"className\":\"device-auto-switch is-on\",\"background\":\"rgba(0, 0, 0, 0) linear-gradient(135deg, rgb(12, 167, 134) 0%, rgb(35, 202, 166) 100%) repeat scroll 0% 0% / auto padding-box border-box\",\"backgroundColor\":\"rgba(0, 0, 0, 0)\",\"backgroundImage\":\"linear-gradient(135deg, rgb(12, 167, 134) 0%, rgb(35, 202, 166) 100%)\",\"borderColor\":\"rgb(12, 167, 134)\",\"color\":\"rgb(5, 36, 30)\",\"boxShadow\":\"color(srgb 0.137255 0.792157 0.65098 / 0.28) 0px 8px 18px 0px, rgba(255, 255, 255, 0.3) 0px 1px 0px 0px inset\",\"borderRadius\":\"999px\",\"height\":\"38px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\",\"left\":978.734375,\"right\":1112.734375,\"top\":536.734375,\"width\":134,\"checked\":\"true\",\"tabIndex\":0,\"nestedControls\":0,\"icon\":{\"width\":16,\"height\":16,\"left\":1009.234375,\"right\":1025.234375,\"ariaHidden\":\"true\"},\"label\":{\"text\":\"自动切换\",\"left\":1032.234375,\"right\":1082.234375}}"
+    },
+    {
+      "name": "开启态悬停时整卡像左侧按钮一样上移1px并放大阴影，过渡时长同为0.16s",
+      "ok": true,
+      "detail": "{\"enabledBefore\":\"none\",\"enabledHover\":\"matrix(1, 0, 0, 1, 0, -1)\",\"editHover\":\"matrix(1, 0, 0, 1, 0, -1)\",\"enabledShadow\":\"color(srgb 0.137255 0.792157 0.65098 / 0.34) 0px 11px 24px 0px, rgba(255, 255, 255, 0.3) 0px 1px 0px 0px inset\",\"editShadow\":\"rgba(10, 30, 25, 0.22) 0px 11px 24px 0px\"}"
+    },
+    {
+      "name": "点击卡片边缘留白也能切换，关闭后文字、图标、宽度不动且 aria-checked 同步",
+      "ok": true,
+      "detail": "{\"tag\":\"BUTTON\",\"role\":\"switch\",\"ariaLabel\":\"自动切换\",\"text\":\"自动切换\",\"className\":\"device-auto-switch is-off\",\"background\":\"color(srgb 0.137255 0.792157 0.65098 / 0.04) none repeat scroll 0% 0% / auto padding-box border-box\",\"backgroundColor\":\"color(srgb 0.137255 0.792157 0.65098 / 0.04)\",\"backgroundImage\":\"none\",\"borderColor\":\"color(srgb 0.468549 0.849098 0.763137)\",\"color\":\"rgb(10, 120, 100)\",\"boxShadow\":\"color(srgb 0.137255 0.792157 0.65098 / 0.14) 0px 8px 18px 0px\",\"borderRadius\":\"999px\",\"height\":\"38px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\",\"left\":978.734375,\"right\":1112.734375,\"top\":536.734375,\"width\":134,\"checked\":\"false\",\"tabIndex\":0,\"nestedControls\":0,\"icon\":{\"width\":16,\"height\":16,\"left\":1009.234375,\"right\":1025.234375,\"ariaHidden\":\"true\"},\"label\":{\"text\":\"自动切换\",\"left\":1032.234375,\"right\":1082.234375}}"
+    },
+    {
+      "name": "关闭时整卡为透明底、绿色描边，并沿用左侧按钮同尺寸的小晕染",
+      "ok": true,
+      "detail": "{\"off\":{\"tag\":\"BUTTON\",\"role\":\"switch\",\"ariaLabel\":\"自动切换\",\"text\":\"自动切换\",\"className\":\"device-auto-switch is-off\",\"background\":\"color(srgb 0.137255 0.792157 0.65098 / 0.04) none repeat scroll 0% 0% / auto padding-box border-box\",\"backgroundColor\":\"color(srgb 0.137255 0.792157 0.65098 / 0.04)\",\"backgroundImage\":\"none\",\"borderColor\":\"color(srgb 0.468549 0.849098 0.763137)\",\"color\":\"rgb(10, 120, 100)\",\"boxShadow\":\"color(srgb 0.137255 0.792157 0.65098 / 0.14) 0px 8px 18px 0px\",\"borderRadius\":\"999px\",\"height\":\"38px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\",\"left\":978.734375,\"right\":1112.734375,\"top\":536.734375,\"width\":134,\"checked\":\"false\",\"tabIndex\":0,\"nestedControls\":0,\"icon\":{\"width\":16,\"height\":16,\"left\":1009.234375,\"right\":1025.234375,\"ariaHidden\":\"true\"},\"label\":{\"text\":\"自动切换\",\"left\":1032.234375,\"right\":1082.234375}},\"editShadow\":\"rgba(10, 30, 25, 0.16) 0px 8px 18px 0px\"}"
+    },
+    {
+      "name": "关闭态悬停同样上移1px并放大绿色小晕染，不改变文案或尺寸",
+      "ok": true,
+      "detail": "{\"offBase\":\"none\",\"offHover\":\"matrix(1, 0, 0, 1, 0, -1)\",\"editHover\":\"matrix(1, 0, 0, 1, 0, -1)\",\"shadow\":\"color(srgb 0.137255 0.792157 0.65098 / 0.22) 0px 11px 24px 0px\"}"
+    },
+    {
+      "name": "深色主题开启态仍为整卡绿色渐变，左侧图标与标签保持对比",
+      "ok": true,
+      "detail": "{\"tag\":\"BUTTON\",\"role\":\"switch\",\"ariaLabel\":\"自动切换\",\"text\":\"自动切换\",\"className\":\"device-auto-switch is-on\",\"background\":\"rgba(0, 0, 0, 0) linear-gradient(135deg, rgb(43, 206, 172) 0%, rgb(62, 224, 189) 100%) repeat scroll 0% 0% / auto padding-box border-box\",\"backgroundColor\":\"rgba(0, 0, 0, 0)\",\"backgroundImage\":\"linear-gradient(135deg, rgb(43, 206, 172) 0%, rgb(62, 224, 189) 100%)\",\"borderColor\":\"rgb(43, 206, 172)\",\"color\":\"rgb(5, 36, 30)\",\"boxShadow\":\"color(srgb 0.243137 0.878431 0.741176 / 0.28) 0px 8px 18px 0px, rgba(255, 255, 255, 0.3) 0px 1px 0px 0px inset\",\"borderRadius\":\"999px\",\"height\":\"38px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\",\"left\":978.734375,\"right\":1112.734375,\"top\":536.734375,\"width\":134,\"checked\":\"true\",\"tabIndex\":0,\"nestedControls\":0,\"icon\":{\"width\":16,\"height\":16,\"left\":1009.234375,\"right\":1025.234375,\"ariaHidden\":\"true\"},\"label\":{\"text\":\"自动切换\",\"left\":1032.234375,\"right\":1082.234375}}"
+    },
+    {
+      "name": "深色主题关闭态保留绿色描边、同尺寸晕染与透明底",
+      "ok": true,
+      "detail": "{\"tag\":\"BUTTON\",\"role\":\"switch\",\"ariaLabel\":\"自动切换\",\"text\":\"自动切换\",\"className\":\"device-auto-switch is-off\",\"background\":\"color(srgb 0.243137 0.878431 0.741176 / 0.04) none repeat scroll 0% 0% / auto padding-box border-box\",\"backgroundColor\":\"color(srgb 0.243137 0.878431 0.741176 / 0.04)\",\"backgroundImage\":\"none\",\"borderColor\":\"color(srgb 0.186196 0.588549 0.501333)\",\"color\":\"rgb(110, 232, 206)\",\"boxShadow\":\"color(srgb 0.243137 0.878431 0.741176 / 0.14) 0px 8px 18px 0px\",\"borderRadius\":\"999px\",\"height\":\"38px\",\"fontWeight\":\"600\",\"fontSize\":\"12.5px\",\"gap\":\"7px\",\"padding\":\"0px 17px\",\"transform\":\"none\",\"left\":978.734375,\"right\":1112.734375,\"top\":536.734375,\"width\":134,\"checked\":\"false\",\"tabIndex\":0,\"nestedControls\":0,\"icon\":{\"width\":16,\"height\":16,\"left\":1009.234375,\"right\":1025.234375,\"ariaHidden\":\"true\"},\"label\":{\"text\":\"自动切换\",\"left\":1032.234375,\"right\":1082.234375}}"
+    },
+    {
+      "name": "1792px 三张性能卡保持三列等高，自动切换与编辑按钮等宽且页面无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":1792,\"overflow\":false,\"sizes\":[\"224x60\",\"224x60\",\"224x60\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":537,\"editTop\":537}"
+    },
+    {
+      "name": "1428px 三张性能卡保持三列等高，自动切换与编辑按钮等宽且页面无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":1428,\"overflow\":false,\"sizes\":[\"224x60\",\"224x60\",\"224x60\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":537,\"editTop\":537}"
+    },
+    {
+      "name": "1280px 三张性能卡保持三列等高，自动切换与编辑按钮等宽且页面无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":1280,\"overflow\":false,\"sizes\":[\"201x60\",\"201x60\",\"201x60\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":535,\"editTop\":535}"
+    },
+    {
+      "name": "1121px 三张性能卡保持三列等高，自动切换与编辑按钮等宽且页面无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":1121,\"overflow\":false,\"sizes\":[\"182x58\",\"182x58\",\"182x58\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":530,\"editTop\":530}"
+    },
+    {
+      "name": "980px 三张性能卡保持三列等高，自动切换与编辑按钮等宽且页面无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":980,\"overflow\":false,\"sizes\":[\"155x58\",\"155x58\",\"155x58\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":530,\"editTop\":530}"
+    },
+    {
+      "name": "760px 三张性能卡保持三列等高，自动切换与编辑按钮等宽且页面无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":760,\"overflow\":false,\"sizes\":[\"206x58\",\"206x58\",\"206x58\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":881,\"editTop\":881}"
+    },
+    {
+      "name": "全部宽度中自动切换与编辑按钮间距保持10px，窄屏允许整卡换行但不裁切",
+      "ok": true,
+      "detail": "[{\"width\":1792,\"overflow\":false,\"sizes\":[\"224x60\",\"224x60\",\"224x60\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":537,\"editTop\":537},{\"width\":1428,\"overflow\":false,\"sizes\":[\"224x60\",\"224x60\",\"224x60\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":537,\"editTop\":537},{\"width\":1280,\"overflow\":false,\"sizes\":[\"201x60\",\"201x60\",\"201x60\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":535,\"editTop\":535},{\"width\":1121,\"overflow\":false,\"sizes\":[\"182x58\",\"182x58\",\"182x58\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":530,\"editTop\":530},{\"width\":980,\"overflow\":false,\"sizes\":[\"155x58\",\"155x58\",\"155x58\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":530,\"editTop\":530},{\"width\":760,\"overflow\":false,\"sizes\":[\"206x58\",\"206x58\",\"206x58\"],\"gap\":10,\"autoWidth\":134,\"editWidth\":134,\"autoHeight\":38,\"editHeight\":38,\"autoTop\":881,\"editTop\":881}]"
+    }
+  ],
+  "errors": [],
+  "passed": 20,
+  "total": 20,
+  "ok": true
+}
