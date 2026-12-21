@@ -35,7 +35,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -65,7 +65,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -95,7 +95,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -125,7 +125,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -151,11 +151,11 @@
       "detail": {
         "width": 1120,
         "dpiHeight": 368,
-        "mappingHeight": 368,
+        "mappingHeight": 346,
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -181,11 +181,11 @@
       "detail": {
         "width": 980,
         "dpiHeight": 368,
-        "mappingHeight": 368,
+        "mappingHeight": 346,
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -211,11 +211,11 @@
       "detail": {
         "width": 760,
         "dpiHeight": 368,
-        "mappingHeight": 368,
+        "mappingHeight": 346,
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -245,7 +245,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -275,7 +275,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -305,7 +305,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -335,7 +335,7 @@
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -361,11 +361,11 @@
       "detail": {
         "width": 1120,
         "dpiHeight": 368,
-        "mappingHeight": 368,
+        "mappingHeight": 346,
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -391,11 +391,11 @@
       "detail": {
         "width": 980,
         "dpiHeight": 368,
-        "mappingHeight": 368,
+        "mappingHeight": 346,
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },
@@ -421,11 +421,11 @@
       "detail": {
         "width": 760,
         "dpiHeight": 368,
-        "mappingHeight": 368,
+        "mappingHeight": 346,
         "pollingGap": 12,
         "consistentOrder": true,
         "alignedWhenSideBySide": true,
-        "parallelFields": true,
+        "compactMappingCards": true,
         "overflow": false
       }
     },

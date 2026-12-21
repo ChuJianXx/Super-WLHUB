@@ -54,21 +54,22 @@ for (const theme of ["light", "dark"]) {
       const footer = box(".dpi-footer");
       const polling = box(".polling-row");
       const main = document.querySelector(".app-main");
-      const fields = [...document.querySelectorAll(".button-map-fields")].map((element) => {
-        const controls = [...element.querySelectorAll("select")].map((control) => control.getBoundingClientRect());
-        return controls.length >= 2 && Math.abs(controls[0].y - controls[1].y) < 2;
-      });
+      const mappingCards = [...document.querySelectorAll(".button-current-row")].map((element) => ({
+        height: element.getBoundingClientRect().height,
+        width: element.getBoundingClientRect().width,
+        editableControls: element.querySelectorAll("select, input, textarea").length,
+      }));
       return {
         width: innerWidth,
         dpiHeight: Math.round(dpi.height), mappingHeight: Math.round(mapping.height),
         pollingGap: Math.round(polling.y - footer.bottom),
         consistentOrder: mapping.x < dpi.x || mapping.bottom <= dpi.y,
         alignedWhenSideBySide: Math.abs(mapping.y - dpi.y) > 5 || Math.abs(mapping.height - dpi.height) <= 0.05,
-        parallelFields: fields.every(Boolean),
+        compactMappingCards: mappingCards.length === 5 && mappingCards.every((item) => item.editableControls === 0 && item.width > 120 && Math.abs(item.height - 68) < 0.05),
         overflow: document.documentElement.scrollWidth > innerWidth || main.scrollWidth > main.clientWidth + 1,
       };
     });
-    check(`${theme} ${width} compact profile layout`, !layout.overflow && layout.consistentOrder && layout.alignedWhenSideBySide && layout.parallelFields && layout.pollingGap <= 20, layout);
+    check(`${theme} ${width} compact profile layout`, !layout.overflow && layout.consistentOrder && layout.alignedWhenSideBySide && layout.compactMappingCards && layout.pollingGap <= 20, layout);
     await shot(`profiles-${theme}-${width}`);
     await page.getByRole("switch", { name: "独立 XY 轴灵敏度", exact: true }).click();
     await page.waitForTimeout(250);

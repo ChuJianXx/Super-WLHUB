@@ -1,5 +1,6 @@
-import { Circle, Clock3, Keyboard, MousePointer2, Plus, RotateCcw, Save, Square, Trash2, X } from "lucide-react";
+import { Circle, Clock3, Keyboard, Plus, RotateCcw, Save, Square, Trash2, X } from "lucide-react";
 import { ScrollWheelIcon } from "./ScrollWheelIcon";
+import { MouseButtonIcon } from "./MouseButtonIcon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { keyEventToMacro, mouseButtonToMacro, recordingDelay, type RecordDelayMode } from "../lib/macroRecorder";
@@ -446,7 +447,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
             <div className="macro-step-list">
               {steps.map((step, index) => (
                 <div className="macro-step-row" key={index} data-step-index={index + 1}>
-                <span className={`macro-step-icon ${step.kind}`}>{step.kind === "delay" ? <Clock3 size={14} /> : step.kind === "scrollUp" || step.kind === "scrollDown" ? <ScrollWheelIcon direction={step.kind === "scrollUp" ? "up" : "down"} size={16} /> : step.kind === "mouseDown" || step.kind === "mouseUp" ? <MousePointer2 size={14} /> : <Keyboard size={14} />}</span>
+                <span className={`macro-step-icon ${step.kind}`}>{step.kind === "delay" ? <Clock3 size={14} /> : step.kind === "scrollUp" || step.kind === "scrollDown" ? <ScrollWheelIcon direction={step.kind === "scrollUp" ? "up" : "down"} size={16} /> : step.kind === "mouseDown" || step.kind === "mouseUp" ? <MouseButtonIcon button={step.button} pressed={step.kind === "mouseDown"} size={17} /> : <Keyboard size={14} />}</span>
                   {step.kind === "delay" ? (
                     <>
                       <b>延时</b>
@@ -500,8 +501,8 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
                 {(Object.keys(MOUSE_MACRO_LABELS) as MacroMouseButton[]).map((button) => <option key={button} value={button}>{MOUSE_MACRO_LABELS[button]}</option>)}
               </select>
             </label>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(true)} disabled={saving || recording}>添加鼠标按下</Button>
-            <Button variant="secondary" size="sm" icon={<MousePointer2 size={14} />} onClick={() => addMouse(false)} disabled={saving || recording}>添加鼠标松开</Button>
+            <Button variant="secondary" size="sm" icon={<MouseButtonIcon button={newMouseButton} pressed size={17} />} onClick={() => addMouse(true)} disabled={saving || recording}>添加鼠标按下</Button>
+            <Button variant="secondary" size="sm" icon={<MouseButtonIcon button={newMouseButton} pressed={false} size={17} />} onClick={() => addMouse(false)} disabled={saving || recording}>添加鼠标松开</Button>
             <label>
               <span>选择修饰键</span>
               <select aria-label="要添加的宏修饰键" value={newModifier} onChange={(event) => setNewModifier(Number(event.target.value))} disabled={saving || recording}>

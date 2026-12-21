@@ -147,29 +147,37 @@ await nav("设备");
 await nav("配置");
 await page.waitForSelector(".button-map-card");
 const mouseSelect = page.locator('[aria-label="按键 2 鼠标功能"]');
-const optionsBefore = await mouseSelect.locator("option").allInnerTexts();
+const rightMapping = page.locator('.button-current-row[data-button-code="2"]');
+const rightSummary = () => rightMapping.locator(".button-current-copy b").innerText();
 check(
-  "按键 2 仍映射为鼠标右键且功能下拉保留右键选项",
-  (await page.locator('[aria-label="按键 2 功能类型"]').inputValue()) === "mouseButton"
-    && (await mouseSelect.inputValue()) === "2"
-    && optionsBefore.includes("右键"),
-  `${await mouseSelect.inputValue()} / ${optionsBefore.join(",")}`,
+  "按键 2 第一层仍映射为鼠标右键且只显示当前值",
+  (await rightMapping.getAttribute("data-action-kind")) === "mouseButton"
+    && (await rightSummary()) === "右键"
+    && (await page.locator(".button-map-card select").count()) === 0,
+  `${await rightMapping.getAttribute("data-action-kind")} / ${await rightSummary()}`,
 );
 
 await clearEvents();
-await rightClickOn('[aria-label="按键 2 鼠标功能"]');
+await rightClickOn('.button-current-row[data-button-code="2"]');
 const mapEvents = await readEvents();
-check("右键映射下拉框上的 contextmenu 也被取消", allSuppressed(mapEvents), summarize(mapEvents));
+check("右键当前映射按钮上的 contextmenu 也被取消", allSuppressed(mapEvents), summarize(mapEvents));
 check(
-  "下拉框右键后选项数量与选中值不变",
-  (await mouseSelect.inputValue()) === "2" && (await mouseSelect.locator("option").count()) === optionsBefore.length,
-  `${await mouseSelect.inputValue()} / ${await mouseSelect.locator("option").count()}`,
+  "右键映射按钮不触发更改、不打开弹窗且当前值不变",
+  (await rightSummary()) === "右键" && (await page.locator(".modal-card").count()) === 0,
+  `${await rightSummary()} / dialogs=${await page.locator(".modal-card").count()}`,
 );
-// The same select still works with a left click.
-await mouseSelect.selectOption("4");
-await page.waitForTimeout(120);
-check("左键交互仍可修改映射", (await mouseSelect.inputValue()) === "4");
-await mouseSelect.selectOption("2");
+// The same mapping button still opens the two-level chooser with a left click.
+const mappingDialog = page.locator('.modal-card[aria-label="更改按键映射"]');
+await rightMapping.click();
+await mappingDialog.waitFor();
+await mappingDialog.locator(".button-target-card", { hasText: "后退键" }).click();
+await mappingDialog.waitFor({ state: "detached" });
+check("左键点击当前映射可在第二层改成后退键", (await rightSummary()) === "后退键" && (await rightMapping.getAttribute("data-action-kind")) === "mouseButton");
+await rightMapping.click();
+await mappingDialog.waitFor();
+await mappingDialog.locator(".button-target-card", { hasText: "右键" }).click();
+await mappingDialog.waitFor({ state: "detached" });
+check("再次通过第二层可选择右键恢复原映射", (await rightSummary()) === "右键");
 await page.waitForTimeout(700);
 await page.locator(".button-map-card").scrollIntoViewIfNeeded();
 await page.waitForTimeout(200);

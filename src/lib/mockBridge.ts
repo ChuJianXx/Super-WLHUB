@@ -556,7 +556,7 @@ function validateButtonAction(action: ButtonAction) {
       return;
     case "macro":
       if (![1, 2, 3].includes(action.mode) || ![1, 2, 3, 4].includes(action.slot)) throw new Error("宏绑定模式或槽位无效");
-      if (action.mode === 1 && action.repeats < 1) throw new Error("宏循环次数至少为 1");
+      if (action.mode === 1 && (!Number.isInteger(action.repeats) || action.repeats < 1 || action.repeats > 255)) throw new Error("宏执行次数必须在 1..=255 之间");
       return;
   }
 }
@@ -704,7 +704,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.24.1-mock",
+    appVersion: "0.25.0-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1061,7 +1061,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.24.1-mock",
+      appVersion: "0.25.0-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],

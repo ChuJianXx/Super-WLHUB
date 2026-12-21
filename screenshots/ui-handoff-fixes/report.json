@@ -89,17 +89,17 @@
       "detail": "{\"sceneBefore\":{\"borderColor\":\"rgb(227, 235, 231)\",\"backgroundColor\":\"rgb(244, 247, 245)\",\"boxShadow\":\"none\"},\"sceneAfter\":{\"borderColor\":\"rgb(227, 235, 231)\",\"backgroundColor\":\"rgb(244, 247, 245)\",\"boxShadow\":\"none\"}}"
     },
     {
-      "name": "按键映射含2/3/4个控件时都在单行排列，行高一致",
+      "name": "DPI 与宏等参数动作确认后回到第一层只显示当前摘要，行高统一",
       "ok": true,
-      "detail": "[{\"code\":\"1\",\"fields\":2,\"height\":52.88,\"fieldWidths\":[190,190]},{\"code\":\"2\",\"fields\":2,\"height\":52.88,\"fieldWidths\":[190,190]},{\"code\":\"3\",\"fields\":3,\"height\":52.88,\"fieldWidths\":[125,125,125]},{\"code\":\"4\",\"fields\":4,\"height\":52.88,\"fieldWidths\":[92,92,92,92]},{\"code\":\"5\",\"fields\":2,\"height\":52.88,\"fieldWidths\":[190,190]}]"
+      "detail": "[{\"code\":\"1\",\"kind\":\"mouseButton\",\"summary\":\"左键\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"4\",\"kind\":\"macro\",\"summary\":\"宏 · 执行 3 次 · 槽 2\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"5\",\"kind\":\"mouseButton\",\"summary\":\"后退键\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"3\",\"kind\":\"dpi\",\"summary\":\"锁定到指定 DPI 阶段 · 阶段 1\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"2\",\"kind\":\"mouseButton\",\"summary\":\"右键\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86}]"
     },
     {
-      "name": "按键映射动态列宽没有压缩为负值或溢出列表",
+      "name": "第一层五条当前映射均为独立可点击卡片，不含嵌套下拉框或输入控件",
       "ok": true,
-      "detail": "[[\"1\",[190,190]],[\"2\",[190,190]],[\"3\",[125,125,125]],[\"4\",[92,92,92,92]],[\"5\",[190,190]]]"
+      "detail": "[{\"code\":\"1\",\"kind\":\"mouseButton\",\"summary\":\"左键\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"4\",\"kind\":\"macro\",\"summary\":\"宏 · 执行 3 次 · 槽 2\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"5\",\"kind\":\"mouseButton\",\"summary\":\"后退键\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"3\",\"kind\":\"dpi\",\"summary\":\"锁定到指定 DPI 阶段 · 阶段 1\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86},{\"code\":\"2\",\"kind\":\"mouseButton\",\"summary\":\"右键\",\"summaryCount\":1,\"controls\":0,\"height\":68,\"width\":257.86}]"
     },
     {
-      "name": "桌面并排时按键映射卡缩短至与 DPI 卡完全同高并上下对齐",
+      "name": "桌面并排时按键映射卡随共享网格与 DPI 卡完全同高并上下对齐",
       "ok": true,
       "detail": "{\"buttonTop\":392.796875,\"buttonBottom\":761.171875,\"buttonHeight\":368.375,\"dpiTop\":392.796875,\"dpiBottom\":761.171875,\"dpiHeight\":368.375}"
     },

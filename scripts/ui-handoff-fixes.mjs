@@ -184,33 +184,48 @@ const sceneAfter = await style(sceneRow, ["borderColor", "backgroundColor", "box
 check("场景容器悬停不冒充可点击卡片，按钮各自保留交互反馈", sceneBefore.borderColor === sceneAfter.borderColor && sceneBefore.backgroundColor === sceneAfter.backgroundColor && sceneBefore.boxShadow === sceneAfter.boxShadow, JSON.stringify({ sceneBefore, sceneAfter }));
 await page.mouse.move(5, 5);
 
-/* Profiles: 2/3/4 controls stay on one line with equal row height. */
+/* Profiles: all supported actions use the same compact two-level mapping. */
 await nav("配置");
-await page.waitForSelector(".button-map-row");
-const rows = page.locator(".button-map-row");
+await page.waitForSelector(".button-current-row");
+const rows = page.locator(".button-current-row");
 const rowCount = await rows.count();
-// Remap middle and back buttons: the primary left/right clicks must stay usable.
-await rows.nth(2).locator("select").first().selectOption("dpi");
-await page.waitForTimeout(180);
-await rows.nth(2).locator('select[aria-label$="DPI 功能"]').selectOption("5");
-await rows.nth(3).locator("select").first().selectOption("macro");
-await page.waitForTimeout(260);
+const mappingDialog = page.locator('.modal-card[aria-label="更改按键映射"]');
+const confirmMapping = async () => {
+  await mappingDialog.locator(".modal-foot .btn", { hasText: "确认" }).click();
+  await mappingDialog.waitFor({ state: "detached" });
+};
+// Remap middle and a side button with the widest existing parameter forms.
+await page.locator('.button-current-row[data-button-code="3"]').click();
+await mappingDialog.waitFor();
+await mappingDialog.locator(".button-target-row", { hasText: "DPI 功能" }).click();
+await mappingDialog.locator(".button-picker-option", { hasText: "锁定到指定 DPI 阶段" }).click();
+await confirmMapping();
+await page.locator('.button-current-row[data-button-code="4"]').click();
+await mappingDialog.waitFor();
+await mappingDialog.locator(".button-target-row", { hasText: "宏绑定" }).click();
+await mappingDialog.locator('select[aria-label="宏绑定模式"]').selectOption("1");
+await mappingDialog.locator('select[aria-label="宏槽位"]').selectOption("2");
+await mappingDialog.locator('input[aria-label="宏执行次数"]').fill("3");
+await confirmMapping();
+await page.waitForTimeout(280);
 const mapRows = await rows.evaluateAll((elements) => elements.map((element) => ({
   code: element.getAttribute("data-button-code"),
-  fields: element.querySelectorAll(".button-map-fields > .button-field").length,
+  kind: element.getAttribute("data-action-kind"),
+  summary: element.querySelector(".button-current-copy b")?.textContent ?? "",
+  summaryCount: element.querySelectorAll(".button-current-copy b").length,
+  controls: element.querySelectorAll("select, input, textarea").length,
   height: Math.round(element.getBoundingClientRect().height * 100) / 100,
-  fieldWidths: Array.from(element.querySelectorAll(".button-map-fields > .button-field")).map((field) => Math.round(field.getBoundingClientRect().width)),
+  width: Math.round(element.getBoundingClientRect().width * 100) / 100,
 })));
-const counts = new Set(mapRows.map((row) => row.fields));
 const heights = mapRows.map((row) => row.height);
-check("按键映射含2/3/4个控件时都在单行排列，行高一致", rowCount >= 4 && counts.has(2) && counts.has(3) && counts.has(4) && Math.max(...heights) - Math.min(...heights) <= 1.1, JSON.stringify(mapRows));
-check("按键映射动态列宽没有压缩为负值或溢出列表", mapRows.every((row) => row.fieldWidths.length === row.fields && row.fieldWidths.every((width) => width > 60)), JSON.stringify(mapRows.map((row) => [row.code, row.fieldWidths])));
+check("DPI 与宏等参数动作确认后回到第一层只显示当前摘要，行高统一", rowCount === 5 && mapRows.some((row) => row.kind === "dpi" && row.summary.includes("阶段 1")) && mapRows.some((row) => row.kind === "macro" && row.summary === "宏 · 执行 3 次 · 槽 2") && Math.max(...heights) - Math.min(...heights) <= 0.05, JSON.stringify(mapRows));
+check("第一层五条当前映射均为独立可点击卡片，不含嵌套下拉框或输入控件", mapRows.every((row) => row.controls === 0 && row.summaryCount === 1 && row.summary.length > 0 && row.width > 140), JSON.stringify(mapRows));
 const profileCards = await page.evaluate(() => {
   const button = document.querySelector(".button-map-card").getBoundingClientRect();
   const dpi = document.querySelector(".dpi-primary-card").getBoundingClientRect();
   return { buttonTop: button.top, buttonBottom: button.bottom, buttonHeight: button.height, dpiTop: dpi.top, dpiBottom: dpi.bottom, dpiHeight: dpi.height };
 });
-check("桌面并排时按键映射卡缩短至与 DPI 卡完全同高并上下对齐", Math.abs(profileCards.buttonTop - profileCards.dpiTop) <= 0.05 && Math.abs(profileCards.buttonBottom - profileCards.dpiBottom) <= 0.05 && Math.abs(profileCards.buttonHeight - profileCards.dpiHeight) <= 0.05, JSON.stringify(profileCards));
+check("桌面并排时按键映射卡随共享网格与 DPI 卡完全同高并上下对齐", Math.abs(profileCards.buttonTop - profileCards.dpiTop) <= 0.05 && Math.abs(profileCards.buttonBottom - profileCards.dpiBottom) <= 0.05 && Math.abs(profileCards.buttonHeight - profileCards.dpiHeight) <= 0.05, JSON.stringify(profileCards));
 await page.locator(".button-map-card").scrollIntoViewIfNeeded();
 await page.waitForTimeout(180);
 await shot("profiles-button-map");

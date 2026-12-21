@@ -1,6 +1,6 @@
 # 第三方材料说明
 
-本项目的 Rust 后端、自动切换引擎、前端代码与文档为本项目原创实现，按根目录 `LICENSE` 的 MIT 许可证发布。
+本项目的 Rust 后端、自动切换引擎、前端代码与原创文档按根目录 `LICENSE` 的 **MITNC-1.0（MIT + NO CLAUDE License，SPDX：`LicenseRef-MITNC-1.0`）** 发布。许可证正文来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)（`main` 提交 `c60939f0d38bcd3368c16680de33d2cf96adb87a`），版权行按上游应用说明替换为 `Super WLHUB contributors`；第三方依赖、厂商图片及素材继续适用各自原有许可，不因本项目更换许可证而改变。
 
 ## 协议研究与基础项目
 
@@ -9,13 +9,13 @@
 
 ## 品牌与图片素材
 
-以下图片从本机已有的 HUAN-HUB 成品目录复制，用于本地界面的品牌识别与设备展示，其著作权归原权利人所有，不包含在本项目的 MIT 许可范围内：
+以下图片从本机已有的 HUAN-HUB 成品目录复制，用于本地界面的品牌识别与设备展示，其著作权归原权利人所有，不包含在本项目的 MITNC 许可范围内：
 
 - `public/brand/wlmouse-light.png`、`public/brand/wlmouse-dark.png`：WLMOUSE 标识。
 - `public/brand/huan-hero.png`、`public/brand/huan-black.png`：万灵幻 HUAN 星粉与曜黑官方渲染图（分别与官方 `WLX_HUAN/Colors/5.png`、`Colors/3.png` 一致）。
 - `public/brand/receiver.png`：8K 接收器展示图。
-- `public/models/**`：官方 HUB 1.0.43 各鼠标型号的颜色/样式渲染图；来源目录、公开路径与逐文件 SHA-256 见 `public/models/SOURCES.json`。这些图片原样复制，未修改像素，不属于本项目 MIT 许可范围。
-- `public/receiver-presets/**`：官方 HUB 1.0.43 `WLX_HUAN/Screen/WL` 随附的 25 款接收器屏幕 GIF/PNG 预设，按官方清单顺序用于浏览预览；来源与逐文件 SHA-256 见该目录 `SOURCES.json`，原图不属于本项目 MIT 许可范围。
+- `public/models/**`：官方 HUB 1.0.43 各鼠标型号的颜色/样式渲染图；来源目录、公开路径与逐文件 SHA-256 见 `public/models/SOURCES.json`。这些图片原样复制，未修改像素，不属于本项目 MITNC 许可范围。
+- `public/receiver-presets/**`：官方 HUB 1.0.43 `WLX_HUAN/Screen/WL` 随附的 25 款接收器屏幕 GIF/PNG 预设，按官方清单顺序用于浏览预览；来源与逐文件 SHA-256 见该目录 `SOURCES.json`，原图不属于本项目 MITNC 许可范围。
 
 应用图标 `src-tauri/icons/*` 与 `public/brand/app-icon.png` 为本项目用脚本绘制的原创图标。
 

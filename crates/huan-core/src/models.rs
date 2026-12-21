@@ -102,7 +102,7 @@ impl ButtonAction {
                 }
                 if *mode == 1 {
                     if *repeats == 0 {
-                        return Err("宏循环次数至少为 1".into());
+                        return Err("宏执行次数必须在 1..=255 之间".into());
                     }
                 } else {
                     *repeats = 1;

@@ -2105,6 +2105,44 @@ mod tests {
     }
 
     #[test]
+    fn official_macro_instruction_modes_map_to_types_16_17_18() {
+        // Official HUB 1.0.43 binds Macro1/2/3 as action types 0x10/0x11/0x12:
+        // fixed count carries [slot_hi, slot_lo, count]; hold-until-release and
+        // press-again-to-stop carry only [slot_hi, slot_lo].
+        let mut fixed = ButtonAction::Macro { mode: 1, slot: 2, repeats: 3 };
+        fixed.validate_and_normalize().unwrap();
+        assert_eq!(fixed.to_wire().unwrap(), (16, vec![0, 2, 3]));
+
+        let mut max_count = ButtonAction::Macro { mode: 1, slot: 4, repeats: 255 };
+        max_count.validate_and_normalize().unwrap();
+        assert_eq!(max_count.to_wire().unwrap(), (16, vec![0, 4, 255]));
+        assert!(ButtonAction::Macro { mode: 1, slot: 1, repeats: 0 }.validate_and_normalize().is_err());
+
+        let mut hold = ButtonAction::Macro { mode: 2, slot: 3, repeats: 99 };
+        hold.validate_and_normalize().unwrap();
+        assert_eq!(hold, ButtonAction::Macro { mode: 2, slot: 3, repeats: 1 });
+        assert_eq!(hold.to_wire().unwrap(), (17, vec![0, 3]));
+        let hold_raw = [0x02, 0x04, 0x00, 0x11, 0x02, 0x00, 0x03, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            ButtonMapping::from_wire_response(4, &hold_raw).unwrap().action,
+            ButtonAction::Macro { mode: 2, slot: 3, repeats: 1 }
+        );
+
+        let mut toggle = ButtonAction::Macro { mode: 3, slot: 1, repeats: 42 };
+        toggle.validate_and_normalize().unwrap();
+        assert_eq!(toggle, ButtonAction::Macro { mode: 3, slot: 1, repeats: 1 });
+        assert_eq!(toggle.to_wire().unwrap(), (18, vec![0, 1]));
+        let toggle_raw = [0x02, 0x04, 0x00, 0x12, 0x02, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            ButtonMapping::from_wire_response(4, &toggle_raw).unwrap().action,
+            ButtonAction::Macro { mode: 3, slot: 1, repeats: 1 }
+        );
+
+        assert!(ButtonAction::Macro { mode: 4, slot: 1, repeats: 1 }.validate_and_normalize().is_err());
+        assert!(ButtonAction::Macro { mode: 1, slot: 5, repeats: 1 }.validate_and_normalize().is_err());
+    }
+
+    #[test]
     fn button_mapping_validation_enforces_left_click_and_complete_slots() {
         let mut profile = ProfileSettings::default_for(1);
         assert_eq!(profile.buttons.len(), 5);

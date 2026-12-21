@@ -5,7 +5,7 @@ import { api, errorMessage } from "./lib/api";
 import { ActivityPage } from "./pages/ActivityPage";
 import { AutoPage } from "./pages/AutoPage";
 import { DevicePage } from "./pages/DevicePage";
-import { ProfilesPage } from "./pages/ProfilesPage";
+import { ProfilesPage, type PendingProfileSwitch } from "./pages/ProfilesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import type {
   ActivityEvent,
@@ -37,6 +37,7 @@ function HubApp() {
   const [page, setPage] = useState<PageKey>("device");
   const [refreshing, setRefreshing] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
+  const [pendingProfileSwitch, setPendingProfileSwitch] = useState<PendingProfileSwitch | null>(null);
   const lastActivityId = useRef<string>("__init__");
   const pollBusy = useRef(false);
   const liveRef = useRef<LiveState | null>(null);
@@ -47,6 +48,10 @@ function HubApp() {
 
   const registerProfileSaveFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
     profileSaveFlushRef.current = flush;
+  }, []);
+
+  const registerProfileSwitchPending = useCallback((pending: PendingProfileSwitch | null) => {
+    setPendingProfileSwitch(pending);
   }, []);
 
   const navigate = useCallback(async (next: PageKey) => {
@@ -350,6 +355,8 @@ function HubApp() {
               onRefreshAll={reloadData}
               onNavigate={(next) => void navigate(next)}
               registerSaveFlush={registerProfileSaveFlush}
+              pendingProfileSwitch={pendingProfileSwitch}
+              onProfileSwitchPendingChange={registerProfileSwitchPending}
             />
           )}
           {page === "activity" && (

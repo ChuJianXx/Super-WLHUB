@@ -1,0 +1,56 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "simulatedSwitchLatencyMs": 1700,
+  "checks": [
+    {
+      "name": "Browser Mock only，不接触真实设备",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "切档未完成时立即显示正在切换到配置2，目标档带切换中标记",
+      "ok": true,
+      "detail": "{\"kind\":\"page page-profiles super-profiles  is-switching-profile\",\"status\":\"正在切换到配置 2…\",\"pendingChip\":\"切换中\",\"selected\":\"配置 1\",\"disabledTabs\":[true,true,true],\"rows\":5,\"inlineControls\":0}"
+    },
+    {
+      "name": "待切档期间保留当前真实使用档与数据，不把配置1误标为已切换",
+      "ok": true,
+      "detail": "{\"kind\":\"page page-profiles super-profiles  is-switching-profile\",\"status\":\"正在切换到配置 2…\",\"pendingChip\":\"切换中\",\"selected\":\"配置 1\",\"disabledTabs\":[true,true,true],\"rows\":5,\"inlineControls\":0}"
+    },
+    {
+      "name": "切档请求仍挂起时可以立即返回设备页",
+      "ok": true,
+      "detail": "leaveMs=67"
+    },
+    {
+      "name": "重新进入配置页立即渲染，不等待挂起的切档请求结束",
+      "ok": true,
+      "detail": "reenterMs=201 trace={\"status\":\"正在切换到配置 2…\",\"pendingChip\":\"切换中\",\"selected\":\"配置 1\",\"className\":\"page page-profiles super-profiles  is-switching-profile\",\"blockPointer\":\"none\",\"starts\":1,\"ends\":0,\"rows\":5}"
+    },
+    {
+      "name": "页面重挂载后仍显示目标配置2的切换中状态，不再退回空闲文案",
+      "ok": true,
+      "detail": "{\"status\":\"正在切换到配置 2…\",\"pendingChip\":\"切换中\",\"selected\":\"配置 1\",\"className\":\"page page-profiles super-profiles  is-switching-profile\",\"blockPointer\":\"none\",\"starts\":1,\"ends\":0,\"rows\":5}"
+    },
+    {
+      "name": "待切档期间旧配置只读防误编辑，切档请求没有被重复发送",
+      "ok": true,
+      "detail": "{\"status\":\"正在切换到配置 2…\",\"pendingChip\":\"切换中\",\"selected\":\"配置 1\",\"className\":\"page page-profiles super-profiles  is-switching-profile\",\"blockPointer\":\"none\",\"starts\":1,\"ends\":0,\"rows\":5}"
+    },
+    {
+      "name": "延迟响应到达后自动载入配置2并标记使用中，清除切换中状态",
+      "ok": true,
+      "detail": "{\"trace\":{\"starts\":1,\"ends\":1},\"selected\":\"配置 2使用中\",\"status\":\"修改后自动保存并回读\",\"chips\":0,\"className\":\"page page-profiles super-profiles  \",\"blockPointer\":\"auto\",\"disabledTabs\":false,\"rows\":5}"
+    },
+    {
+      "name": "切档完成后恢复可编辑且没有重复请求",
+      "ok": true,
+      "detail": "{\"trace\":{\"starts\":1,\"ends\":1},\"selected\":\"配置 2使用中\",\"status\":\"修改后自动保存并回读\",\"chips\":0,\"className\":\"page page-profiles super-profiles  \",\"blockPointer\":\"auto\",\"disabledTabs\":false,\"rows\":5}"
+    }
+  ],
+  "errors": [],
+  "passed": 9,
+  "total": 9,
+  "ok": true
+}

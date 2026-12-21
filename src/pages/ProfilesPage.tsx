@@ -97,6 +97,7 @@ function RangeField({
   ends,
   accent,
   icon,
+  hideLabel = false,
 }: {
   label: string;
   value: number;
@@ -108,14 +109,17 @@ function RangeField({
   ends?: [string, string, string?];
   accent?: string;
   icon?: ReactNode;
+  hideLabel?: boolean;
 }) {
   return (
     <div className={`range-field${icon ? " has-icon" : ""}`} style={{ ["--field-accent" as string]: accent ?? "var(--mint)" }}>
       <div className="range-head">
-        <div className="range-label">
-          {icon && <span className="field-icon" aria-hidden="true">{icon}</span>}
-          <label>{label}</label>
-        </div>
+        {!hideLabel && (
+          <div className="range-label">
+            {icon && <span className="field-icon" aria-hidden="true">{icon}</span>}
+            <label>{label}</label>
+          </div>
+        )}
         <span className="range-value">
           {value}
           <small>{unit}</small>
@@ -159,6 +163,8 @@ function validateDraft(draft: ProfileSettings, supportedEffects: number[]): stri
   return null;
 }
 
+export type PendingProfileSwitch = { deviceId: string; slot: number; startedAt: number };
+
 export function ProfilesPage({
   live,
   profileMeta,
@@ -166,6 +172,8 @@ export function ProfilesPage({
   onRefreshAll,
   onNavigate,
   registerSaveFlush,
+  pendingProfileSwitch,
+  onProfileSwitchPendingChange,
 }: {
   live: LiveState;
   profileMeta: ProfileMeta[];
@@ -173,6 +181,8 @@ export function ProfilesPage({
   onRefreshAll: () => Promise<void>;
   onNavigate: (page: PageKey) => void;
   registerSaveFlush?: (flush: (() => Promise<boolean>) | null) => void;
+  pendingProfileSwitch?: PendingProfileSwitch | null;
+  onProfileSwitchPendingChange?: (pending: PendingProfileSwitch | null) => void;
 }) {
   const { notify } = useToast();
   const device = live.device;
@@ -194,6 +204,11 @@ export function ProfilesPage({
   const inflightRef = useRef<Promise<boolean> | null>(null);
   const flushRef = useRef<() => Promise<boolean>>(async () => true);
   const performSaveRef = useRef<() => Promise<boolean>>(async () => true);
+  const switchingProfileSlot =
+    pendingProfileSwitch && pendingProfileSwitch.deviceId === live.selectedDeviceId
+      ? pendingProfileSwitch.slot
+      : null;
+  const switchingProfile = switchingProfileSlot !== null;
 
   const sourceProfile = useMemo(
     () => device?.profiles.find((profile) => profile.id === selected) ?? null,
@@ -389,7 +404,7 @@ export function ProfilesPage({
   };
 
   const selectProfile = async (slot: number) => {
-    if (slot === selected) return;
+    if (slot === selected || saving || switchingProfile) return;
     if (!(await flushSave())) {
       notify(saveError ?? "自动保存失败，请先重试", "error");
       return;
@@ -399,9 +414,11 @@ export function ProfilesPage({
       notify("设备睡眠中，移动鼠标唤醒后再切换", "error");
       return;
     }
+    const deviceId = live.selectedDeviceId ?? "";
+    onProfileSwitchPendingChange?.({ deviceId, slot, startedAt: Date.now() });
     setSaving(true);
     try {
-      const nextLive = await api.switchProfile(slot, live.selectedDeviceId);
+      const nextLive = await api.switchProfile(slot, deviceId);
       onLive(nextLive);
       setSelected(slot);
       setDirty(false);
@@ -418,6 +435,7 @@ export function ProfilesPage({
       notify(errorMessage(error), "error");
     } finally {
       setSaving(false);
+      onProfileSwitchPendingChange?.(null);
     }
   };
 
@@ -540,7 +558,9 @@ export function ProfilesPage({
 
   const dpiPresets = [400, 800, 1600, 3200, 6400];
   const saveStatusLabel =
-    saving || saveState === "saving"
+    switchingProfile
+      ? `正在切换到配置 ${switchingProfileSlot}…`
+      : saving || saveState === "saving"
       ? "正在写入设备并回读校验…"
       : saveState === "pending"
         ? "已修改，正在自动保存…"
@@ -551,7 +571,7 @@ export function ProfilesPage({
             : "修改后自动保存并回读";
 
   return (
-    <div className={`page page-profiles super-profiles ${selectedInfo?.sleeping ? "is-sleeping" : ""}`}>
+    <div className={`page page-profiles super-profiles ${selectedInfo?.sleeping ? "is-sleeping" : ""} ${switchingProfile ? "is-switching-profile" : ""}`}>
       <div className="profile-topline">
         <div className="profile-rail profile-top-tabs" role="tablist" aria-label="板载配置">
           {profileMeta.map((item) => {
@@ -568,6 +588,7 @@ export function ProfilesPage({
                 onClick={() => void selectProfile(item.slot)}
                 role="tab"
                 aria-selected={isSelected}
+                disabled={saving || switchingProfile}
               >
                 <span className="profile-tab-icon" style={{ background: withAlpha(item.color, 0.14), color: item.color }}>
                   <ProfileIcon icon={item.icon} size={19} />
@@ -575,6 +596,7 @@ export function ProfilesPage({
                 <span className="profile-tab-copy">
                   <span className="profile-tab-top">
                     <b>{item.alias}</b>
+                    {item.slot === switchingProfileSlot && <i className="profile-switching-chip">切换中</i>}
                     {isActive && <i>使用中</i>}
                   </span>
                   <span className="profile-tab-specs">
@@ -588,9 +610,9 @@ export function ProfilesPage({
           })}
         </div>
         <div className="profile-top-actions">
-          <span className={`profile-save-status state-${saving ? "saving" : saveState}`} role="status" aria-live="polite">
-            {saveState === "saved" && !saving ? <Check size={14} /> : <Clock3 size={14} />}
-            {saveStatusLabel}
+          <span className={`profile-save-status state-${switchingProfile || saving ? "saving" : saveState}`} role="status" aria-live="polite">
+            {saveState === "saved" && !saving && !switchingProfile ? <Check size={14} /> : <Clock3 size={14} />}
+            <span className="profile-save-status-label">{saveStatusLabel}</span>
           </span>
           <Button variant="secondary" icon={<Palette size={16} />} onClick={() => setMetaOpen(true)}>
             自定义外观
@@ -871,6 +893,7 @@ export function ProfilesPage({
                 <div className={`sleep-range ${sleepDisabled ? "is-disabled" : ""}`}>
                   <RangeField
                     label="定时时长"
+                    hideLabel
                     value={sleepMinutes}
                     min={1}
                     max={30}
@@ -891,6 +914,7 @@ export function ProfilesPage({
                 </div>
                 <RangeField
                   label="旋转角度"
+                  hideLabel
                   value={working.angleTuneDeg}
                   min={-30}
                   max={30}

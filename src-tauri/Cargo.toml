@@ -2,7 +2,7 @@
 name = "huan-hub-local"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "HUAN 8K local configuration hub with per-application automatic profile switching"
 
 [lib]

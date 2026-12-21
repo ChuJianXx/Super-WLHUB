@@ -948,6 +948,10 @@ impl HubService {
         app: Option<ForegroundApp>,
         source: &str,
     ) -> Result<(), String> {
+        // A manual or automatic profile switch must preempt a long-running,
+        // read-only receiver preview. Otherwise the preview keeps `hid_lock`
+        // while the UI already shows the switch request as pending.
+        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
         let record = self.record_for(device_id)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
@@ -4017,6 +4021,16 @@ mod tests {
             sleep(Duration::from_millis(60));
         }
         predicate()
+    }
+
+    #[test]
+    fn foreground_hid_guard_sets_priority_only_for_its_lifetime() {
+        let flag = AtomicBool::new(false);
+        {
+            let _guard = InteractiveHidGuard::new(&flag);
+            assert!(flag.load(Ordering::Acquire), "foreground operation must interrupt read-only previews");
+        }
+        assert!(!flag.load(Ordering::Acquire), "preview priority must be released when the foreground operation ends");
     }
 
     fn demo_service(dir: &std::path::Path) -> Arc<HubService> {

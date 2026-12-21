@@ -38,22 +38,27 @@
       "detail": "[{\"target\":\"div\",\"prevented\":true},{\"target\":\"div\",\"prevented\":true}]"
     },
     {
-      "name": "按键 2 仍映射为鼠标右键且功能下拉保留右键选项",
+      "name": "按键 2 第一层仍映射为鼠标右键且只显示当前值",
       "ok": true,
-      "detail": "2 / 左键,右键,中键,后退,前进,按键 6,按键 7,按键 8,滚轮上滚,滚轮下滚,DPI +,DPI −,DPI 循环上,DPI 循环下,回报率循环上,回报率循环下,回报率 +,回报率 −,LOD +,LOD −,LOD 循环上,LOD 循环下,接收器 DPI 键,接收器回报率键,接收器 LOD 键"
+      "detail": "mouseButton / 右键"
     },
     {
-      "name": "右键映射下拉框上的 contextmenu 也被取消",
+      "name": "右键当前映射按钮上的 contextmenu 也被取消",
       "ok": true,
-      "detail": "[{\"target\":\"select\",\"prevented\":true}]"
+      "detail": "[{\"target\":\"span\",\"prevented\":true}]"
     },
     {
-      "name": "下拉框右键后选项数量与选中值不变",
+      "name": "右键映射按钮不触发更改、不打开弹窗且当前值不变",
       "ok": true,
-      "detail": "2 / 25"
+      "detail": "右键 / dialogs=0"
     },
     {
-      "name": "左键交互仍可修改映射",
+      "name": "左键点击当前映射可在第二层改成后退键",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "再次通过第二层可选择右键恢复原映射",
       "ok": true,
       "detail": ""
     },
