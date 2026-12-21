@@ -99,7 +99,7 @@ try {
   const restored = await ordinaryState();
   const forbidden = ["不是自动切换目标", "保持原选择配置", "DeepSeek Harness", "鼠标驱动本地化自动切换配置", "检测到 ", "后为 "];
   check("原选择恢复时蓝框三类长文案全部消失：顶栏无说明、无窗口标题、设备卡无灰条文字", forbidden.every((text) => !restored.heroText.includes(text) && restored.cardText.every((card) => !card.includes(text))) && restored.statusMessage.text === "" && restored.cards.every((card) => card.message.text === "" && !card.message.visible), JSON.stringify({ hero: restored.heroText, cards: restored.cardText }));
-  check("恢复后只保留“原选择配置已生效”等短状态、应用名与固定字段", restored.title === "原选择配置已生效" && restored.nodeTexts[0] === "当前前台\nNotATarget.exe" && restored.nodeSecondaryLines === 0 && restored.badges.every((badge) => badge.text === "原选择配置已生效") && restored.cardText.every((text) => text.includes("目标\n保持当前")), JSON.stringify({ title: restored.title, nodes: restored.nodeTexts, badges: restored.badges.map((badge) => badge.text) }));
+  check("恢复后只保留“原选择配置已生效”等短状态、应用名与固定字段", restored.title === "原选择配置已生效" && restored.nodeTexts[0] === "当前前台\nNotATarget.exe" && restored.nodeSecondaryLines === 0 && restored.badges.every((badge) => badge.text === "原选择配置已生效") && restored.cardText.every((text) => (text.includes("目标\n保持当前") || text.includes("目标\n配置 1")) && text.includes("当前配置\n板载 1")), JSON.stringify({ title: restored.title, nodes: restored.nodeTexts, badges: restored.badges.map((badge) => badge.text), cardText: restored.cardText }));
   await shot("auto-stable-restored");
 
   // Rapid foreground switches: each state must keep the same flow geometry.

@@ -26,7 +26,7 @@
     {
       "name": "重新进入配置页立即渲染，不等待挂起的切档请求结束",
       "ok": true,
-      "detail": "reenterMs=201 trace={\"status\":\"正在切换到配置 2…\",\"pendingChip\":\"切换中\",\"selected\":\"配置 1\",\"className\":\"page page-profiles super-profiles  is-switching-profile\",\"blockPointer\":\"none\",\"starts\":1,\"ends\":0,\"rows\":5}"
+      "detail": "reenterMs=216 trace={\"status\":\"正在切换到配置 2…\",\"pendingChip\":\"切换中\",\"selected\":\"配置 1\",\"className\":\"page page-profiles super-profiles  is-switching-profile\",\"blockPointer\":\"none\",\"starts\":1,\"ends\":0,\"rows\":5}"
     },
     {
       "name": "页面重挂载后仍显示目标配置2的切换中状态，不再退回空闲文案",

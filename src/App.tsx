@@ -1,5 +1,5 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { AppHeader, TitleBar, ToastProvider, useToast } from "./components/ui";
 import { api, errorMessage } from "./lib/api";
 import { ActivityPage } from "./pages/ActivityPage";
@@ -25,6 +25,24 @@ function applyTheme(theme: string) {
   document.documentElement.style.colorScheme = next;
 }
 
+/**
+ * Keep the heavy Device page (including the read-only receiver gallery)
+ * mounted while the user visits another tab. Plain display:none is deliberate:
+ * React Activity would destroy and re-run the receiver effects on every return,
+ * competing with a second navigation click. Memoization skips all hidden
+ * polling re-renders; on return the latest props render in the same DOM.
+ */
+const RetainedDevicePage = memo(
+  function RetainedDevicePage({ active, ...props }: ComponentProps<typeof DevicePage> & { active: boolean }) {
+    return (
+      <div className="retained-device-page" style={{ display: active ? "block" : "none" }} aria-hidden={!active}>
+        <DevicePage {...props} />
+      </div>
+    );
+  },
+  (previous, next) => previous.active === next.active && !next.active,
+);
+
 function HubApp() {
   const { notify } = useToast();
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -39,7 +57,6 @@ function HubApp() {
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [pendingProfileSwitch, setPendingProfileSwitch] = useState<PendingProfileSwitch | null>(null);
   const lastActivityId = useRef<string>("__init__");
-  const pollBusy = useRef(false);
   const liveRef = useRef<LiveState | null>(null);
   const liveSignatureRef = useRef("");
   const profileSaveFlushRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -181,34 +198,82 @@ function HubApp() {
   useEffect(() => {
     if (!bootstrap) return;
     let cancelled = false;
-    const poll = async () => {
-      if (pollBusy.current) return;
-      pollBusy.current = true;
+    let generation = 0;
+    let startedAt = 0;
+    let busy = false;
+    const timeoutIds = new Set<number>();
+    // A WebView can be occluded by a full-screen capture overlay (for example
+    // QQ's screenshot tool). A reply may then be delayed indefinitely. Keep
+    // the read-only poll recoverable instead of latching on "busy" forever.
+    const POLL_TIMEOUT_MS = 4000;
+    const POLL_FOCUS_RETRY_MS = 1000;
+    const poll = async (resume = false) => {
+      if (cancelled) return;
+      const now = performance.now();
+      if (busy) {
+        if (!resume || now - startedAt < POLL_FOCUS_RETRY_MS) return;
+        // Invalidate the stalled attempt. Its late reply must not overwrite
+        // the state fetched by the resumed poll.
+        generation += 1;
+      }
+      const token = ++generation;
+      startedAt = now;
+      busy = true;
+      let active = true;
+      let timeoutId: number | undefined;
       try {
-        const next = await api.liveState();
-        if (cancelled) return;
-        const signature = JSON.stringify(next);
-        if (signature !== liveSignatureRef.current) {
-          liveSignatureRef.current = signature;
-          setLive(next);
-          applyTheme(next.settings.theme);
-        }
-        const latestId = next.activity[0]?.id ?? "";
-        if (latestId !== lastActivityId.current) {
-          lastActivityId.current = latestId;
-          const full = await api.bootstrap();
-          if (!cancelled) applyBootstrap(full);
-        }
+        const refresh = async () => {
+          const next = await api.liveState();
+          if (!active || cancelled || token !== generation) return;
+          const signature = JSON.stringify(next);
+          if (signature !== liveSignatureRef.current) {
+            liveSignatureRef.current = signature;
+            setLive(next);
+            applyTheme(next.settings.theme);
+          }
+          const latestId = next.activity[0]?.id ?? "";
+          if (latestId !== lastActivityId.current) {
+            lastActivityId.current = latestId;
+            const full = await api.bootstrap();
+            if (active && !cancelled && token === generation) applyBootstrap(full);
+          }
+        };
+        const timeout = new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(() => {
+            active = false;
+            reject(new Error("Live state poll timed out"));
+          }, POLL_TIMEOUT_MS);
+          timeoutIds.add(timeoutId);
+        });
+        await Promise.race([refresh(), timeout]);
+        active = false;
       } catch {
-        // Transient IPC failures are retried on the next tick; fatal startup errors are shown separately.
+        // Transient IPC failures/timeouts are retried on the next tick or as
+        // soon as the window returns to the foreground. Fatal startup errors
+        // are shown separately.
       } finally {
-        pollBusy.current = false;
+        if (timeoutId !== undefined) {
+          window.clearTimeout(timeoutId);
+          timeoutIds.delete(timeoutId);
+        }
+        if (token === generation) busy = false;
       }
     };
     const interval = window.setInterval(() => void poll(), 520);
+    const resume = () => {
+      if (document.visibilityState !== "hidden") void poll(true);
+    };
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", resume);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      for (const id of timeoutIds) window.clearTimeout(id);
+      timeoutIds.clear();
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pageshow", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
   }, [applyBootstrap, bootstrap !== null]);
 
@@ -325,8 +390,8 @@ function HubApp() {
               </div>
             </div>
           )}
-          {page === "device" && (
-            <DevicePage
+          <RetainedDevicePage
+              active={page === "device"}
               live={live}
               profileMeta={profileMeta}
               activity={activity}
@@ -335,8 +400,7 @@ function HubApp() {
               onNavigate={(next) => void navigate(next)}
               onRefreshAll={refreshDevice}
               refreshing={refreshing}
-            />
-          )}
+          />
           {page === "auto" && (
             <AutoPage
               live={live}

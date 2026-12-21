@@ -1,0 +1,46 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "currentRoute": "#16 设置 -> device -> 活动",
+  "checks": [
+    {
+      "name": "仅使用内存 Browser Mock，不访问真实设备",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "连续16次进入设备页后立刻切往其余四页，全部落在目标页且无导航丢失",
+      "ok": true,
+      "detail": "[{\"cycle\":1,\"from\":\"配置\",\"to\":\"自动切换\",\"totalMs\":111,\"ok\":true},{\"cycle\":2,\"from\":\"自动切换\",\"to\":\"配置\",\"totalMs\":96,\"ok\":true},{\"cycle\":3,\"from\":\"配置\",\"to\":\"活动\",\"totalMs\":99,\"ok\":true},{\"cycle\":4,\"from\":\"活动\",\"to\":\"设置\",\"totalMs\":113,\"ok\":true},{\"cycle\":5,\"from\":\"设置\",\"to\":\"自动切换\",\"totalMs\":96,\"ok\":true},{\"cycle\":6,\"from\":\"自动切换\",\"to\":\"配置\",\"totalMs\":107,\"ok\":true},{\"cycle\":7,\"from\":\"配置\",\"to\":\"设置\",\"totalMs\":89,\"ok\":true},{\"cycle\":8,\"from\":\"设置\",\"to\":\"活动\",\"totalMs\":96,\"ok\":true},{\"cycle\":9,\"from\":\"配置\",\"to\":\"自动切换\",\"totalMs\":105,\"ok\":true},{\"cycle\":10,\"from\":\"自动切换\",\"to\":\"配置\",\"totalMs\":107,\"ok\":true},{\"cycle\":11,\"from\":\"配置\",\"to\":\"活动\",\"totalMs\":88,\"ok\":true},{\"cycle\":12,\"from\":\"活动\",\"to\":\"设置\",\"totalMs\":95,\"ok\":true},{\"cycle\":13,\"from\":\"设置\",\"to\":\"自动切换\",\"totalMs\":101,\"ok\":true},{\"cycle\":14,\"from\":\"自动切换\",\"to\":\"配置\",\"totalMs\":102,\"ok\":true},{\"cycle\":15,\"from\":\"配置\",\"to\":\"设置\",\"totalMs\":98,\"ok\":true},{\"cycle\":16,\"from\":\"设置\",\"to\":\"活动\",\"totalMs\":88,\"ok\":true}]"
+    },
+    {
+      "name": "每次切走设备页只是隐藏，未重建 DOM，返回时复用同一设备实例",
+      "ok": true,
+      "detail": "[{\"cycle\":1,\"from\":\"配置\",\"deviceClickMs\":36,\"autoClickMs\":34,\"totalMs\":111,\"destination\":\"自动切换\",\"autoVisible\":true,\"deviceDisplay\":\"none\",\"deviceRetained\":true,\"deviceCount\":1,\"activePageCount\":1},{\"cycle\":2,\"from\":\"自动切换\",\"deviceClickMs\":24,\"autoClickMs\":35,\"totalMs\":96,\"destination\":\"配置\",\"autoVisible\":true,\"deviceDisplay\":\"none\",\"deviceRetained\":true,\"deviceCount\":1,\"activePageCount\":1}]"
+    },
+    {
+      "name": "任一时刻仅目标页可见，隐藏的设备页不参与点击命中或无障碍树",
+      "ok": true,
+      "detail": "[{\"cycle\":1,\"from\":\"配置\",\"deviceClickMs\":36,\"autoClickMs\":34,\"totalMs\":111,\"destination\":\"自动切换\",\"autoVisible\":true,\"deviceDisplay\":\"none\",\"deviceRetained\":true,\"deviceCount\":1,\"activePageCount\":1},{\"cycle\":2,\"from\":\"自动切换\",\"deviceClickMs\":24,\"autoClickMs\":35,\"totalMs\":96,\"destination\":\"配置\",\"autoVisible\":true,\"deviceDisplay\":\"none\",\"deviceRetained\":true,\"deviceCount\":1,\"activePageCount\":1}]"
+    },
+    {
+      "name": "快速导航总耗时稳定，最慢不超过1.2秒，平均不超过600毫秒",
+      "ok": true,
+      "detail": "{\"average_ms\":99,\"worst_ms\":113,\"cycles\":[111,96,99,113,96,107,89,96,105,107,88,95,101,102,98,88]}"
+    },
+    {
+      "name": "导航期间主线程没有超过250毫秒的长任务，帧间隔无超过350毫秒的停顿",
+      "ok": true,
+      "detail": "{\"frames\":343,\"maxFrameGap\":17,\"over50ms\":0,\"maxLongTask\":0}"
+    },
+    {
+      "name": "再次进入设备页恢复显示并保留原来的已渲染实例",
+      "ok": true,
+      "detail": "{\"visible\":true,\"retained\":true,\"title\":\"我的设备\"}"
+    }
+  ],
+  "errors": [],
+  "passed": 7,
+  "total": 7,
+  "ok": true
+}

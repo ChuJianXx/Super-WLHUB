@@ -601,7 +601,9 @@ await step("settings", async () => {
   await page.locator(".official-hub-actions .btn", { hasText: "启动官方 HUB" }).click();
   await page.waitForTimeout(450);
   check("启动官方 HUB 返回成功提示", (await page.locator(".toast").allInnerTexts()).join(" ").includes("已启动官方 HUB"), (await page.locator(".toast").allInnerTexts()).join(" | "));
-  check("接收器设置不再出现在设置页", (await page.locator(".receiver-user-card").count()) === 0);
+  // The Device page is retained off-screen by React Activity. Its frozen
+  // receiver card stays in the DOM but is neither visible nor interactive.
+  check("接收器设置不再出现在设置页", (await page.locator(".receiver-user-card:visible").count()) === 0);
   await shot("12-settings.png");
   await nav("设备");
   await page.waitForSelector(".receiver-user-card");
