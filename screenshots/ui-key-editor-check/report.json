@@ -1,0 +1,120 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "Browser Mock only，无 Tauri runtime",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "初始鼠标动作的五条映射行等高等卡",
+      "ok": true,
+      "detail": "{\"width\":1428,\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":{\"x\":49,\"y\":392.796875,\"right\":760.71875,\"bottom\":761.171875,\"width\":711.71875,\"height\":368.375},\"dpi\":{\"x\":772.71875,\"y\":392.796875,\"right\":1379,\"bottom\":761.171875,\"width\":606.28125,\"height\":368.375}}"
+    },
+    {
+      "name": "选择键盘动作立即打开官方风格的键码编辑弹窗并自动聚焦输入",
+      "ok": true,
+      "detail": "{\"title\":\"键码编辑\",\"active\":\"键码编辑输入\",\"capture\":\"A\",\"modifiers\":[{\"label\":\"按键 4 修饰键 Ctrl\",\"checked\":false},{\"label\":\"按键 4 修饰键 Shift\",\"checked\":false},{\"label\":\"按键 4 修饰键 Alt\",\"checked\":false},{\"label\":\"按键 4 修饰键 Win\",\"checked\":false}],\"key\":\"4\",\"inlineModifiers\":0}"
+    },
+    {
+      "name": "弹窗待确认期间按键行不展开修饰键，行高与双卡高度保持",
+      "ok": true,
+      "detail": "{\"width\":1428,\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":{\"x\":49,\"y\":392.796875,\"right\":760.71875,\"bottom\":761.171875,\"width\":711.71875,\"height\":368.375},\"dpi\":{\"x\":772.71875,\"y\":392.796875,\"right\":1379,\"bottom\":761.171875,\"width\":606.28125,\"height\":368.375}}"
+    },
+    {
+      "name": "取消键码编辑保留原鼠标动作且不产生键盘组合控件",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "直接按下修饰键会勾选对应 CTRL 选项",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "直接按 Ctrl+C 捕获键码 C 并保留 Ctrl 修饰",
+      "ok": true,
+      "detail": "capture=C ctrl=true usage=6"
+    },
+    {
+      "name": "确认后写回键盘动作，行内仅显示紧凑组合摘要",
+      "ok": true,
+      "detail": "Ctrl + C"
+    },
+    {
+      "name": "键盘动作确认后五行仍同高，按键卡与DPI卡仍完全对齐",
+      "ok": true,
+      "detail": "{\"width\":1428,\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":{\"x\":49,\"y\":392.796875,\"right\":760.71875,\"bottom\":761.171875,\"width\":711.71875,\"height\":368.375},\"dpi\":{\"x\":772.71875,\"y\":392.796875,\"right\":1379,\"bottom\":761.171875,\"width\":606.28125,\"height\":368.375}}"
+    },
+    {
+      "name": "再次打开编辑器回填当前 Ctrl+C，不丢失已保存组合",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "取消再次编辑不会改动已确认的 Ctrl+C",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1792px 键盘组合场景仍保持全部行等高且双卡等高",
+      "ok": true,
+      "detail": "{\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":368.375,\"dpi\":368.375}"
+    },
+    {
+      "name": "1428px 键盘组合场景仍保持全部行等高且双卡等高",
+      "ok": true,
+      "detail": "{\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":368.375,\"dpi\":368.375}"
+    },
+    {
+      "name": "1280px 键盘组合场景仍保持全部行等高且双卡等高",
+      "ok": true,
+      "detail": "{\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":368.375,\"dpi\":368.375}"
+    },
+    {
+      "name": "1121px 键盘组合场景仍保持全部行等高且双卡等高",
+      "ok": true,
+      "detail": "{\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":368.375,\"dpi\":368.375}"
+    },
+    {
+      "name": "1120px 键盘组合场景仍保持全部行等高且双卡等高",
+      "ok": true,
+      "detail": "{\"rows\":[52.875,52.875,52.875,52.875,52.875],\"button\":368.375,\"dpi\":368.375}"
+    },
+    {
+      "name": "1792px 六个阶段色块整体内收，右侧与圆角行/外卡均有呼吸空间",
+      "ok": true,
+      "detail": "{\"count\":6,\"rowToLast\":15,\"cardToLast\":32,\"firstToRow\":526.73,\"topGap\":9,\"rowHeight\":54}"
+    },
+    {
+      "name": "1428px 六个阶段色块整体内收，右侧与圆角行/外卡均有呼吸空间",
+      "ok": true,
+      "detail": "{\"count\":6,\"rowToLast\":15,\"cardToLast\":32,\"firstToRow\":359.28,\"topGap\":9,\"rowHeight\":54}"
+    },
+    {
+      "name": "1280px 六个阶段色块整体内收，右侧与圆角行/外卡均有呼吸空间",
+      "ok": true,
+      "detail": "{\"count\":6,\"rowToLast\":15,\"cardToLast\":32,\"firstToRow\":297.64,\"topGap\":9,\"rowHeight\":54}"
+    },
+    {
+      "name": "1121px 六个阶段色块整体内收，右侧与圆角行/外卡均有呼吸空间",
+      "ok": true,
+      "detail": "{\"count\":6,\"rowToLast\":15,\"cardToLast\":32,\"firstToRow\":230.03,\"topGap\":9,\"rowHeight\":54}"
+    },
+    {
+      "name": "1120px 六个阶段色块整体内收，右侧与圆角行/外卡均有呼吸空间",
+      "ok": true,
+      "detail": "{\"count\":6,\"rowToLast\":15,\"cardToLast\":32,\"firstToRow\":801,\"topGap\":9,\"rowHeight\":54}"
+    },
+    {
+      "name": "980px 六个阶段色块整体内收，右侧与圆角行/外卡均有呼吸空间",
+      "ok": true,
+      "detail": "{\"count\":6,\"rowToLast\":15,\"cardToLast\":32,\"firstToRow\":661,\"topGap\":9,\"rowHeight\":54}"
+    }
+  ],
+  "errors": [],
+  "passed": 22,
+  "total": 22,
+  "ok": true
+}

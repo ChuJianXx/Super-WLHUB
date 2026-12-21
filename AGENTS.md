@@ -39,6 +39,6 @@ npm run test:ui
 ## 协作约定
 
 - 默认中文界面与中文交付说明。代码标识、命令、日志保持原样。
-- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前基线为 v0.24.0（GPT 两轮 UI/DPI 交付已在其中）；不要从已撤回的 v0.23.4 发布说明推断现在能写图。
+- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前基线为 v0.24.1（GPT 两轮 UI/DPI 交付、键盘键码弹窗与 DPI 阶段色内收已在其中）；不要从已撤回的 v0.23.4 发布说明推断现在能写图。
 - 视觉改动优先落在 `src/pages`、`src/components`、`src/styles/user-*.css`。保留 `src/types.ts` 与 `src/lib/api.ts` 的数据契约；确需前端派生字段时只在页面层处理。
 - 不创建 Git commit、不推送、不发布，除非项目所有者明确要求。不要覆盖他人同时修改的文件。

@@ -41,12 +41,16 @@
 | 套件 | 结果 |
 | --- | --- |
 | TypeScript `tsc --noEmit` + Vite production build | 通过 |
-| 主 UI 回归 `scripts/ui-check.mjs` | **140 / 140**，0 控制台错误 |
+| 主 UI 回归 `scripts/ui-check.mjs` | **141 / 141**，0 控制台错误 |
 | DPI 输入 `scripts/dpi-enter-check.mjs` | **45 / 45**，0 控制台错误 |
 | 右键与切设备 `scripts/context-menu-check.mjs` | **36 / 36**，0 控制台错误；遮罩右键不关/左键关闭两项均为新期望 |
 | 第二轮多宽度/明暗 `scripts/ui-design-round2.mjs` | **64 / 64**，0 控制台错误 |
 | 本轮交接收尾 `scripts/ui-handoff-fixes.mjs` | **21 / 21**，0 控制台错误 |
+| v0.24.1 键码弹窗与 DPI 色块内收 `scripts/ui-key-editor-check.mjs` | **22 / 22**，0 控制台错误 |
 
-合计 **306 项通过，0 失败，0 控制台错误**。报告分别位于 `screenshots/ui-report.json`、`screenshots/dpi-enter-fix/report.json`、`screenshots/context-menu-check/report.json`、`screenshots/ui-design-round2/report.json`、`screenshots/ui-handoff-fixes/report.json`。
+合计 **329 项通过，0 失败，0 控制台错误**。报告分别位于 `screenshots/ui-report.json`、`screenshots/dpi-enter-fix/report.json`、`screenshots/context-menu-check/report.json`、`screenshots/ui-design-round2/report.json`、`screenshots/ui-handoff-fixes/report.json`、`screenshots/ui-key-editor-check/report.json`。
 
-本轮未创建 commit、推送或发布安装包；所有改动与交接文档一起留在工作树。
+## v0.24.1 追加修复
+
+- v0.24.0 已先发布按键映射与 DPI 卡等高版本；随后用户反馈选择“键盘按键”时行内修饰键会重新撑高映射行、阶段指示灯色块贴边。v0.24.1 将键盘动作改成独立的官方 HUB 风格“键码编辑”弹窗：直接捕获物理 Ctrl+C 等组合，支持勾选与键码回退；行内仅显示 `Ctrl + C` 摘要，确认前后均保持行高 52.875px、双卡 368.375px。
+- DPI 阶段指示色所在圆角行由零横向内边距改为 14px；实测最右色块距内行右边 15px、距外卡右边 32px、距行顶 9px。详见 [v0.24.1 发布说明](RELEASE_NOTES_v0.24.1.md) 与 `screenshots/ui-key-editor-check/`。

@@ -395,13 +395,15 @@ await step("profile-editor", async () => {
   check("按键映射面板显示五个物理按键", (await page.locator(".button-map-row").count()) === 5);
   check("默认后退侧键映射为鼠标后退", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "mouseButton" && (await page.locator('[aria-label="按键 4 鼠标功能"]').inputValue()) === "4");
   await page.locator('[aria-label="按键 4 功能类型"]').selectOption("keyboard");
+  check("选择键盘按键会打开独立键码编辑弹窗而不展开行内控件", (await page.locator('.modal-card[aria-label="键码编辑"]').count()) === 1 && (await page.locator(".button-map-card .button-modifiers").count()) === 0);
   await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').check();
   await page.locator('[aria-label="按键 4 键盘键码"]').selectOption("6");
+  await page.locator(".modal-card .modal-foot .btn", { hasText: "确认" }).click();
   await page.locator('[aria-label="按键 5 功能类型"]').selectOption("macro");
   await page.locator('[aria-label="按键 5 宏绑定模式"]').selectOption("1");
   await page.locator('[aria-label="按键 5 宏槽位"]').selectOption("2");
   await page.locator('[aria-label="按键 5 宏循环次数"]').selectOption("3");
-  check("按键映射改为键盘 Ctrl+C", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "keyboard" && (await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()) && (await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()) === "6");
+  check("按键映射改为键盘 Ctrl+C", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "keyboard" && (await page.locator('[aria-label="编辑按键 4 键盘组合"]').innerText()).includes("Ctrl + C"));
   check("前进侧键绑定宏 I 槽位 2 循环 3 次", (await page.locator('[aria-label="按键 5 功能类型"]').inputValue()) === "macro" && (await page.locator('[aria-label="按键 5 宏绑定模式"]').inputValue()) === "1" && (await page.locator('[aria-label="按键 5 宏槽位"]').inputValue()) === "2" && (await page.locator('[aria-label="按键 5 宏循环次数"]').inputValue()) === "3");
   check("配置页已移除手动保存按钮", (await page.locator(".page-actions .btn", { hasText: "保存并应用" }).count()) === 0 && (await page.locator(".editor-toolbar-actions .btn", { hasText: "保存到设备" }).count()) === 0);
   check("修改后无需点击保存即进入自动保存队列", ((await page.locator(".profile-save-status").innerText()).includes("自动保存") || (await page.locator(".profile-save-status").innerText()).includes("写入设备并回读")), await page.locator(".profile-save-status").innerText());
@@ -410,7 +412,7 @@ await step("profile-editor", async () => {
   check("停止输入后自动写入设备并回读成功", autoSaved && (await page.locator(".profile-save-status").innerText()).includes("已自动保存"), await page.locator(".profile-save-status").innerText());
   check("板载名称保存后保留在设备快照", (await page.locator('input[aria-label="板载配置名称"]').inputValue()) === "竞技主配置", await page.locator('input[aria-label="板载配置名称"]').inputValue());
   check("DPI 阶段颜色保存后回读", (await page.locator('input[type="color"][aria-label="第 1 阶段指示灯色"]').inputValue()) === "#112233", await page.locator('input[type="color"][aria-label="第 1 阶段指示灯色"]').inputValue());
-  check("按键映射保存后回读为键盘 Ctrl+C", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "keyboard" && (await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()) && (await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()) === "6", `kind=${await page.locator('[aria-label="按键 4 功能类型"]').inputValue()} ctrl=${await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()} key=${await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()}`);
+  check("按键映射保存后回读为键盘 Ctrl+C", (await page.locator('[aria-label="按键 4 功能类型"]').inputValue()) === "keyboard" && (await page.locator('[aria-label="编辑按键 4 键盘组合"]').innerText()).includes("Ctrl + C"), `kind=${await page.locator('[aria-label="按键 4 功能类型"]').inputValue()} combo=${await page.locator('[aria-label="编辑按键 4 键盘组合"]').innerText()}`);
   check("宏绑定保存后回读为宏 I 槽位 2 循环 3 次", (await page.locator('[aria-label="按键 5 功能类型"]').inputValue()) === "macro" && (await page.locator('[aria-label="按键 5 宏绑定模式"]').inputValue()) === "1" && (await page.locator('[aria-label="按键 5 宏槽位"]').inputValue()) === "2" && (await page.locator('[aria-label="按键 5 宏循环次数"]').inputValue()) === "3");
   await page.locator(".editor-toolbar").scrollIntoViewIfNeeded();
   await page.waitForTimeout(200);

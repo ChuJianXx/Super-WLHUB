@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "checks": 140,
-  "passed": 140,
+  "checks": 141,
+  "passed": 141,
   "failedChecks": [],
   "details": [
     {
@@ -435,6 +435,11 @@
       "detail": ""
     },
     {
+      "name": "选择键盘按键会打开独立键码编辑弹窗而不展开行内控件",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "按键映射改为键盘 Ctrl+C",
       "ok": true,
       "detail": ""
@@ -452,12 +457,12 @@
     {
       "name": "修改后无需点击保存即进入自动保存队列",
       "ok": true,
-      "detail": "已自动保存 · 07:50:35"
+      "detail": "已自动保存 · 08:06:16"
     },
     {
       "name": "停止输入后自动写入设备并回读成功",
       "ok": true,
-      "detail": "已自动保存 · 07:50:35"
+      "detail": "已自动保存 · 08:06:16"
     },
     {
       "name": "板载名称保存后保留在设备快照",
@@ -472,7 +477,7 @@
     {
       "name": "按键映射保存后回读为键盘 Ctrl+C",
       "ok": true,
-      "detail": "kind=keyboard ctrl=true key=6"
+      "detail": "kind=keyboard combo=Ctrl + C"
     },
     {
       "name": "宏绑定保存后回读为宏 I 槽位 2 循环 3 次",
@@ -612,7 +617,7 @@
     {
       "name": "影 YING 波浪效果无需手动保存即可回读",
       "ok": true,
-      "detail": "已自动保存 · 07:50:50"
+      "detail": "已自动保存 · 08:06:31"
     },
     {
       "name": "幻 HUAN 灯效仍只开放验证过的常亮/呼吸/关闭",
@@ -707,5 +712,5 @@
   ],
   "consoleErrors": [],
   "screenshots": "D:\\DeepSeek\\逆向分析类\\huan-local-hub\\screenshots",
-  "checkedAt": "2026-12-20T23:51:00.878Z"
+  "checkedAt": "2026-12-21T00:06:42.045Z"
 }

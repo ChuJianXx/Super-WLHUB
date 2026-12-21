@@ -45,7 +45,7 @@
 .super-profiles .dpi-primary-card .dpi-input input { font-size: 11px; }
 .super-profiles .dpi-primary-card .dpi-footer { gap: 8px; margin: 9px 0 0; }
 .super-profiles .dpi-primary-card .dpi-presets { display: none; }
-.super-profiles .dpi-primary-card .dpi-colors-row { margin-top: 8px; padding: 8px 0; }
+.super-profiles .dpi-primary-card .dpi-colors-row { margin-top: 8px; padding: 8px 14px; }
 .super-profiles .dpi-primary-card .dpi-colors-label small { display: none; }
 .super-profiles .dpi-primary-card .polling-row { padding-top: 12px; gap: 8px; margin-top: 12px; border-top: 1px solid var(--line); }
 .super-profiles .dpi-primary-card .polling-label { min-width: 0; }
@@ -147,4 +147,169 @@
   .super-profiles .profile-topline { gap: 10px; }
   .super-profiles .profile-top-tabs { flex: 1 1 100%; }
   .super-profiles .profile-top-actions { width: 100%; justify-content: flex-end; }
+}
+
+/* Keyboard actions keep the same compact row as every other mapping. */
+.super-profiles .button-key-picker {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.super-profiles .button-key-picker > svg:first-child {
+  color: var(--mint-ink);
+  flex: none;
+}
+
+.super-profiles .button-key-picker > svg:last-child {
+  color: var(--text-3);
+  flex: none;
+  margin-left: auto;
+}
+
+.super-profiles .button-key-picker b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.super-profiles .button-key-picker:hover:not(:disabled),
+.super-profiles .button-key-picker:focus-visible {
+  border-color: color-mix(in srgb, var(--mint) 58%, var(--line-strong));
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mint) 13%, transparent);
+}
+
+.super-profiles .button-key-picker:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+/* Official HUB-style direct key capture, scoped to this dialog. */
+.key-editor-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.key-capture-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.key-capture-field > span,
+.key-code-fallback > span {
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.key-capture-input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: .02em;
+  text-align: center;
+  cursor: text;
+}
+
+.key-capture-input:focus {
+  border-color: var(--mint-ink);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 16%, transparent);
+}
+
+.key-capture-field small {
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+.key-modifier-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 6px 2px 2px;
+}
+
+.key-modifier-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 31px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .04em;
+  cursor: pointer;
+}
+
+.key-modifier-option input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex: none;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.key-modifier-option input:checked {
+  border-color: var(--mint-ink);
+  background: radial-gradient(circle, var(--mint-ink) 0 43%, transparent 47%);
+}
+
+.key-modifier-option input:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.key-code-fallback {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.key-code-fallback select {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.key-code-fallback select:focus-visible {
+  border-color: var(--mint);
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mint) 14%, transparent);
 }

@@ -1,5 +1,7 @@
-import { MousePointer2 } from "lucide-react";
+import { ChevronDown, Keyboard, MousePointer2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ButtonAction, ButtonMapping } from "../types";
+import { Button, Modal } from "./ui";
 
 const BUTTON_LABELS: Record<number, string> = {
   1: "左键",
@@ -64,6 +66,48 @@ const MAIN_KINDS: [string, string][] = [
 
 const MODIFIERS: [number, string][] = [[1, "Ctrl"], [2, "Shift"], [4, "Alt"], [8, "Win"]];
 
+type KeyboardAction = Extract<ButtonAction, { kind: "keyboard" }>;
+type KeyEditorState = { code: number; draft: KeyboardAction };
+
+/** Browser physical-key codes → USB HID keyboard usage IDs. */
+const HID_USAGE_BY_CODE: Record<string, number> = {
+  ...Object.fromEntries(Array.from({ length: 26 }, (_, index) => [`Key${String.fromCharCode(65 + index)}`, 0x04 + index])),
+  ...Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`Digit${index + 1}`, 0x1e + index])),
+  Digit0: 0x27,
+  Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c,
+  Minus: 0x2d, Equal: 0x2e, BracketLeft: 0x2f, BracketRight: 0x30, Backslash: 0x31,
+  Semicolon: 0x33, Quote: 0x34, Backquote: 0x35, Comma: 0x36, Period: 0x37, Slash: 0x38,
+  CapsLock: 0x39,
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`F${index + 1}`, 0x3a + index])),
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`F${index + 13}`, 0x68 + index])),
+  PrintScreen: 0x46, ScrollLock: 0x47, Pause: 0x48, Insert: 0x49, Home: 0x4a,
+  PageUp: 0x4b, Delete: 0x4c, End: 0x4d, PageDown: 0x4e,
+  ArrowRight: 0x4f, ArrowLeft: 0x50, ArrowDown: 0x51, ArrowUp: 0x52,
+  NumLock: 0x53, NumpadDivide: 0x54, NumpadMultiply: 0x55, NumpadSubtract: 0x56, NumpadAdd: 0x57,
+  NumpadEnter: 0x58, Numpad1: 0x59, Numpad2: 0x5a, Numpad3: 0x5b, Numpad4: 0x5c, Numpad5: 0x5d,
+  Numpad6: 0x5e, Numpad7: 0x5f, Numpad8: 0x60, Numpad9: 0x61, Numpad0: 0x62, NumpadDecimal: 0x63,
+  IntlBackslash: 0x64, ContextMenu: 0x65, NumpadEqual: 0x67,
+};
+
+const MODIFIER_KEY_BITS: Record<string, number> = {
+  ControlLeft: 1, ControlRight: 1, ShiftLeft: 2, ShiftRight: 2,
+  AltLeft: 4, AltRight: 4, MetaLeft: 8, MetaRight: 8,
+};
+
+function keyboardKeyLabel(usage: number) {
+  return KEY_OPTIONS.find(([value]) => value === usage)?.[1] ?? `HID 0x${usage.toString(16).padStart(2, "0").toUpperCase()}`;
+}
+
+function keyboardBindingLabel(action: KeyboardAction) {
+  const parts = MODIFIERS.filter(([bit]) => (action.modifiers & bit) !== 0).map(([, label]) => label);
+  parts.push(keyboardKeyLabel(action.key));
+  return parts.join(" + ");
+}
+
+function eventModifierBits(event: React.KeyboardEvent<HTMLInputElement>) {
+  return (event.ctrlKey ? 1 : 0) | (event.shiftKey ? 2 : 0) | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0);
+}
+
 export function validateButtonMappings(buttons: ButtonMapping[]): string | null {
   if (!buttons || buttons.length === 0) return null;
   const codes = buttons.map((mapping) => mapping.buttonCode).sort((a, b) => a - b);
@@ -108,9 +152,32 @@ function actionKindLabel(action: ButtonAction): string {
 }
 
 export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons: ButtonMapping[]; onChange: (buttons: ButtonMapping[]) => void; disabled?: boolean }) {
+  const [keyEditor, setKeyEditor] = useState<KeyEditorState | null>(null);
+  const keyCaptureRef = useRef<HTMLInputElement>(null);
   const update = (buttonCode: number, action: ButtonAction) => {
     onChange(buttons.map((mapping) => (mapping.buttonCode === buttonCode ? { ...mapping, action } : mapping)));
   };
+  const closeKeyEditor = () => setKeyEditor(null);
+  const openKeyEditor = (buttonCode: number, existing?: KeyboardAction) => {
+    if (disabled) return;
+    setKeyEditor({
+      code: buttonCode,
+      draft: existing ? { ...existing } : { kind: "keyboard", modifiers: 0, key: 0x04 },
+    });
+  };
+  const confirmKeyEditor = () => {
+    if (!keyEditor) return;
+    update(keyEditor.code, keyEditor.draft);
+    closeKeyEditor();
+  };
+  useEffect(() => {
+    if (disabled) closeKeyEditor();
+  }, [disabled]);
+  useEffect(() => {
+    if (!keyEditor) return;
+    const frame = window.requestAnimationFrame(() => keyCaptureRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [keyEditor !== null]);
   return (
     <section className="edit-card panel button-map-card">
       <div className="edit-card-head">
@@ -153,7 +220,14 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                       aria-label={`按键 ${code} 功能类型`}
                       value={action.kind}
                       disabled={disabled}
-                      onChange={(event) => update(code, defaultAction(event.target.value, mouseCode))}
+                      onChange={(event) => {
+                        const kind = event.target.value;
+                        if (kind === "keyboard") {
+                          openKeyEditor(code, action.kind === "keyboard" ? action : undefined);
+                          return;
+                        }
+                        update(code, defaultAction(kind, mouseCode));
+                      }}
                     >
                       {isOriginalOnly && <option value={action.kind}>{actionKindLabel(action)}</option>}
                       {MAIN_KINDS.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
@@ -168,32 +242,20 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                     </label>
                   )}
                   {action.kind === "keyboard" && (
-                    <>
-                      <div className="button-field">
-                        <span>修饰键（可组合）</span>
-                        <div className="button-modifiers">
-                          {MODIFIERS.map(([bit, label]) => (
-                            <label key={bit} className="button-modifier-chip">
-                              <input
-                                type="checkbox"
-                                aria-label={`按键 ${code} 修饰键 ${label}`}
-                                checked={(action.modifiers & bit) !== 0}
-                                disabled={disabled}
-                                onChange={(event) => update(code, { ...action, modifiers: event.target.checked ? action.modifiers | bit : action.modifiers & ~bit })}
-                              />
-                              <span>{label}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                      <label className="button-field">
-                        <span>键盘键</span>
-                        <select aria-label={`按键 ${code} 键盘键码`} value={action.key} disabled={disabled} onChange={(event) => update(code, { ...action, key: Number(event.target.value) })}>
-                          {!KEY_OPTIONS.some(([value]) => value === action.key) && <option value={action.key}>HID 0x{action.key.toString(16).padStart(2, "0").toUpperCase()}</option>}
-                          {KEY_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                        </select>
-                      </label>
-                    </>
+                    <div className="button-field">
+                      <span>键盘组合</span>
+                      <button
+                        type="button"
+                        className="button-key-picker"
+                        aria-label={`编辑按键 ${code} 键盘组合`}
+                        disabled={disabled}
+                        onClick={() => openKeyEditor(code, action)}
+                      >
+                        <Keyboard size={13} />
+                        <b>{keyboardBindingLabel(action)}</b>
+                        <ChevronDown size={12} />
+                      </button>
+                    </div>
                   )}
                   {action.kind === "consumer" && (
                     <label className="button-field">
@@ -282,6 +344,76 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
           </div>
         </div>
       )}
+      <Modal
+        open={keyEditor !== null}
+        title="键码编辑"
+        size="sm"
+        onClose={closeKeyEditor}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={closeKeyEditor}>取消</Button>
+            <Button variant="primary" onClick={confirmKeyEditor}>确认</Button>
+          </>
+        )}
+      >
+        {keyEditor && (
+          <div className="key-editor-dialog">
+            <label className="key-capture-field">
+              <span>键码输入</span>
+              <input
+                ref={keyCaptureRef}
+                className="key-capture-input"
+                aria-label="键码编辑输入"
+                value={keyboardKeyLabel(keyEditor.draft.key)}
+                readOnly
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") return;
+                  const modifierBit = MODIFIER_KEY_BITS[event.code];
+                  if (modifierBit) {
+                    event.preventDefault();
+                    setKeyEditor((current) => current ? { ...current, draft: { ...current.draft, modifiers: current.draft.modifiers | modifierBit } } : current);
+                    return;
+                  }
+                  const usage = HID_USAGE_BY_CODE[event.code];
+                  if (usage === undefined) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const heldModifiers = eventModifierBits(event);
+                  setKeyEditor((current) => current ? { ...current, draft: { ...current.draft, key: usage, modifiers: current.draft.modifiers | heldModifiers } } : current);
+                }}
+              />
+              <small>点击输入框后直接按下键盘按键，修饰键会自动勾选；也可以手动选择。</small>
+            </label>
+            <div className="key-modifier-list" role="group" aria-label="键码编辑修饰键">
+              {MODIFIERS.map(([bit, label]) => (
+                <label key={bit} className="key-modifier-option">
+                  <input
+                    type="checkbox"
+                    aria-label={`按键 ${keyEditor.code} 修饰键 ${label}`}
+                    checked={(keyEditor.draft.modifiers & bit) !== 0}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setKeyEditor((current) => current ? { ...current, draft: { ...current.draft, modifiers: checked ? current.draft.modifiers | bit : current.draft.modifiers & ~bit } } : current);
+                    }}
+                  />
+                  <span>{label.toUpperCase()}</span>
+                </label>
+              ))}
+            </div>
+            <label className="key-code-fallback">
+              <span>键码选择</span>
+              <select
+                aria-label={`按键 ${keyEditor.code} 键盘键码`}
+                value={keyEditor.draft.key}
+                onChange={(event) => setKeyEditor((current) => current ? { ...current, draft: { ...current.draft, key: Number(event.target.value) } } : current)}
+              >
+                {!KEY_OPTIONS.some(([value]) => value === keyEditor.draft.key) && <option value={keyEditor.draft.key}>{keyboardKeyLabel(keyEditor.draft.key)}</option>}
+                {KEY_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
+      </Modal>
     </section>
   );
 }
