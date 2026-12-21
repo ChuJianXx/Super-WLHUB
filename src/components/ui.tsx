@@ -4,6 +4,7 @@ import {
   BrainCircuit,
   BriefcaseBusiness,
   Check,
+  CircleHelp,
   CircleDot,
   Code2,
   Gamepad2,
@@ -29,6 +30,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -349,12 +351,38 @@ export function ToggleTile({
   onChange: (checked: boolean) => void;
   icon?: ReactNode;
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpId = useId();
   return (
     <div className={`toggle-tile ${checked ? "is-on" : ""}`}>
       <div className="toggle-tile-copy">
         <div className="toggle-tile-title">
           {icon}
           <span>{title}</span>
+          <span
+            className={`toggle-help ${helpOpen ? "is-open" : ""}`}
+            onMouseEnter={() => setHelpOpen(true)}
+            onMouseLeave={() => setHelpOpen(false)}
+          >
+            <button
+              type="button"
+              className="toggle-help-trigger"
+              aria-label={`${title}功能说明`}
+              aria-describedby={helpOpen ? helpId : undefined}
+              onFocus={() => setHelpOpen(true)}
+              onBlur={() => setHelpOpen(false)}
+            >
+              <CircleHelp size={14} aria-hidden="true" />
+            </button>
+            <span
+              id={helpId}
+              role="tooltip"
+              className="toggle-help-bubble"
+              aria-hidden={!helpOpen}
+            >
+              {description}
+            </span>
+          </span>
         </div>
         <p>{description}</p>
       </div>

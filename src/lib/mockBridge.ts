@@ -727,7 +727,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.27.1-mock",
+    appVersion: "0.27.2-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1084,7 +1084,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.27.1-mock",
+      appVersion: "0.27.2-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],

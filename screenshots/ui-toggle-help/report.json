@@ -1,0 +1,170 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "仅使用内存 Browser Mock，不访问真实设备",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "六张性能开关卡按指定官方 HUB 顺序逐行排列",
+      "ok": true,
+      "detail": "[\"移动同步\",\"高速模式\",\"极速模式\",\"波纹控制\",\"直线修正\",\"按键组合\"]"
+    },
+    {
+      "name": "三列网格第一行依次为移动同步、高速模式、极速模式，第二行依次为波纹控制、直线修正、按键组合",
+      "ok": true,
+      "detail": "[{\"title\":\"移动同步\",\"x\":66,\"y\":493.359375},{\"title\":\"高速模式\",\"x\":621.65625,\"y\":493.359375},{\"title\":\"极速模式\",\"x\":1177.328125,\"y\":493.359375},{\"title\":\"波纹控制\",\"x\":66,\"y\":543.359375},{\"title\":\"直线修正\",\"x\":621.65625,\"y\":543.359375},{\"title\":\"按键组合\",\"x\":1177.328125,\"y\":543.359375}]"
+    },
+    {
+      "name": "每张卡保留原主图标、标题和独立开关：主图标在标题前，小问号在标题后",
+      "ok": true,
+      "detail": "[{\"title\":\"移动同步\",\"mainIcon\":{\"box\":{\"x\":76,\"y\":507.359375,\"width\":15,\"height\":15,\"right\":91,\"bottom\":522.359375},\"className\":null},\"titleBox\":{\"x\":96,\"y\":507.359375,\"width\":46,\"height\":15,\"right\":142,\"bottom\":522.359375},\"help\":{\"x\":147,\"y\":505.859375,\"width\":18,\"height\":18,\"right\":165,\"bottom\":523.859375},\"switchCount\":1,\"checked\":\"true\"},{\"title\":\"高速模式\",\"mainIcon\":{\"box\":{\"x\":631.65625,\"y\":507.359375,\"width\":15,\"height\":15,\"right\":646.65625,\"bottom\":522.359375},\"className\":\"lucide lucide-gauge\"},\"titleBox\":{\"x\":651.65625,\"y\":507.359375,\"width\":46,\"height\":15,\"right\":697.65625,\"bottom\":522.359375},\"help\":{\"x\":702.65625,\"y\":505.859375,\"width\":18,\"height\":18,\"right\":720.65625,\"bottom\":523.859375},\"switchCount\":1,\"checked\":\"true\"},{\"title\":\"极速模式\",\"mainIcon\":{\"box\":{\"x\":1187.328125,\"y\":507.359375,\"width\":15,\"height\":15,\"right\":1202.328125,\"bottom\":522.359375},\"className\":\"lucide lucide-zap\"},\"titleBox\":{\"x\":1207.328125,\"y\":507.359375,\"width\":46,\"height\":15,\"right\":1253.328125,\"bottom\":522.359375},\"help\":{\"x\":1258.328125,\"y\":505.859375,\"width\":18,\"height\":18,\"right\":1276.328125,\"bottom\":523.859375},\"switchCount\":1,\"checked\":\"true\"},{\"title\":\"波纹控制\",\"mainIcon\":{\"box\":{\"x\":76,\"y\":557.359375,\"width\":15,\"height\":15,\"right\":91,\"bottom\":572.359375},\"className\":\"lucide lucide-waves-horizontal lucide-waves\"},\"titleBox\":{\"x\":96,\"y\":557.359375,\"width\":46,\"height\":15,\"right\":142,\"bottom\":572.359375},\"help\":{\"x\":147,\"y\":555.859375,\"width\":18,\"height\":18,\"right\":165,\"bottom\":573.859375},\"switchCount\":1,\"checked\":\"false\"},{\"title\":\"直线修正\",\"mainIcon\":{\"box\":{\"x\":631.65625,\"y\":557.359375,\"width\":15,\"height\":15,\"right\":646.65625,\"bottom\":572.359375},\"className\":\"lucide lucide-target\"},\"titleBox\":{\"x\":651.65625,\"y\":557.359375,\"width\":46,\"height\":15,\"right\":697.65625,\"bottom\":572.359375},\"help\":{\"x\":702.65625,\"y\":555.859375,\"width\":18,\"height\":18,\"right\":720.65625,\"bottom\":573.859375},\"switchCount\":1,\"checked\":\"false\"},{\"title\":\"按键组合\",\"mainIcon\":{\"box\":{\"x\":1187.328125,\"y\":557.359375,\"width\":15,\"height\":15,\"right\":1202.328125,\"bottom\":572.359375},\"className\":\"lucide lucide-mouse-pointer-2\"},\"titleBox\":{\"x\":1207.328125,\"y\":557.359375,\"width\":46,\"height\":15,\"right\":1253.328125,\"bottom\":572.359375},\"help\":{\"x\":1258.328125,\"y\":555.859375,\"width\":18,\"height\":18,\"right\":1276.328125,\"bottom\":573.859375},\"switchCount\":1,\"checked\":\"true\"}]"
+    },
+    {
+      "name": "六个小问号都是独立、可聚焦的原生按钮，不是开关，不嵌套拨钮",
+      "ok": true,
+      "detail": "[{\"title\":\"移动同步\",\"help\":{\"box\":{\"x\":147,\"y\":505.859375,\"width\":18,\"height\":18,\"right\":165,\"bottom\":523.859375},\"role\":null,\"type\":\"button\",\"label\":\"移动同步功能说明\",\"describedBy\":null,\"tag\":\"BUTTON\",\"svg\":{\"box\":{\"x\":149,\"y\":507.859375,\"width\":14,\"height\":14,\"right\":163,\"bottom\":521.859375},\"className\":\"lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help\",\"ariaHidden\":\"true\"}},\"focusables\":2},{\"title\":\"高速模式\",\"help\":{\"box\":{\"x\":702.65625,\"y\":505.859375,\"width\":18,\"height\":18,\"right\":720.65625,\"bottom\":523.859375},\"role\":null,\"type\":\"button\",\"label\":\"高速模式功能说明\",\"describedBy\":null,\"tag\":\"BUTTON\",\"svg\":{\"box\":{\"x\":704.65625,\"y\":507.859375,\"width\":14,\"height\":14,\"right\":718.65625,\"bottom\":521.859375},\"className\":\"lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help\",\"ariaHidden\":\"true\"}},\"focusables\":2},{\"title\":\"极速模式\",\"help\":{\"box\":{\"x\":1258.328125,\"y\":505.859375,\"width\":18,\"height\":18,\"right\":1276.328125,\"bottom\":523.859375},\"role\":null,\"type\":\"button\",\"label\":\"极速模式功能说明\",\"describedBy\":null,\"tag\":\"BUTTON\",\"svg\":{\"box\":{\"x\":1260.328125,\"y\":507.859375,\"width\":14,\"height\":14,\"right\":1274.328125,\"bottom\":521.859375},\"className\":\"lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help\",\"ariaHidden\":\"true\"}},\"focusables\":2},{\"title\":\"波纹控制\",\"help\":{\"box\":{\"x\":147,\"y\":555.859375,\"width\":18,\"height\":18,\"right\":165,\"bottom\":573.859375},\"role\":null,\"type\":\"button\",\"label\":\"波纹控制功能说明\",\"describedBy\":null,\"tag\":\"BUTTON\",\"svg\":{\"box\":{\"x\":149,\"y\":557.859375,\"width\":14,\"height\":14,\"right\":163,\"bottom\":571.859375},\"className\":\"lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help\",\"ariaHidden\":\"true\"}},\"focusables\":2},{\"title\":\"直线修正\",\"help\":{\"box\":{\"x\":702.65625,\"y\":555.859375,\"width\":18,\"height\":18,\"right\":720.65625,\"bottom\":573.859375},\"role\":null,\"type\":\"button\",\"label\":\"直线修正功能说明\",\"describedBy\":null,\"tag\":\"BUTTON\",\"svg\":{\"box\":{\"x\":704.65625,\"y\":557.859375,\"width\":14,\"height\":14,\"right\":718.65625,\"bottom\":571.859375},\"className\":\"lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help\",\"ariaHidden\":\"true\"}},\"focusables\":2},{\"title\":\"按键组合\",\"help\":{\"box\":{\"x\":1258.328125,\"y\":555.859375,\"width\":18,\"height\":18,\"right\":1276.328125,\"bottom\":573.859375},\"role\":null,\"type\":\"button\",\"label\":\"按键组合功能说明\",\"describedBy\":null,\"tag\":\"BUTTON\",\"svg\":{\"box\":{\"x\":1260.328125,\"y\":557.859375,\"width\":14,\"height\":14,\"right\":1274.328125,\"bottom\":571.859375},\"className\":\"lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help\",\"ariaHidden\":\"true\"}},\"focusables\":2}]"
+    },
+    {
+      "name": "未悬停或聚焦时六个提示气泡视觉隐藏且不参与无障碍树，并预置淡入淡出、上移与缩放过渡",
+      "ok": true,
+      "detail": "[{\"hidden\":\"true\",\"opacity\":\"0\",\"visibility\":\"hidden\",\"transform\":\"matrix(0.98, 0, 0, 0.98, 0, 4)\",\"property\":\"opacity, transform, visibility\",\"duration\":\"0.16s, 0.16s, 0s\",\"delay\":\"0s, 0s, 0.16s\"},{\"hidden\":\"true\",\"opacity\":\"0\",\"visibility\":\"hidden\",\"transform\":\"matrix(0.98, 0, 0, 0.98, -150, 4)\",\"property\":\"opacity, transform, visibility\",\"duration\":\"0.16s, 0.16s, 0s\",\"delay\":\"0s, 0s, 0.16s\"},{\"hidden\":\"true\",\"opacity\":\"0\",\"visibility\":\"hidden\",\"transform\":\"matrix(0.98, 0, 0, 0.98, 0, 4)\",\"property\":\"opacity, transform, visibility\",\"duration\":\"0.16s, 0.16s, 0s\",\"delay\":\"0s, 0s, 0.16s\"},{\"hidden\":\"true\",\"opacity\":\"0\",\"visibility\":\"hidden\",\"transform\":\"matrix(0.98, 0, 0, 0.98, 0, 4)\",\"property\":\"opacity, transform, visibility\",\"duration\":\"0.16s, 0.16s, 0s\",\"delay\":\"0s, 0s, 0.16s\"},{\"hidden\":\"true\",\"opacity\":\"0\",\"visibility\":\"hidden\",\"transform\":\"matrix(0.98, 0, 0, 0.98, -97.8438, 4)\",\"property\":\"opacity, transform, visibility\",\"duration\":\"0.16s, 0.16s, 0s\",\"delay\":\"0s, 0s, 0.16s\"},{\"hidden\":\"true\",\"opacity\":\"0\",\"visibility\":\"hidden\",\"transform\":\"matrix(0.98, 0, 0, 0.98, 0, 4)\",\"property\":\"opacity, transform, visibility\",\"duration\":\"0.16s, 0.16s, 0s\",\"delay\":\"0s, 0s, 0.16s\"}]"
+    },
+    {
+      "name": "只把鼠标移到标题文字上不会弹出气泡",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "移动同步：仅悬停小问号时在其上方显示唯一气泡，文案与官方 HUB 一致且完整换行",
+      "ok": true,
+      "detail": "{\"expected\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"actual\":{\"id\":\"_r_0_\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":147,\"y\":456.0625,\"width\":244.171875,\"height\":41.796875,\"right\":391.171875,\"bottom\":497.859375},\"trigger\":{\"x\":147,\"y\":505.859375,\"right\":165,\"bottom\":523.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}}"
+    },
+    {
+      "name": "移动同步：移开后立即撤销 aria-describedby，气泡经0.16s淡出和回落退出视觉层",
+      "ok": true,
+      "detail": "{\"exiting\":{\"hidden\":\"true\",\"opacity\":0.684655,\"visibility\":\"visible\",\"transform\":\"matrix(0.993693, 0, 0, 0.993693, 0, 1.26138)\"},\"exited\":{\"opacity\":0,\"visibility\":\"hidden\"}}"
+    },
+    {
+      "name": "高速模式：仅悬停小问号时在其上方显示唯一气泡，文案与官方 HUB 一致且完整换行",
+      "ok": true,
+      "detail": "{\"expected\":\"高速模式有利于提高性能，但会增加功耗，可以和高回报率同时开启\",\"actual\":{\"id\":\"_r_1_\",\"text\":\"高速模式有利于提高性能，但会增加功耗，可以和高回报率同时开启\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":561.65625,\"y\":436.265625,\"width\":300,\"height\":61.59375,\"right\":861.65625,\"bottom\":497.859375},\"trigger\":{\"x\":702.65625,\"y\":505.859375,\"right\":720.65625,\"bottom\":523.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, -150, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}}"
+    },
+    {
+      "name": "高速模式：移开后立即撤销 aria-describedby，气泡经0.16s淡出和回落退出视觉层",
+      "ok": true,
+      "detail": "{\"exiting\":{\"hidden\":\"true\",\"opacity\":0.462156,\"visibility\":\"visible\",\"transform\":\"matrix(0.989243, 0, 0, 0.989243, -150, 2.15138)\"},\"exited\":{\"opacity\":0,\"visibility\":\"hidden\"}}"
+    },
+    {
+      "name": "极速模式：仅悬停小问号时在其上方显示唯一气泡，文案与官方 HUB 一致且完整换行",
+      "ok": true,
+      "detail": "{\"expected\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"actual\":{\"id\":\"_r_2_\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":976.328125,\"y\":436.265625,\"width\":300,\"height\":61.59375,\"right\":1276.328125,\"bottom\":497.859375},\"trigger\":{\"x\":1258.328125,\"y\":505.859375,\"right\":1276.328125,\"bottom\":523.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}}"
+    },
+    {
+      "name": "极速模式：移开后立即撤销 aria-describedby，气泡经0.16s淡出和回落退出视觉层",
+      "ok": true,
+      "detail": "{\"exiting\":{\"hidden\":\"true\",\"opacity\":0.684969,\"visibility\":\"visible\",\"transform\":\"matrix(0.993699, 0, 0, 0.993699, 0, 1.26012)\"},\"exited\":{\"opacity\":0,\"visibility\":\"hidden\"}}"
+    },
+    {
+      "name": "波纹控制：仅悬停小问号时在其上方显示唯一气泡，文案与官方 HUB 一致且完整换行",
+      "ok": true,
+      "detail": "{\"expected\":\"消除鼠标高速移动时指针的波纹抖动\",\"actual\":{\"id\":\"_r_3_\",\"text\":\"消除鼠标高速移动时指针的波纹抖动\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":147,\"y\":506.0625,\"width\":219.921875,\"height\":41.796875,\"right\":366.921875,\"bottom\":547.859375},\"trigger\":{\"x\":147,\"y\":555.859375,\"right\":165,\"bottom\":573.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}}"
+    },
+    {
+      "name": "波纹控制：移开后立即撤销 aria-describedby，气泡经0.16s淡出和回落退出视觉层",
+      "ok": true,
+      "detail": "{\"exiting\":{\"hidden\":\"true\",\"opacity\":0.462417,\"visibility\":\"visible\",\"transform\":\"matrix(0.989248, 0, 0, 0.989248, 0, 2.15033)\"},\"exited\":{\"opacity\":0,\"visibility\":\"hidden\"}}"
+    },
+    {
+      "name": "直线修正：仅悬停小问号时在其上方显示唯一气泡，文案与官方 HUB 一致且完整换行",
+      "ok": true,
+      "detail": "{\"expected\":\"修正鼠标移动时指针的偏移抖动\",\"actual\":{\"id\":\"_r_4_\",\"text\":\"修正鼠标移动时指针的偏移抖动\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":613.8125,\"y\":506.0625,\"width\":195.6875,\"height\":41.796875,\"right\":809.5,\"bottom\":547.859375},\"trigger\":{\"x\":702.65625,\"y\":555.859375,\"right\":720.65625,\"bottom\":573.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, -97.8438, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}}"
+    },
+    {
+      "name": "直线修正：移开后立即撤销 aria-describedby，气泡经0.16s淡出和回落退出视觉层",
+      "ok": true,
+      "detail": "{\"exiting\":{\"hidden\":\"true\",\"opacity\":0.685284,\"visibility\":\"visible\",\"transform\":\"matrix(0.993706, 0, 0, 0.993706, -97.8438, 1.25886)\"},\"exited\":{\"opacity\":0,\"visibility\":\"hidden\"}}"
+    },
+    {
+      "name": "按键组合：仅悬停小问号时在其上方显示唯一气泡，文案与官方 HUB 一致且完整换行",
+      "ok": true,
+      "detail": "{\"expected\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"actual\":{\"id\":\"_r_5_\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":976.328125,\"y\":486.265625,\"width\":300,\"height\":61.59375,\"right\":1276.328125,\"bottom\":547.859375},\"trigger\":{\"x\":1258.328125,\"y\":555.859375,\"right\":1276.328125,\"bottom\":573.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}}"
+    },
+    {
+      "name": "按键组合：移开后立即撤销 aria-describedby，气泡经0.16s淡出和回落退出视觉层",
+      "ok": true,
+      "detail": "{\"exiting\":{\"hidden\":\"true\",\"opacity\":0.462678,\"visibility\":\"visible\",\"transform\":\"matrix(0.989254, 0, 0, 0.989254, 0, 2.14929)\"},\"exited\":{\"opacity\":0,\"visibility\":\"hidden\"}}"
+    },
+    {
+      "name": "气泡进入时同样渐进：0.16s过渡中透明度与位移/缩放处于中间帧，而非瞬间切换",
+      "ok": true,
+      "detail": "{\"id\":\"_r_0_\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":148.12753295898438,\"y\":458.10260009765625,\"width\":241.91680908203125,\"height\":41.410858154296875,\"right\":390.0443420410156,\"bottom\":499.5134582519531},\"trigger\":{\"x\":147,\"y\":505.859375,\"right\":165,\"bottom\":523.859375},\"style\":{\"opacity\":\"0.538224\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(0.990764, 0, 0, 0.990764, 0, 1.8471)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}"
+    },
+    {
+      "name": "六个问号的悬停没有切换任何开关或写入设备配置",
+      "ok": true,
+      "detail": "{\"before\":{\"motionSync\":true,\"hyperMode\":true,\"trackingMode\":true,\"rippleControl\":false,\"angleSnap\":false,\"buttonCombine\":true},\"after\":{\"motionSync\":true,\"hyperMode\":true,\"trackingMode\":true,\"rippleControl\":false,\"angleSnap\":false,\"buttonCombine\":true}}"
+    },
+    {
+      "name": "键盘聚焦小问号也显示同一气泡并正确关联 aria-describedby",
+      "ok": true,
+      "detail": "{\"id\":\"_r_2_\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":976.328125,\"y\":436.265625,\"width\":300,\"height\":61.59375,\"right\":1276.328125,\"bottom\":497.859375},\"trigger\":{\"x\":1258.328125,\"y\":505.859375,\"right\":1276.328125,\"bottom\":523.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}"
+    },
+    {
+      "name": "失去焦点后气泡淡出消失，键盘焦点未改变任何开关",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "点击小问号本身可保持聚焦查看较长说明，但不会触发相邻开关",
+      "ok": true,
+      "detail": "{\"id\":\"_r_5_\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":976.328125,\"y\":486.265625,\"width\":300,\"height\":61.59375,\"right\":1276.328125,\"bottom\":547.859375},\"trigger\":{\"x\":1258.328125,\"y\":555.859375,\"right\":1276.328125,\"bottom\":573.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(86, 106, 99)\",\"background\":\"rgb(255, 255, 255)\",\"borderColor\":\"color(srgb 0.610196 0.654902 0.637882)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}"
+    },
+    {
+      "name": "深色主题提示气泡使用深色表面、清晰边框和文本，内容保持完整",
+      "ok": true,
+      "detail": "{\"id\":\"_r_2_\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"role\":\"tooltip\",\"tag\":\"SPAN\",\"ariaHidden\":\"false\",\"rect\":{\"x\":976.328125,\"y\":436.265625,\"width\":300,\"height\":61.59375,\"right\":1276.328125,\"bottom\":497.859375},\"trigger\":{\"x\":1258.328125,\"y\":505.859375,\"right\":1276.328125,\"bottom\":523.859375},\"style\":{\"opacity\":\"1\",\"visibility\":\"visible\",\"position\":\"absolute\",\"whiteSpace\":\"normal\",\"overflowWrap\":\"anywhere\",\"fontSize\":\"12px\",\"lineHeight\":\"19.8px\",\"fontWeight\":\"500\",\"color\":\"rgb(164, 189, 181)\",\"background\":\"rgb(15, 32, 28)\",\"borderColor\":\"color(srgb 0.392392 0.475608 0.454745)\",\"textAlign\":\"left\",\"pointerEvents\":\"none\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"transitionProperty\":\"opacity, transform, visibility\",\"transitionDuration\":\"0.16s, 0.16s, 0s\",\"transitionDelay\":\"0s, 0s, 0s\"},\"overflow\":{\"horizontal\":false,\"vertical\":false},\"counts\":{\"tooltips\":6,\"open\":1,\"wrappersOpen\":1}}"
+    },
+    {
+      "name": "系统要求减少动态效果时，气泡过渡压缩到近乎即时但仍可读取",
+      "ok": true,
+      "detail": "{\"duration\":\"1e-05s\",\"opacity\":\"1\",\"visibility\":\"visible\"}"
+    },
+    {
+      "name": "1428px：六卡顺序、问号位置、主图标/开关保留，长提示气泡不越界不截断",
+      "ok": true,
+      "detail": "{\"rowOk\":true,\"orderOk\":true,\"tiles\":[{\"title\":\"移动同步\",\"x\":66,\"y\":493,\"width\":427,\"help\":147},{\"title\":\"高速模式\",\"x\":500,\"y\":493,\"width\":427,\"help\":581},{\"title\":\"极速模式\",\"x\":935,\"y\":493,\"width\":427,\"help\":1016},{\"title\":\"波纹控制\",\"x\":66,\"y\":543,\"width\":427,\"help\":147},{\"title\":\"直线修正\",\"x\":500,\"y\":543,\"width\":427,\"help\":581},{\"title\":\"按键组合\",\"x\":935,\"y\":543,\"width\":427,\"help\":1016}],\"results\":[{\"title\":\"移动同步\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"rect\":{\"x\":147,\"y\":456.0625,\"width\":244.171875,\"height\":41.796875,\"right\":391.171875,\"bottom\":497.859375},\"trigger\":{\"x\":147,\"y\":505.859375,\"right\":165,\"bottom\":523.859375},\"overflow\":false,\"fits\":true},{\"title\":\"极速模式\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"rect\":{\"x\":733.65625,\"y\":436.265625,\"width\":300,\"height\":61.59375,\"right\":1033.65625,\"bottom\":497.859375},\"trigger\":{\"x\":1015.65625,\"y\":505.859375,\"right\":1033.65625,\"bottom\":523.859375},\"overflow\":false,\"fits\":true},{\"title\":\"按键组合\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"rect\":{\"x\":733.65625,\"y\":486.265625,\"width\":300,\"height\":61.59375,\"right\":1033.65625,\"bottom\":547.859375},\"trigger\":{\"x\":1015.65625,\"y\":555.859375,\"right\":1033.65625,\"bottom\":573.859375},\"overflow\":false,\"fits\":true}]}"
+    },
+    {
+      "name": "1280px：六卡顺序、问号位置、主图标/开关保留，长提示气泡不越界不截断",
+      "ok": true,
+      "detail": "{\"rowOk\":true,\"orderOk\":true,\"tiles\":[{\"title\":\"移动同步\",\"x\":59,\"y\":719,\"width\":383,\"help\":140},{\"title\":\"高速模式\",\"x\":449,\"y\":719,\"width\":383,\"help\":530},{\"title\":\"极速模式\",\"x\":838,\"y\":719,\"width\":383,\"help\":919},{\"title\":\"波纹控制\",\"x\":59,\"y\":769,\"width\":383,\"help\":140},{\"title\":\"直线修正\",\"x\":449,\"y\":769,\"width\":383,\"help\":530},{\"title\":\"按键组合\",\"x\":838,\"y\":769,\"width\":383,\"help\":919}],\"results\":[{\"title\":\"移动同步\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"rect\":{\"x\":140,\"y\":681.4375,\"width\":244.171875,\"height\":41.796875,\"right\":384.171875,\"bottom\":723.234375},\"trigger\":{\"x\":140,\"y\":731.234375,\"right\":158,\"bottom\":749.234375},\"overflow\":false,\"fits\":true},{\"title\":\"极速模式\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"rect\":{\"x\":637.328125,\"y\":661.640625,\"width\":300,\"height\":61.59375,\"right\":937.328125,\"bottom\":723.234375},\"trigger\":{\"x\":919.328125,\"y\":731.234375,\"right\":937.328125,\"bottom\":749.234375},\"overflow\":false,\"fits\":true},{\"title\":\"按键组合\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"rect\":{\"x\":637.328125,\"y\":711.640625,\"width\":300,\"height\":61.59375,\"right\":937.328125,\"bottom\":773.234375},\"trigger\":{\"x\":919.328125,\"y\":781.234375,\"right\":937.328125,\"bottom\":799.234375},\"overflow\":false,\"fits\":true}]}"
+    },
+    {
+      "name": "1120px：六卡顺序、问号位置、主图标/开关保留，长提示气泡不越界不截断",
+      "ok": true,
+      "detail": "{\"rowOk\":true,\"orderOk\":true,\"tiles\":[{\"title\":\"移动同步\",\"x\":53,\"y\":717,\"width\":333,\"help\":134},{\"title\":\"高速模式\",\"x\":393,\"y\":717,\"width\":333,\"help\":474},{\"title\":\"极速模式\",\"x\":734,\"y\":717,\"width\":333,\"help\":815},{\"title\":\"波纹控制\",\"x\":53,\"y\":767,\"width\":333,\"help\":134},{\"title\":\"直线修正\",\"x\":393,\"y\":767,\"width\":333,\"help\":474},{\"title\":\"按键组合\",\"x\":734,\"y\":767,\"width\":333,\"help\":815}],\"results\":[{\"title\":\"移动同步\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"rect\":{\"x\":134,\"y\":679.4375,\"width\":244.171875,\"height\":41.796875,\"right\":378.171875,\"bottom\":721.234375},\"trigger\":{\"x\":134,\"y\":729.234375,\"right\":152,\"bottom\":747.234375},\"overflow\":false,\"fits\":true},{\"title\":\"极速模式\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"rect\":{\"x\":532.65625,\"y\":659.640625,\"width\":300,\"height\":61.59375,\"right\":832.65625,\"bottom\":721.234375},\"trigger\":{\"x\":814.65625,\"y\":729.234375,\"right\":832.65625,\"bottom\":747.234375},\"overflow\":false,\"fits\":true},{\"title\":\"按键组合\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"rect\":{\"x\":532.65625,\"y\":709.640625,\"width\":300,\"height\":61.59375,\"right\":832.65625,\"bottom\":771.234375},\"trigger\":{\"x\":814.65625,\"y\":779.234375,\"right\":832.65625,\"bottom\":797.234375},\"overflow\":false,\"fits\":true}]}"
+    },
+    {
+      "name": "980px：六卡顺序、问号位置、主图标/开关保留，长提示气泡不越界不截断",
+      "ok": true,
+      "detail": "{\"rowOk\":true,\"orderOk\":true,\"tiles\":[{\"title\":\"移动同步\",\"x\":53,\"y\":717,\"width\":287,\"help\":134},{\"title\":\"高速模式\",\"x\":347,\"y\":717,\"width\":287,\"help\":428},{\"title\":\"极速模式\",\"x\":640,\"y\":717,\"width\":287,\"help\":721},{\"title\":\"波纹控制\",\"x\":53,\"y\":767,\"width\":287,\"help\":134},{\"title\":\"直线修正\",\"x\":347,\"y\":767,\"width\":287,\"help\":428},{\"title\":\"按键组合\",\"x\":640,\"y\":767,\"width\":287,\"help\":721}],\"results\":[{\"title\":\"移动同步\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"rect\":{\"x\":134,\"y\":679.4375,\"width\":244.171875,\"height\":41.796875,\"right\":378.171875,\"bottom\":721.234375},\"trigger\":{\"x\":134,\"y\":729.234375,\"right\":152,\"bottom\":747.234375},\"overflow\":false,\"fits\":true},{\"title\":\"极速模式\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"rect\":{\"x\":439.328125,\"y\":659.640625,\"width\":300,\"height\":61.59375,\"right\":739.328125,\"bottom\":721.234375},\"trigger\":{\"x\":721.328125,\"y\":729.234375,\"right\":739.328125,\"bottom\":747.234375},\"overflow\":false,\"fits\":true},{\"title\":\"按键组合\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"rect\":{\"x\":439.328125,\"y\":709.640625,\"width\":300,\"height\":61.59375,\"right\":739.328125,\"bottom\":771.234375},\"trigger\":{\"x\":721.328125,\"y\":779.234375,\"right\":739.328125,\"bottom\":797.234375},\"overflow\":false,\"fits\":true}]}"
+    },
+    {
+      "name": "760px：六卡顺序、问号位置、主图标/开关保留，长提示气泡不越界不截断",
+      "ok": true,
+      "detail": "{\"rowOk\":true,\"orderOk\":true,\"tiles\":[{\"title\":\"移动同步\",\"x\":53,\"y\":717,\"width\":324,\"help\":134},{\"title\":\"高速模式\",\"x\":384,\"y\":717,\"width\":324,\"help\":465},{\"title\":\"极速模式\",\"x\":53,\"y\":767,\"width\":324,\"help\":134},{\"title\":\"波纹控制\",\"x\":384,\"y\":767,\"width\":324,\"help\":465},{\"title\":\"直线修正\",\"x\":53,\"y\":817,\"width\":324,\"help\":134},{\"title\":\"按键组合\",\"x\":384,\"y\":817,\"width\":324,\"help\":465}],\"results\":[{\"title\":\"移动同步\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"rect\":{\"x\":134,\"y\":679.4375,\"width\":244.171875,\"height\":41.796875,\"right\":378.171875,\"bottom\":721.234375},\"trigger\":{\"x\":134,\"y\":729.234375,\"right\":152,\"bottom\":747.234375},\"overflow\":false,\"fits\":true},{\"title\":\"极速模式\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"rect\":{\"x\":134,\"y\":709.640625,\"width\":300,\"height\":61.59375,\"right\":434,\"bottom\":771.234375},\"trigger\":{\"x\":134,\"y\":779.234375,\"right\":152,\"bottom\":797.234375},\"overflow\":false,\"fits\":true},{\"title\":\"按键组合\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"rect\":{\"x\":182.5,\"y\":759.640625,\"width\":300,\"height\":61.59375,\"right\":482.5,\"bottom\":821.234375},\"trigger\":{\"x\":464.5,\"y\":829.234375,\"right\":482.5,\"bottom\":847.234375},\"overflow\":false,\"fits\":true}]}"
+    },
+    {
+      "name": "640px：六卡顺序、问号位置、主图标/开关保留，长提示气泡不越界不截断",
+      "ok": true,
+      "detail": "{\"rowOk\":true,\"orderOk\":true,\"tiles\":[{\"title\":\"移动同步\",\"x\":53,\"y\":717,\"width\":264,\"help\":134},{\"title\":\"高速模式\",\"x\":324,\"y\":717,\"width\":264,\"help\":405},{\"title\":\"极速模式\",\"x\":53,\"y\":767,\"width\":264,\"help\":134},{\"title\":\"波纹控制\",\"x\":324,\"y\":767,\"width\":264,\"help\":405},{\"title\":\"直线修正\",\"x\":53,\"y\":817,\"width\":264,\"help\":134},{\"title\":\"按键组合\",\"x\":324,\"y\":817,\"width\":264,\"help\":405}],\"results\":[{\"title\":\"移动同步\",\"text\":\"使指针和鼠标移动更加同步，轨迹更准确\",\"rect\":{\"x\":134,\"y\":679.4375,\"width\":244.171875,\"height\":41.796875,\"right\":378.171875,\"bottom\":721.234375},\"trigger\":{\"x\":134,\"y\":729.234375,\"right\":152,\"bottom\":747.234375},\"overflow\":false,\"fits\":true},{\"title\":\"极速模式\",\"text\":\"20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式\",\"rect\":{\"x\":134,\"y\":709.640625,\"width\":300,\"height\":61.59375,\"right\":434,\"bottom\":771.234375},\"trigger\":{\"x\":134,\"y\":779.234375,\"right\":152,\"bottom\":797.234375},\"overflow\":false,\"fits\":true},{\"title\":\"按键组合\",\"text\":\"通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能\",\"rect\":{\"x\":122.5,\"y\":759.640625,\"width\":300,\"height\":61.59375,\"right\":422.5,\"bottom\":821.234375},\"trigger\":{\"x\":404.5,\"y\":829.234375,\"right\":422.5,\"bottom\":847.234375},\"overflow\":false,\"fits\":true}]}"
+    }
+  ],
+  "errors": [],
+  "passed": 32,
+  "total": 32,
+  "ok": true
+}

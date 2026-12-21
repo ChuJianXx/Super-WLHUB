@@ -1,7 +1,7 @@
 {
   "name": "huan-hub-local",
   "private": true,
-  "version": "0.27.1",
+  "version": "0.27.2",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "Wanling local configuration hub with multi-device, per-application per-device target scenes and software profiles",

@@ -930,46 +930,46 @@ export function ProfilesPage({
 
             <div className="toggle-grid">
               <ToggleTile
-                title="直线修正"
-                description="辅助修正手部抖动带来的斜向偏移"
-                checked={working.angleSnap}
-                  onChange={(checked) => patch({ angleSnap: checked }, 0)}
-                icon={<Target size={15} />}
-              />
-              <ToggleTile
                 title="移动同步"
-                description="稳定传感器回报节奏，减少帧间抖动"
+                description="使指针和鼠标移动更加同步，轨迹更准确"
                 checked={working.motionSync}
                   onChange={(checked) => patch({ motionSync: checked }, 0)}
                 icon={<MotionSyncIcon size={15} />}
               />
               <ToggleTile
-                title="按键组合"
-                description="允许使用组合键触发扩展功能"
-                checked={working.buttonCombine}
-                  onChange={(checked) => patch({ buttonCombine: checked }, 0)}
-                icon={<MousePointer2 size={15} />}
-              />
-              <ToggleTile
                 title="高速模式"
-                description="启用 8K 高速传输通道"
+                description="高速模式有利于提高性能，但会增加功耗，可以和高回报率同时开启"
                 checked={working.hyperMode}
                   onChange={(checked) => patch({ hyperMode: checked }, 0)}
                 icon={<Gauge size={15} />}
               />
               <ToggleTile
+                title="极速模式"
+                description="20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式"
+                checked={working.trackingMode}
+                  onChange={(checked) => patch({ trackingMode: checked }, 0)}
+                icon={<Zap size={15} />}
+              />
+              <ToggleTile
                 title="波纹控制"
-                description="降低高速移动时可能出现的轨迹抖动"
+                description="消除鼠标高速移动时指针的波纹抖动"
                 checked={working.rippleControl}
                   onChange={(checked) => patch({ rippleControl: checked }, 0)}
                 icon={<Waves size={15} />}
               />
               <ToggleTile
-                title="极速模式"
-                description="降低动态延迟，适合高刷新率竞技场景"
-                checked={working.trackingMode}
-                  onChange={(checked) => patch({ trackingMode: checked }, 0)}
-                icon={<Zap size={15} />}
+                title="直线修正"
+                description="修正鼠标移动时指针的偏移抖动"
+                checked={working.angleSnap}
+                  onChange={(checked) => patch({ angleSnap: checked }, 0)}
+                icon={<Target size={15} />}
+              />
+              <ToggleTile
+                title="按键组合"
+                description="通过同时按压鼠标组合按键修改鼠标设置，关闭后，无法使用组合键的配对和1K/8K接收器切换功能"
+                checked={working.buttonCombine}
+                  onChange={(checked) => patch({ buttonCombine: checked }, 0)}
+                icon={<MousePointer2 size={15} />}
               />
             </div>
           </section>

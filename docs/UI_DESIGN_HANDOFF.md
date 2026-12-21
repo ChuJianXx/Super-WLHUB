@@ -173,6 +173,7 @@ v0.23.4 在真机写入图片时出现错误，随后接收器约一分钟掉线
 
 - 文件：`pages/ProfilesPage.tsx`、`components/ButtonMapper.tsx`、`MacroEditor.tsx`、`ProfileMetaDialog.tsx`、`styles/user-profiles.css`。
 - 结构：顶部三档配置 tab/rail；当前配置标题、重命名、颜色/图标自定义；DPI 六阶段与 XY 独立、回报率、LOD、消抖、休眠、角度、传感器开关、滚轮灯效等分区；按键映射器提供五键延伸控件；宏编辑器支持按键步骤、修饰键、多槽。
+- 传感器开关：`.toggle-grid` 三列顺序固定为第一行“移动同步 / 高速模式 / 极速模式”，第二行“波纹控制 / 直线修正 / 按键组合”；≤760px 为两列。`ToggleTile` 在标题后渲染 `.toggle-help-trigger` 小问号（14px CircleHelp，独立原生按钮、可聚焦、位于开关之外）；仅悬停/聚焦问号时通过 `.toggle-help.is-open` 显示其上方 `role="tooltip"` 的 `.toggle-help-bubble`，文案取 `ToggleTile.description` 的官方 HUB 说明。显隐过渡为0.16s：透明度、4px上移与0.98→1缩放，退出时延迟隐藏；减少动态效果下近乎即时。左右列自动向内对齐避免越界，提示不写设备，标题本身悬停不触发。
 - 状态：初始读取、自动保存/保存中/已保存、回读、失败回滚、复位确认、未连接引导；各配置有专属主题色。
 - 测试覆盖初始、编辑、保存、复位、按键映射、宏录制、修饰键、宏槽，以及“鹰/星粉/樱粉”等演示设备外观；视觉改动不应破坏控件 label 和自动保存反馈。
 

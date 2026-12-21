@@ -3425,6 +3425,104 @@ input[type="range"]:disabled {
   opacity: 0.85;
 }
 
+.toggle-help {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.toggle-tile-title .toggle-help-trigger {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: help;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.toggle-tile-title .toggle-help-trigger:hover,
+.toggle-tile-title .toggle-help-trigger:focus-visible {
+  background: var(--mint-soft);
+  color: var(--mint-ink);
+}
+
+.toggle-tile-title .toggle-help-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--mint) 62%, transparent);
+  outline-offset: 1px;
+}
+
+.toggle-tile-title .toggle-help-trigger svg {
+  display: block;
+  color: inherit;
+  opacity: 1;
+}
+
+.toggle-help-bubble {
+  --toggle-help-x: -50%;
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--text) 34%, var(--line));
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--text) 14%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.65;
+  letter-spacing: 0.01em;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transform: translate(var(--toggle-help-x), 4px) scale(0.98);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
+}
+
+.toggle-help.is-open .toggle-help-bubble {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(var(--toggle-help-x), 0) scale(1);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0s;
+}
+
+.toggle-tile:nth-child(3n + 1) .toggle-help-bubble {
+  --toggle-help-x: 0%;
+  left: 0;
+}
+
+.toggle-tile:nth-child(3n) .toggle-help-bubble {
+  --toggle-help-x: 0%;
+  left: auto;
+  right: 0;
+}
+
+@media (max-width: 760px) {
+  .toggle-tile:nth-child(odd) .toggle-help-bubble {
+    --toggle-help-x: 0%;
+    left: 0;
+    right: auto;
+  }
+
+  .toggle-tile:nth-child(even) .toggle-help-bubble {
+    --toggle-help-x: 0%;
+    left: auto;
+    right: 0;
+  }
+}
+
 .toggle-tile p {
   display: -webkit-box;
   overflow: hidden;
