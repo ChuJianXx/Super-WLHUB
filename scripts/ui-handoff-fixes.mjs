@@ -105,8 +105,8 @@ const paused = await waitFor(async () => (await master.getAttribute("aria-checke
 const badgesPaused = await page.locator(".v2-runtime-badge").allInnerTexts();
 const heroTextPaused = await page.locator(".v2-auto-status").innerText();
 check("关闭自动切换后所有空闲设备卡同步显示已暂停，不再显示守护中", paused && badgesPaused.length > 0 && badgesPaused.every((text) => !text.includes("守护中")) && badgesPaused.every((text) => text.includes("自动切换已暂停")), JSON.stringify(badgesPaused));
-const pausedDetail = await page.locator(".ua-status-message").evaluate((element) => ({ text: element.textContent, visible: element.classList.contains("is-visible") }));
-check("暂停时只显示已暂停短标题，不再闪现“仍可手动切换”的临时补充说明", (await page.locator(".ua-auto-pill").innerText()).includes("已暂停") && heroTextPaused.includes("自动切换已暂停") && !heroTextPaused.includes("仍可手动切换") && pausedDetail.text === "" && !pausedDetail.visible, JSON.stringify({ heroTextPaused, pausedDetail }));
+const pausedDetailCount = await page.locator(".ua-status-message, .v2-runtime-message").count();
+check("暂停时只显示已暂停短标题，不再渲染“仍可手动切换”或任何补充说明槽位", (await page.locator(".ua-auto-pill").innerText()).includes("已暂停") && heroTextPaused.includes("自动切换已暂停") && !heroTextPaused.includes("仍可手动切换") && pausedDetailCount === 0, JSON.stringify({ heroTextPaused, pausedDetailCount }));
 await shot("auto-paused");
 await master.click();
 await waitFor(async () => (await master.getAttribute("aria-checked")) === "true" && (await page.locator(".v2-runtime-badge").allInnerTexts()).every((text) => text.includes("守护中")), 25, 100);

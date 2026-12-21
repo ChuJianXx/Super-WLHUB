@@ -29,6 +29,7 @@ import { RuleDialog } from "../components/RuleDialog";
 import {
   Button,
   ConfirmDialog,
+  PageHeader,
   Switch,
   useToast,
 } from "../components/ui";
@@ -37,6 +38,7 @@ import type {
   DeviceInfo,
   LiveState,
   LocalProfile,
+  PageKey,
   SceneRule,
   TargetSpec,
 } from "../types";
@@ -136,6 +138,7 @@ export function AutoPage({
   onLive,
   onScenesChange,
   onRefreshAll,
+  onNavigate,
 }: {
   live: LiveState;
   scenes: SceneRule[];
@@ -143,6 +146,7 @@ export function AutoPage({
   onLive: (live: LiveState) => void;
   onScenesChange: (scenes: SceneRule[]) => void;
   onRefreshAll: () => Promise<void>;
+  onNavigate: (page: PageKey) => void;
 }) {
   const { notify } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -173,11 +177,6 @@ export function AutoPage({
   const selectedRuntime = live.runtime.devices.find((view) => view.deviceId === selectedDevice?.id);
   const runtimeState = selectedRuntime?.state ?? live.runtime.state;
   const pausedAtRest = !live.settings.autoSwitchEnabled && (runtimeState === "observing" || runtimeState === "idle");
-  const runtimeMessage = selectedRuntime?.message ?? live.runtime.message;
-  // Routine transitions are already explained by the short state title. Only
-  // surface a detail line for something the user may need to act on; this
-  // keeps normal foreground changes from flashing long, ever-changing prose.
-  const showRuntimeMessage = Boolean(selectedDevice?.sleeping || ["error", "offline", "no_device"].includes(runtimeState));
   const presentation = statePresentation(pausedAtRest ? "disabled" : runtimeState);
   const RuntimeIcon = presentation.Icon;
   const selectedLocals = localProfiles.filter((profile) => profile.deviceId === selectedDevice?.id);
@@ -225,6 +224,10 @@ export function AutoPage({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [quickOpen]);
+
+  useEffect(() => {
+    if (onlineCount === 0) setQuickOpen(false);
+  }, [onlineCount]);
 
   const changeQuickDock = (next: QuickDock) => {
     setQuickDock(next);
@@ -384,6 +387,26 @@ export function AutoPage({
     }
   };
 
+  // Auto-switch only applies to a linked mouse. A persisted "enabled"
+  // preference may briefly outlive the transport; it must not make this page
+  // look active or expose restore/retry diagnostics while nothing is online.
+  if (onlineCount === 0) {
+    return (
+      <div className="page page-profiles auto-disconnected-page">
+        <PageHeader title="自动切换" subtitle="" />
+        <section className="profiles-empty auto-disconnected-empty panel">
+          <span className="profiles-empty-icon" aria-hidden="true"><Radar size={30} /></span>
+          <h2>连接设备后即可使用自动切换</h2>
+          <div>
+            <Button variant="primary" icon={<ArrowRight size={16} />} onClick={() => onNavigate("device")}>
+              前往我的设备
+            </Button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className={`page v2-auto-page user-auto${quickOpen ? ` has-quick-panel ua-dock-${dockSide}` : ""}`}>
       <header className="ua-page-head" ref={pageHeaderRef}>
@@ -422,7 +445,6 @@ export function AutoPage({
             <span className={`v2-status-icon tone-${presentation.tone}`}><RuntimeIcon size={19} /></span>
             <div className="ua-status-copy">
               <h2 key={`${pausedAtRest ? "paused" : runtimeState}:${presentation.title}`} className="ua-state-swap">{presentation.title}</h2>
-              <p className={`ua-status-message ${showRuntimeMessage ? "is-visible" : ""}`} title={showRuntimeMessage ? runtimeMessage : undefined} aria-hidden={!showRuntimeMessage}>{showRuntimeMessage ? runtimeMessage : ""}</p>
             </div>
             <div className="v2-auto-stats" aria-label="自动切换概况">
               <div><small>启用场景</small><b>{enabledSceneCount}<span> / {scenes.length}</span></b></div>
@@ -498,7 +520,6 @@ export function AutoPage({
               const rawState = view?.state ?? "idle";
               const state = deviceStatePresentation(rawState, live.settings.autoSwitchEnabled);
               const StateIcon = state.Icon;
-              const showDeviceMessage = Boolean(view && (device.sleeping || ["error", "offline", "no_device"].includes(rawState)));
               const lastSource = view?.lastSwitch?.source === "auto"
                 ? "自动"
                 : view?.lastSwitch?.source === "restore" ? "恢复" : "手动";
@@ -515,7 +536,6 @@ export function AutoPage({
                     </div>
                     <span key={`${rawState}:${state.title}:${live.settings.autoSwitchEnabled}`} className={`v2-runtime-badge tone-${state.tone} ua-state-swap`}><StateIcon size={12} /> {state.title}</span>
                   </header>
-                  <p className={`v2-runtime-message ${showDeviceMessage ? "is-visible" : ""}`} title={showDeviceMessage ? view?.message : undefined} aria-hidden={!showDeviceMessage}>{showDeviceMessage ? view?.message : ""}</p>
                   <div className="v2-runtime-meta">
                     <div>
                       <small>目标</small>

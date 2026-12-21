@@ -1,0 +1,105 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "仅使用内存 Browser Mock，不访问真实设备或设置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "有在线设备时仍展示原自动切换页、运行卡与总开关",
+      "ok": true,
+      "detail": "{\"cards\":3,\"empty\":0,\"pill\":\"已开启\",\"master\":\"true\"}"
+    },
+    {
+      "name": "断连夹具确实模拟了零在线设备、空设备快照和底层重试错误",
+      "ok": true,
+      "detail": "{\"connected\":false,\"devices\":[false,false,false],\"runtimeMessage\":\"幻 HUAN 8K 恢复原选择配置失败，2192 ms 后重试\",\"enabled\":true}"
+    },
+    {
+      "name": "没有设备连接时自动切换页只保留标题、空状态图标、引导句和前往设备按钮",
+      "ok": true,
+      "detail": "{\"pageTitle\":\"自动切换\",\"heading\":\"连接设备后即可使用自动切换\",\"buttonText\":\"前往我的设备\",\"lines\":[\"自动切换\",\"连接设备后即可使用自动切换\",\"前往我的设备\"]}"
+    },
+    {
+      "name": "空状态不渲染已开启/已暂停徽章、快速开关、新增场景、总开关、运行卡、场景区、本地配置区或演示控制台",
+      "ok": true,
+      "detail": "{\"pill\":0,\"quick\":0,\"add\":0,\"hero\":0,\"switches\":0}"
+    },
+    {
+      "name": "底层即便仍返回恢复失败和2192ms重试，页面与DOM均不出现圈选小字或任何旧详情槽",
+      "ok": true,
+      "detail": "{\"messageSlots\":0,\"forbiddenText\":[]}"
+    },
+    {
+      "name": "断连仅改变展示，不清除用户持久化的自动切换启用意图，也无需等待启停延迟",
+      "ok": true,
+      "detail": "{\"enabled\":true}"
+    },
+    {
+      "name": "空状态的主按钮进入“我的设备”并由设备页展示连接引导",
+      "ok": true,
+      "detail": "我的设备"
+    },
+    {
+      "name": "自动切换空状态与配置页空状态使用同一面板：宽高、位置、圆角、内边距、背景与居中排版一致",
+      "ok": true,
+      "detail": "{\"auto\":{\"box\":{\"x\":54,\"y\":268.859375,\"width\":1320,\"height\":251,\"right\":1374,\"bottom\":519.859375},\"style\":{\"display\":\"flex\",\"direction\":\"column\",\"align\":\"center\",\"textAlign\":\"center\",\"padding\":\"48px 24px 50px\",\"radius\":\"26px\",\"background\":\"linear-gradient(140deg, rgb(244, 247, 245), rgb(238, 242, 240))\"}},\"config\":{\"box\":{\"x\":54,\"y\":269.45159912109375,\"width\":1320,\"height\":251,\"right\":1374,\"bottom\":520.4515991210938},\"style\":{\"display\":\"flex\",\"direction\":\"column\",\"align\":\"center\",\"textAlign\":\"center\",\"padding\":\"48px 24px 50px\",\"radius\":\"26px\",\"background\":\"linear-gradient(140deg, rgb(244, 247, 245), rgb(238, 242, 240))\"}}}"
+    },
+    {
+      "name": "两张空状态的66px圆角图标底座、21px标题与主按钮规格一致",
+      "ok": true,
+      "detail": "{\"autoIcon\":{\"width\":\"66px\",\"height\":\"66px\",\"radius\":\"22px\",\"color\":\"rgb(10, 120, 100)\",\"background\":\"rgb(224, 248, 242)\",\"svgWidth\":30,\"svgHeight\":30},\"configIcon\":{\"width\":\"66px\",\"height\":\"66px\",\"radius\":\"22px\",\"color\":\"rgb(10, 120, 100)\",\"background\":\"rgb(224, 248, 242)\",\"svgWidth\":30,\"svgHeight\":30},\"autoHeading\":{\"fontSize\":\"21px\",\"fontWeight\":\"700\",\"margin\":\"0px 0px 6px\",\"color\":\"rgb(17, 35, 30)\"},\"configHeading\":{\"fontSize\":\"21px\",\"fontWeight\":\"700\",\"margin\":\"0px 0px 6px\",\"color\":\"rgb(17, 35, 30)\"},\"autoButton\":{\"height\":\"40px\",\"radius\":\"999px\",\"background\":\"rgb(17, 35, 30)\",\"color\":\"rgb(255, 255, 255)\",\"fontWeight\":\"600\",\"gap\":\"7px\",\"padding\":\"0px 18px\"},\"configButton\":{\"height\":\"40px\",\"radius\":\"999px\",\"background\":\"rgb(17, 35, 30)\",\"color\":\"rgb(255, 255, 255)\",\"fontWeight\":\"600\",\"gap\":\"7px\",\"padding\":\"0px 18px\"}}"
+    },
+    {
+      "name": "深色主题沿用同一空状态且不出现运行或重试文字",
+      "ok": true,
+      "detail": "{\"background\":\"linear-gradient(140deg, rgb(18, 38, 33), rgb(16, 33, 29))\",\"forbidden\":[]}"
+    },
+    {
+      "name": "1428px 无设备空状态完整可见、按钮不裁切且无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":1428,\"overflow\":false,\"panel\":{\"x\":54,\"y\":268.859375,\"width\":1320,\"height\":251,\"right\":1374,\"bottom\":519.859375},\"heading\":{\"x\":577.5,\"y\":395.859375,\"width\":273,\"height\":27,\"right\":850.5,\"bottom\":422.859375},\"button\":{\"x\":644.5,\"y\":428.859375,\"width\":139,\"height\":40,\"right\":783.5,\"bottom\":468.859375}}"
+    },
+    {
+      "name": "1120px 无设备空状态完整可见、按钮不裁切且无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":1120,\"overflow\":false,\"panel\":{\"x\":36,\"y\":264.859375,\"width\":1048,\"height\":251,\"right\":1084,\"bottom\":515.859375},\"heading\":{\"x\":423.5,\"y\":391.859375,\"width\":273,\"height\":27,\"right\":696.5,\"bottom\":418.859375},\"button\":{\"x\":490.5,\"y\":424.859375,\"width\":139,\"height\":40,\"right\":629.5,\"bottom\":464.859375}}"
+    },
+    {
+      "name": "980px 无设备空状态完整可见、按钮不裁切且无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":980,\"overflow\":false,\"panel\":{\"x\":36,\"y\":264.859375,\"width\":908,\"height\":251,\"right\":944,\"bottom\":515.859375},\"heading\":{\"x\":353.5,\"y\":391.859375,\"width\":273,\"height\":27,\"right\":626.5,\"bottom\":418.859375},\"button\":{\"x\":420.5,\"y\":424.859375,\"width\":139,\"height\":40,\"right\":559.5,\"bottom\":464.859375}}"
+    },
+    {
+      "name": "760px 无设备空状态完整可见、按钮不裁切且无横向溢出",
+      "ok": true,
+      "detail": "{\"width\":760,\"overflow\":false,\"panel\":{\"x\":36,\"y\":264.859375,\"width\":688,\"height\":251,\"right\":724,\"bottom\":515.859375},\"heading\":{\"x\":243.5,\"y\":391.859375,\"width\":273,\"height\":27,\"right\":516.5,\"bottom\":418.859375},\"button\":{\"x\":310.5,\"y\":424.859375,\"width\":139,\"height\":40,\"right\":449.5,\"bottom\":464.859375}}"
+    },
+    {
+      "name": "重新连接后立即恢复原页、三张运行卡和已开启总开关，无需重新设置",
+      "ok": true,
+      "detail": "{\"cards\":3,\"empty\":0,\"pill\":\"已开启\",\"master\":\"true\",\"title\":\"自动切换正在守护\"}"
+    },
+    {
+      "name": "真实恢复错误场景仍可给出短标题“切换需要处理”，三张设备卡同步简洁状态",
+      "ok": true,
+      "detail": "{\"raw\":\"幻 HUAN 8K 恢复原选择配置失败，2192 ms 后重试\",\"visible\":{\"heroTitle\":\"切换需要处理\",\"badges\":[\"切换需要处理\",\"切换需要处理\",\"切换需要处理\"],\"heroText\":\"切换需要处理\\n启用场景\\n3 / 3\\n在线设备\\n3 / 3\\n当前前台\\n等待前台窗口\\n当前选中设备 · 幻 HUAN 8K\\n保持当前\",\"cardTexts\":[\"幻 HUAN 8K\\n切换需要处理\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\",\"影 YING\\n切换需要处理\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\",\"花•兽 X\\n切换需要处理\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\"],\"messageSlots\":0,\"redTones\":7}}"
+    },
+    {
+      "name": "即使设备在线且底层错误持续存在，含名称、原因和毫秒重试的小字也不出现在任何页面段落或提示属性中",
+      "ok": true,
+      "detail": "{\"hero\":\"切换需要处理\\n启用场景\\n3 / 3\\n在线设备\\n3 / 3\\n当前前台\\n等待前台窗口\\n当前选中设备 · 幻 HUAN 8K\\n保持当前\",\"cards\":[\"幻 HUAN 8K\\n切换需要处理\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\",\"影 YING\\n切换需要处理\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\",\"花•兽 X\\n切换需要处理\\n目标\\n保持当前\\n当前配置\\n板载 1\\n命中场景\\n—\\n在线\"],\"slots\":0}"
+    },
+    {
+      "name": "移除故障后回到正常守护状态，文案与运行卡恢复且没有残留重试句",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "passed": 19,
+  "total": 19,
+  "ok": true
+}

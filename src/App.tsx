@@ -409,6 +409,7 @@ function HubApp() {
               onLive={applyLive}
               onScenesChange={changeScenes}
               onRefreshAll={reloadData}
+              onNavigate={(next) => void navigate(next)}
             />
           )}
           {page === "profiles" && (

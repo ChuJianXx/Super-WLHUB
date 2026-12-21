@@ -184,7 +184,9 @@ interface MockState {
   activity: LiveState["activity"];
   backups: MockBackup[];
   demoForeground: ForegroundApp | null;
-    runtime: AutoRuntime;
+  /** Browser-only visual fixture; never read by the Tauri backend. */
+  previewScenario: "none" | "disconnected" | "auto-error";
+  runtime: AutoRuntime;
     macros: Record<string, MacroSlot[]>;
     receiver: { lcd: boolean; mic: boolean };
 }
@@ -405,6 +407,7 @@ function createInitialState(): MockState {
     ],
     backups: [],
     demoForeground: null,
+    previewScenario: "none",
     runtime: emptyRuntime(true),
     macros: {},
     receiver: { lcd: true, mic: true },
@@ -619,7 +622,7 @@ function infoFor(dev: MockDevice): DeviceInfo {
     supportLevel: dev.modelKey === "huan" ? "verified" : "protocol-ready",
     uiFolder: dev.modelKey === "huan" ? "WLX_HUAN" : dev.modelKey === "ying" ? "WL_YING" : "WLX_EID",
     capabilities: caps,
-    connected: true,
+    connected: state.previewScenario !== "disconnected",
     sleeping: false,
     connectionLabel: "本地演示设备",
     firmware: dev.snapshot.firmware,
@@ -628,7 +631,7 @@ function infoFor(dev: MockDevice): DeviceInfo {
     activeProfile: dev.snapshot.activeProfile,
     profileCount: 3,
     fallback: dev.fallback,
-    error: null,
+    error: state.previewScenario === "disconnected" ? "设备离线" : null,
     activeLocalProfileId: dev.software?.profileId ?? null,
   };
 }
@@ -682,17 +685,37 @@ function mirror(runtime: AutoRuntime, dev: MockDevice) {
 function liveState(): LiveState {
   tick();
   const sel = selectedDevice();
+  const disconnected = state.previewScenario === "disconnected";
+  const autoError = state.previewScenario === "auto-error";
   const runtime = clone(state.runtime);
   runtime.currentApp = state.demoForeground ? clone(state.demoForeground) : null;
   runtime.demoMode = true;
-  runtime.devices = state.devices.map((dev) => clone(dev.view));
+  runtime.devices = state.devices.map((dev) => {
+    const view = clone(dev.view);
+    if (disconnected) {
+      view.connected = false;
+      view.state = "error";
+      view.error = `${dev.displayName} 恢复原选择配置失败，2192 ms 后重试`;
+      view.message = view.error;
+    } else if (autoError) {
+      view.state = "error";
+      view.error = `${dev.displayName} 恢复原选择配置失败，2192 ms 后重试`;
+      view.message = view.error;
+    }
+    return view;
+  });
   mirror(runtime, sel);
+  if (disconnected || autoError) {
+    runtime.state = "error";
+    runtime.message = runtime.devices.find((view) => view.deviceId === sel.id)?.message ?? "";
+    runtime.deviceConnected = !disconnected;
+  }
   return {
-    device: clone(sel.snapshot),
+    device: disconnected ? null : clone(sel.snapshot),
     runtime,
     activity: clone(state.activity.slice(0, 40)),
     settings: clone(state.settings),
-    connected: true,
+    connected: !disconnected,
     deviceError: null,
     devices: state.devices.map(infoFor),
     selectedDeviceId: state.selectedDeviceId,
@@ -704,7 +727,7 @@ function liveState(): LiveState {
 function bootstrap(): BootstrapState {
   const live = liveState();
   return {
-    appVersion: "0.27.0-mock",
+    appVersion: "0.27.1-mock",
     dataDir: "浏览器离线预览（不写入真实设备）",
     device: live.device,
     runtime: live.runtime,
@@ -1061,7 +1084,7 @@ function exportConfig(): ExportResult {
     {
       version: 2,
       exportedAt: nowIso(),
-      appVersion: "0.27.0-mock",
+      appVersion: "0.27.1-mock",
       settings: clone(state.settings),
       rules: [],
       profileMeta: [],

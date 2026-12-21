@@ -28,7 +28,8 @@ async function ordinaryState() {
     const cards = [...document.querySelectorAll(".v2-runtime-card")];
     return {
       title: document.querySelector(".ua-status-copy h2")?.textContent,
-      statusMessage: { text: heroMessage?.textContent, visible: heroMessage?.classList.contains("is-visible"), hidden: heroMessage?.getAttribute("aria-hidden") },
+      statusMessage: { text: heroMessage?.textContent ?? "", visible: heroMessage?.classList.contains("is-visible") ?? false, hidden: heroMessage?.getAttribute("aria-hidden") ?? "true" },
+      messageSlots: document.querySelectorAll(".ua-status-message, .v2-runtime-message").length,
       heroText: hero.innerText,
       nodeTexts: nodes.map((node) => node.innerText),
       nodeSecondaryLines: hero.querySelectorAll(".ua-node-copy > span").length,
@@ -37,7 +38,7 @@ async function ordinaryState() {
       flowArrow: box(hero.querySelector(".v2-flow-arrow")),
       hero: box(hero),
       badges: cards.map((card) => ({ text: card.querySelector(".v2-runtime-badge")?.textContent?.trim(), box: box(card.querySelector(".v2-runtime-badge")) })),
-      cards: cards.map((card) => ({ box: box(card), message: { text: card.querySelector(".v2-runtime-message")?.textContent, visible: card.querySelector(".v2-runtime-message")?.classList.contains("is-visible"), hidden: card.querySelector(".v2-runtime-message")?.getAttribute("aria-hidden") } })),
+      cards: cards.map((card) => ({ box: box(card), message: { text: card.querySelector(".v2-runtime-message")?.textContent ?? "", visible: card.querySelector(".v2-runtime-message")?.classList.contains("is-visible") ?? false, hidden: card.querySelector(".v2-runtime-message")?.getAttribute("aria-hidden") ?? "true" } })),
       cardText: cards.map((card) => card.innerText),
     };
   });
@@ -51,14 +52,14 @@ try {
   await page.waitForSelector(".v2-auto-page .v2-runtime-card");
   await page.waitForTimeout(550);
   const baseline = await ordinaryState();
-  check("空闲时顶栏与三张设备卡都不显示说明段落或占位文字", baseline.statusMessage.text === "" && !baseline.statusMessage.visible && baseline.cards.length === 3 && baseline.cards.every((card) => card.message.text === "" && !card.message.visible), JSON.stringify({ status: baseline.statusMessage, cards: baseline.cards.map((card) => card.message) }));
+  check("空闲时顶栏与三张设备卡都不渲染说明段落、占位文字或旧详情槽", baseline.messageSlots === 0 && baseline.cards.length === 3 && baseline.cards.every((card) => card.message.text === "" && !card.message.visible), JSON.stringify({ slots: baseline.messageSlots, cards: baseline.cards.map((card) => card.message) }));
   check("前台节点只保留标签与应用名，不再渲染窗口标题第二条；两个节点结构一致", baseline.nodeTexts[0] === "当前前台\n等待前台窗口" && baseline.nodeSecondaryLines === 0 && baseline.nodes.length === 2 && baseline.nodes[0].height === baseline.nodes[1].height, JSON.stringify({ nodeTexts: baseline.nodeTexts, nodeHeights: baseline.nodes.map((node) => node.height) }));
   const motionStyles = await page.evaluate(() => {
     const read = (selector) => { const style = getComputedStyle(document.querySelector(selector)); return { animationName: style.animationName, animationDuration: style.animationDuration, transitionProperty: style.transitionProperty, transitionDuration: style.transitionDuration }; };
-    return { state: read(".ua-status-copy h2"), badge: read(".v2-runtime-badge"), value: read(".ua-node-copy b"), heroMessage: read(".ua-status-message"), cardMessage: read(".v2-runtime-message") };
+    return { state: read(".ua-status-copy h2"), badge: read(".v2-runtime-badge"), value: read(".ua-node-copy b") };
   });
   check("状态标题、徽章和动态值使用短淡入位移过渡，而非硬切闪烁", ["state", "badge", "value"].every((key) => motionStyles[key].animationName === "ua-soft-swap" && motionStyles[key].animationDuration === "0.17s"), JSON.stringify(motionStyles));
-  check("异常详情槽使用最大高度/透明度/位移过渡，正常状态高度为0", ["heroMessage", "cardMessage"].every((key) => motionStyles[key].transitionProperty.includes("max-height") && motionStyles[key].transitionProperty.includes("opacity") && motionStyles[key].transitionDuration !== "0s"), JSON.stringify(motionStyles));
+  check("顶栏和设备运行卡均不再包含可展开的异常/重试详情小字槽位", await page.locator(".ua-status-message, .v2-runtime-message").count() === 0);
 
   // Start sampling real rendered geometry at ~60Hz before foreground changes.
   await page.evaluate(() => {
@@ -140,10 +141,10 @@ try {
   await page.waitForTimeout(120);
   const reduced = await page.evaluate(() => {
     const read = (selector) => { const style = getComputedStyle(document.querySelector(selector)); return { animationName: style.animationName, transitionDuration: style.transitionDuration }; };
-    return { state: read(".ua-status-copy h2"), badge: read(".v2-runtime-badge"), value: read(".ua-node-copy b"), heroMessage: read(".ua-status-message"), cardMessage: read(".v2-runtime-message") };
+    return { state: read(".ua-status-copy h2"), badge: read(".v2-runtime-badge"), value: read(".ua-node-copy b") };
   });
   const motionStopped = (duration) => duration.split(",").every((part) => Number.parseFloat(part) < 0.001);
-  check("系统要求减少动态效果时，状态/数值过渡及异常详情展开均停用", reduced.state.animationName === "none" && reduced.badge.animationName === "none" && reduced.value.animationName === "none" && motionStopped(reduced.heroMessage.transitionDuration) && motionStopped(reduced.cardMessage.transitionDuration), JSON.stringify(reduced));
+  check("系统要求减少动态效果时，状态/数值过渡停用且不重新引入详情槽", reduced.state.animationName === "none" && reduced.badge.animationName === "none" && reduced.value.animationName === "none" && await page.locator(".ua-status-message, .v2-runtime-message").count() === 0, JSON.stringify(reduced));
   await page.emulateMedia({ reducedMotion: "no-preference" });
 } catch (error) {
   errors.push(String(error?.stack || error));
