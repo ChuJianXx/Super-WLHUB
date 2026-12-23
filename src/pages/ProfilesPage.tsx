@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { api, errorMessage } from "../lib/api";
 import { formatPolling } from "../lib/format";
 import type {
+  BeastXv2ProfileSettings,
   DeviceSnapshot,
   DpiStage,
   LiveState,
@@ -47,6 +48,7 @@ import {
 } from "../types";
 import { ProfileMetaDialog } from "../components/ProfileMetaDialog";
 import { DpiValueInput } from "../components/DpiValueInput";
+import { BeastXv2CurveDialog } from "../components/BeastXv2CurveDialog";
 import "../styles/user-profiles.css";
 import { ButtonMapper, validateButtonMappings } from "../components/ButtonMapper";
 import { MacroEditor } from "../components/MacroEditor";
@@ -144,7 +146,7 @@ function RangeField({
   );
 }
 
-function validateDraft(draft: ProfileSettings, supportedEffects: number[]): string | null {
+function validateDraft(draft: ProfileSettings, supportedEffects: number[], maxDpi = 30000): string | null {
   if (draft.dpiStages.length !== 6) return "DPI 阶段必须保留 6 个槽位";
   if (draft.dpiStageCount < 1 || draft.dpiStageCount > 6) return "DPI 阶段数必须在 1–6 之间";
   for (let index = 0; index < 6; index++) {
@@ -152,8 +154,8 @@ function validateDraft(draft: ProfileSettings, supportedEffects: number[]): stri
     const x = Number(stage.x);
     const y = Number(stage.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return `第 ${index + 1} 阶段 DPI 不是有效数字`;
-    if (x < 50 || x > 30000 || x % 50 !== 0) return `第 ${index + 1} 阶段 X 轴 DPI 须为 50 的倍数且在 50–30000 之间`;
-    if (draft.independentXy && (y < 50 || y > 30000 || y % 50 !== 0)) return `第 ${index + 1} 阶段 Y 轴 DPI 须为 50 的倍数且在 50–30000 之间`;
+    if (x < 50 || x > maxDpi || x % 50 !== 0) return `第 ${index + 1} 阶段 X 轴 DPI 须为 50 的倍数且在 50–${maxDpi} 之间`;
+    if (draft.independentXy && (y < 50 || y > maxDpi || y % 50 !== 0)) return `第 ${index + 1} 阶段 Y 轴 DPI 须为 50 的倍数且在 50–${maxDpi} 之间`;
     if (!draft.independentXy && y !== x) return `第 ${index + 1} 阶段关闭独立 XY 时 Y 轴应等于 X 轴`;
   }
   if (draft.activeDpiStage < 1 || draft.activeDpiStage > draft.dpiStageCount) return "当前 DPI 阶段必须落在启用阶段内";
@@ -192,6 +194,7 @@ export function ProfilesPage({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
+  const [curveOpen, setCurveOpen] = useState(false);
   const [boardName, setBoardName] = useState("");
   const [resetOpen, setResetOpen] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "pending" | "saving" | "saved" | "error">("idle");
@@ -361,6 +364,12 @@ export function ProfilesPage({
     }
   };
 
+  const patchV2 = (changes: Partial<BeastXv2ProfileSettings>, delay = 0) => {
+    const current = draftRef.current;
+    if (!current?.beastXv2) return;
+    commitDraft({ ...current, beastXv2: { ...current.beastXv2, ...changes } }, delay);
+  };
+
   const updateStage = (index: number, part: Partial<DpiStage>, delay = 60) => {
     const current = draftRef.current;
     if (!current) return;
@@ -466,7 +475,7 @@ export function ProfilesPage({
       buttons: clone(working.buttons ?? []),
       lighting: normalizedLighting,
     };
-    const error = validateDraft(next, supportedEffects);
+    const error = validateDraft(next, supportedEffects, selectedInfo?.capabilities.dpiMax ?? 30000);
     if (error) {
       setSaveState("error");
       setSaveError(error);
@@ -974,6 +983,106 @@ export function ProfilesPage({
             </div>
           </section>
 
+          {working.beastXv2 && (() => {
+            const v2 = working.beastXv2;
+            const bhopOn = v2.bhop.direction !== "off";
+            return (
+              <section className="edit-card panel v2-settings-card">
+                <div className="edit-card-head">
+                  <span className="edit-card-icon"><Crosshair size={19} /></span>
+                  <div><h3>BEAST X V2 专属</h3></div>
+                </div>
+                <div className="sensor-grid">
+                  <div className="field-block">
+                    <div className="field-block-head">
+                      <div><strong>精确静默高度</strong></div>
+                    </div>
+                    <RangeField
+                      label="精确静默高度"
+                      hideLabel
+                      value={v2.lodTenths / 10}
+                      min={0.7}
+                      max={2}
+                      step={0.1}
+                      unit="mm"
+                      accent={meta.color}
+                      onChange={(value) => patchV2({ lodTenths: Math.round(value * 10) }, 80)}
+                    />
+                    <Segmented
+                      options={[{ value: "standard", label: "标准" }, { value: "precise", label: "精准" }]}
+                      value={v2.lodMode}
+                      onChange={(value) => patchV2({ lodMode: value as BeastXv2ProfileSettings["lodMode"] })}
+                      ariaLabel="静默高度模式"
+                      stretch
+                    />
+                  </div>
+                  <div className="field-block">
+                    <div className="field-block-head">
+                      <div><strong>BHop 滚轮滤波</strong></div>
+                      <Switch
+                        checked={bhopOn}
+                        onChange={(enabled) => patchV2({ bhop: { ...v2.bhop, direction: enabled ? "both" : "off" } })}
+                        label="启用 BHop 滚轮滤波"
+                        size="sm"
+                      />
+                    </div>
+                    {bhopOn && (
+                      <>
+                        <Segmented
+                          options={[{ value: "both", label: "双向" }, { value: "up", label: "向上" }, { value: "down", label: "向下" }]}
+                          value={v2.bhop.direction}
+                          onChange={(value) => patchV2({ bhop: { ...v2.bhop, direction: value as BeastXv2ProfileSettings["bhop"]["direction"] } })}
+                          ariaLabel="BHop 方向"
+                          stretch
+                        />
+                        <RangeField
+                          label="滤波窗口"
+                          value={v2.bhop.windowMs}
+                          min={0}
+                          max={750}
+                          step={10}
+                          unit="ms"
+                          accent={meta.color}
+                          onChange={(value) => patchV2({ bhop: { ...v2.bhop, windowMs: value } }, 80)}
+                        />
+                      </>
+                    )}
+                  </div>
+                  <RangeField
+                    label="传感器 X"
+                    value={v2.sensorPosition.x}
+                    min={-5}
+                    max={5}
+                    unit=""
+                    accent={meta.color}
+                    onChange={(value) => patchV2({ sensorPosition: { ...v2.sensorPosition, x: value } }, 80)}
+                  />
+                  <RangeField
+                    label="传感器 Y"
+                    value={v2.sensorPosition.y}
+                    min={-5}
+                    max={5}
+                    unit=""
+                    accent={meta.color}
+                    onChange={(value) => patchV2({ sensorPosition: { ...v2.sensorPosition, y: value } }, 80)}
+                  />
+                  <div className="field-block">
+                    <div className="field-block-head">
+                      <div><strong>动态 DPI</strong></div>
+                      <Switch
+                        checked={v2.dynamicDpi.enabled}
+                        onChange={(enabled) => patchV2({ dynamicDpi: { ...v2.dynamicDpi, enabled } })}
+                        label="启用动态 DPI"
+                        size="sm"
+                      />
+                    </div>
+                    <Button variant="ghost" onClick={() => setCurveOpen(true)}>编辑曲线 · {v2.dynamicDpi.points.length} 个速度点</Button>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
           <section className="edit-card lighting-card panel">
             <div className="edit-card-head">
               <span className="edit-card-icon"><Lightbulb size={19} /></span>
@@ -1089,6 +1198,14 @@ export function ProfilesPage({
         onClose={() => setMetaOpen(false)}
         onSaved={() => void onRefreshAll()}
       />
+      {working.beastXv2 && (
+        <BeastXv2CurveDialog
+          open={curveOpen}
+          curve={working.beastXv2.dynamicDpi}
+          onClose={() => setCurveOpen(false)}
+          onApply={(points) => patchV2({ dynamicDpi: { ...working.beastXv2!.dynamicDpi, points } })}
+        />
+      )}
       <ConfirmDialog
         open={resetOpen}
         title="恢复板载配置默认值"

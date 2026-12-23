@@ -62,6 +62,14 @@ export interface MacroSlot {
   editable: boolean;
 }
 
+export interface BeastXv2ProfileSettings {
+  lodTenths: number;
+  lodMode: "standard" | "precise";
+  bhop: { direction: "off" | "both" | "up" | "down"; windowMs: number };
+  sensorPosition: { x: number; y: number };
+  dynamicDpi: { enabled: boolean; points: Array<{ speed: number; ratioHundredths: number }> };
+}
+
 export interface ProfileSettings {
   id: number;
   deviceName: string;
@@ -87,6 +95,7 @@ export interface ProfileSettings {
   dpiIndicator: boolean;
   buttons: ButtonMapping[];
   lighting: WheelLighting;
+  beastXv2?: BeastXv2ProfileSettings | null;
 }
 
 export interface DeviceSnapshot {

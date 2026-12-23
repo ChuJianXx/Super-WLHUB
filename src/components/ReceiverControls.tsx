@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Image as ImageIcon, MonitorSmartphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Check, Image as ImageIcon, MonitorSmartphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import type { LiveState, ReceiverImagePreview, ReceiverImageSelection, ReceiverState } from "../types";
@@ -15,8 +15,8 @@ export const RECEIVER_PRESETS = [
 // Keep the slow (~tens of seconds) read-only image transfer out of page layout
 // and reuse its result while the app stays open.
 const previewCache = new Map<string, ReceiverImagePreview[]>();
-/** Emergency shutdown after v0.23.4 writes caused receiver periodic disconnects. */
-const RECEIVER_WRITE_ENABLED = false;
+/** Receiver image editing is available only on the wireless receiver channel. */
+const RECEIVER_WRITE_ENABLED = true;
 
 type StagedImage = {
   key: string;
@@ -69,13 +69,17 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
   const [busy, setBusy] = useState<"lcd" | "mic" | null>(null);
   const [previews, setPreviews] = useState<ReceiverImagePreview[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  // A confirmed write may be followed by a short interval where a fresh
+  // read-only preview transfer returns A3. Keep that availability state
+  // separate from the write result so a successful, readback-verified apply
+  // never looks like a failed write.
+  const [postWritePreviewPending, setPostWritePreviewPending] = useState(false);
   const [previewReload, setPreviewReload] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [presetFile, setPresetFile] = useState<string | null>(null);
   const [staged, setStaged] = useState<StagedImage[] | null>(null);
   const [applyBusy, setApplyBusy] = useState(false);
   const [preparingImages, setPreparingImages] = useState(false);
-  const [hubLaunching, setHubLaunching] = useState(false);
   const mainUploadRef = useRef<HTMLInputElement>(null);
   const randomUploadRef = useRef<HTMLInputElement>(null);
   const current = live ?? fetched;
@@ -100,6 +104,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
     setState(null);
     setPreviews(null);
     setPreviewError(null);
+    setPostWritePreviewPending(false);
     setCurrentIndex(0);
     setPresetFile(null);
     setStaged(null);
@@ -128,7 +133,10 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
     setPreviewError(null);
     void api.readReceiverImagePreviews(deviceId).then((items) => {
       previewCache.set(deviceId, items);
-      if (!cancelled) setPreviews(items);
+      if (!cancelled) {
+        setPreviews(items);
+        setPostWritePreviewPending(false);
+      }
     }).catch((error) => {
       const message = errorMessage(error);
       if (!cancelled && !message.includes("让路")) setPreviewError(message);
@@ -167,23 +175,6 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
       // The long read-only transfer yields to a real control write and resumes
       // automatically once the switch has been confirmed.
       if (previews === null) setPreviewReload((value) => value + 1);
-    }
-  };
-
-  const openOfficialHub = async () => {
-    if (hubLaunching) return;
-    setHubLaunching(true);
-    try {
-      const path = await api.detectOfficialHub();
-      if (!path) {
-        notify("请先在“设置 → 官方 HUB”选择官方 HUB 安装位置", "info");
-        return;
-      }
-      notify(await api.launchOfficialHub(path), "success");
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setHubLaunching(false);
     }
   };
 
@@ -313,6 +304,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
         : { keepIndex: null, name: item.name, mime: item.mime, bytes: item.bytes });
       const result = await api.applyReceiverImageSet(images, deviceId);
       notify(`已应用 ${result.count} 张屏幕图片并逐字节回读一致`, "success");
+      setPostWritePreviewPending(true);
       previewCache.delete(deviceId);
       setPreviews(null);
       setStaged(null);
@@ -333,7 +325,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
   const previewSource = showingPreset ? `/receiver-presets/${presetFile}` : actual?.dataUrl || null;
   const previewTitle = showingPreset
     ? `官方预设 · ${presetLabel(presetFile)}`
-    : actual ? `当前图片 · ${actual.width}×${actual.height}` : previewError ? "当前图片读取失败" : "正在读取当前图片…";
+    : actual ? `当前图片 · ${actual.width}×${actual.height}` : previewError ? (postWritePreviewPending ? "已写入 · 预览暂忙" : "当前图片读取失败") : (postWritePreviewPending ? "已写入 · 刷新预览" : "正在读取当前图片…");
   const controlsReady = state !== null;
 
   return (
@@ -342,21 +334,18 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
         <span className="receiver-user-icon"><MonitorSmartphone size={19} /></span>
         <div>
           <h3>接收器屏幕</h3>
-          <p>{RECEIVER_WRITE_ENABLED ? `三档配置共用 · ${info?.displayName ?? "接收器"}` : "三档配置共用 · 功能已冻结，请前往官方 HUB"}</p>
+          <p>{`三档配置共用 · ${info?.displayName ?? "接收器"}`}</p>
         </div>
         <button type="button" className="receiver-refresh" aria-label="刷新接收器当前图片" title="刷新当前图片" onClick={refreshPreviews} disabled={previews === null && !previewError}>
           <RefreshCw size={14} className={previews === null && !previewError ? "spin" : ""} />
         </button>
       </header>
 
-      <div className="receiver-official-notice" role="note" aria-label="幻接收器模块暂停维护说明">
+      <div className="receiver-wireless-notice" role="note" aria-label="接收器图片无线模式说明">
         <div>
-          <b>幻接收器模块暂停开发</b>
-          <p>屏幕图片、随机图、配对与固件升级请使用万灵官方 HUB。本页仅保留只读预览，已移出后续 UI 设计范围。</p>
+          <b>仅在无线模式下操作接收器图片</b>
+          <p>请断开鼠标数据线，通过 2.4GHz 接收器连接后再设置；写入将逐项等待确认并回读校验。</p>
         </div>
-        <button type="button" onClick={() => void openOfficialHub()} disabled={hubLaunching}>
-          <ExternalLink size={12} />{hubLaunching ? "正在启动…" : "前往官方 HUB"}
-        </button>
       </div>
 
       <div className="receiver-screen-main">
@@ -367,7 +356,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
           </div>
           <div className="receiver-preview-caption">
             <b>{previewTitle}</b>
-            {showingPreset ? <span>官方图库预览</span> : actual ? <span>图片 {actual.index} · {actual.kind === 1 ? "RGB565" : actual.dataUrl ? "动图" : "固件图像"}</span> : <span>{previewError ? "可重试读取" : "读取中"}</span>}
+            {showingPreset ? <span>官方图库预览</span> : actual ? <span>图片 {actual.index} · {actual.kind === 1 ? "RGB565" : actual.dataUrl ? "动图" : "固件图像"}</span> : <span>{previewError ? (postWritePreviewPending ? "稍后重试" : "可重试读取") : "读取中"}</span>}
           </div>
           <div className="receiver-current-strip" aria-label="设备当前保存的图片">
             {previews === null && !previewError && [0, 1].map((slot) => <span key={slot} className="receiver-current-thumb is-loading" />)}

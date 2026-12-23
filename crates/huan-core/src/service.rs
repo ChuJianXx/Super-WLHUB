@@ -26,6 +26,79 @@ const REAL_CONNECTED_SCAN_INTERVAL: Duration = Duration::from_secs(10);
 const REAL_DISCONNECTED_SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const AUTO_LOOP_INTERVAL: Duration = Duration::from_millis(100);
 const AUTO_FAILURE_RETRY: Duration = Duration::from_secs(3);
+const RECEIVER_IMAGE_WIRELESS_ONLY: &str =
+    "接收器图片仅支持无线模式：请断开鼠标数据线，并通过已配对的 2.4GHz 接收器连接后再操作";
+
+/// Receiver images belong to the dongle and are available only when the HID
+/// transport actually resolved to the wireless receiver. `open_best` prefers
+/// wired USB when both links are present, so this also requires unplugging the
+/// data cable rather than merely having a receiver attached.
+fn open_wireless_receiver_link() -> Result<HuanHid, String> {
+    let link = HuanHid::open_best().map_err(|err| err.to_string())?;
+    require_wireless_receiver_channel(link.connection())?;
+    Ok(link)
+}
+
+fn require_wireless_receiver_channel(connection: &str) -> Result<(), String> {
+    if connection == "receiver" { Ok(()) } else { Err(RECEIVER_IMAGE_WIRELESS_ONLY.into()) }
+}
+
+/// Demo devices use the in-memory Mock. Real official-catalog models use the
+/// shared new-protocol implementation, backed by the official configuration
+/// and public WLMouse clients. Unknown models stay closed; each operation keeps
+/// its capability checks plus backup/readback/recovery.
+fn ensure_real_device_writable(record: &DeviceRecord) -> Result<(), String> {
+    if record.demo || crate::adapter_policy::real_writes_allowed(&record.model_key) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} 的协议策略尚未登记，已阻止写入；已知官方目录型号与 HUAN 接收器图片不受影响",
+            record.display_name
+        ))
+    }
+}
+
+#[cfg(test)]
+mod receiver_wireless_guard_tests {
+    use super::*;
+
+    #[test]
+    fn only_receiver_transport_can_operate_receiver_images() {
+        assert!(require_wireless_receiver_channel("receiver").is_ok());
+        for mode in ["wired", "demo", "", "unknown"] {
+            assert_eq!(require_wireless_receiver_channel(mode), Err(RECEIVER_IMAGE_WIRELESS_ONLY.into()));
+        }
+        assert!(RECEIVER_IMAGE_WIRELESS_ONLY.contains("仅支持无线模式"));
+    }
+
+    fn record(model_key: &str, demo: bool) -> DeviceRecord {
+        DeviceRecord {
+            id: "real-1".into(),
+            model_key: model_key.into(),
+            display_name: "test".into(),
+            demo,
+            fallback: TargetSpec::Keep,
+            preferred_channel: None,
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn protocol_support_allows_official_catalog_and_rejects_unknown_models() {
+        assert!(ensure_real_device_writable(&record("huan", false)).is_ok());
+        assert!(ensure_real_device_writable(&record("beast-x", true)).is_ok());
+        for key in [
+            "huan-m", "beast-miao", "strider", "ying", "sword-x", "beast-mini",
+            "beast-mini-pro", "beast-max", "beast-x", "beast-x-pro", "beast-g", "beast-x-v2",
+        ] {
+            assert!(ensure_real_device_writable(&record(key, false)).is_ok(), "{key}");
+        }
+        for key in ["beast-x-v2-pro", "unknown", ""] {
+            let error = ensure_real_device_writable(&record(key, false)).unwrap_err();
+            assert!(error.contains("协议策略尚未登记"), "{key}: {error}");
+        }
+    }
+}
 
 pub fn default_data_dir() -> PathBuf {
     if let Ok(path) = std::env::var("HUAN_HUB_DATA_DIR") {
@@ -304,7 +377,11 @@ impl HubService {
             model_name_en: model.name_en.clone(),
             display_name: record.display_name.clone(),
             demo: record.demo,
-            support_level: model.support_level.clone(),
+            support_level: if !record.demo && !crate::adapter_policy::real_writes_allowed(&record.model_key) {
+                "read-only".into()
+            } else {
+                model.support_level.clone()
+            },
             ui_folder: model.ui_folder.clone(),
             capabilities: model.capabilities.clone(),
             connected: snapshot.map(|s| s.connected).unwrap_or(false),
@@ -512,7 +589,7 @@ impl HubService {
         let result = {
             let mut session = self.hid_session.lock().unwrap();
             if session.is_none() {
-                match HuanHid::open_best() {
+    match HuanHid::open_catalog() {
                     Ok(link) => {
                         *session = Some(link);
                         Ok(())
@@ -543,7 +620,10 @@ impl HubService {
         // present but mouse is asleep" from an actually removed device.
         let result = match result {
             Err(DeviceError::Interrupted) => Err(DeviceError::Interrupted),
-            Err(_) => HuanHid::open_best().and_then(|mut link| {
+            // Discovery may read every official catalog model, but never stores
+            // a non-HUAN handle in the cached write session. Mutation paths keep
+            // using the HUAN-only `open_best` until each model is verified.
+            Err(_) => HuanHid::open_catalog_readonly().and_then(|mut link| {
                 link.read_snapshot_interruptible(self.hid_interactive.clone())
             }),
             ok => ok,
@@ -565,6 +645,12 @@ impl HubService {
         match result {
             Err(DeviceError::Interrupted) => return Ok(()),
             Ok(snapshot) => {
+                if let Some(model) = catalog::find_by_wired_pid(snapshot.device_pid) {
+                    if backend.devices[index].record.model_key != model.key {
+                        backend.devices[index].record.model_key = model.key.clone();
+                        backend.devices[index].record.display_name = model.display_name();
+                    }
+                }
                 backend.devices[index].real_snapshot = Some(snapshot.clone());
                 backend.devices[index].error = None;
                 backend.devices[index].sleeping = false;
@@ -788,7 +874,7 @@ impl HubService {
 
         let result = (|| -> Result<DeviceSnapshot, String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let current = link.read_snapshot().map_err(|err| err.to_string())?;
             for mut target in session.baseline.profiles.clone() {
                 catalog::validate_profile_for_model(model, &mut target, &channel)?;
@@ -953,6 +1039,7 @@ impl HubService {
         // while the UI already shows the switch request as pending.
         let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
         let record = self.record_for(device_id)?;
+        ensure_real_device_writable(&record)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
         if !(1..=model.capabilities.profile_count).contains(&profile) {
@@ -984,7 +1071,7 @@ impl HubService {
                 .switch(profile)?;
         } else {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             link.switch_profile(profile).map_err(|err| err.to_string())?;
             let mut backend = self.backend.lock().unwrap();
             if let Some(device) = backend.find_mut(device_id) {
@@ -1199,7 +1286,7 @@ impl HubService {
         let display_name = record.display_name.clone();
         let result = (|| -> Result<(), String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let backup = self.store.create_backup_for(
                 Some(&id),
@@ -1266,6 +1353,7 @@ impl HubService {
     ) -> Result<LiveState, String> {
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
+        ensure_real_device_writable(&record)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
         if !(1..=model.capabilities.profile_count).contains(&profile) {
@@ -1320,7 +1408,7 @@ impl HubService {
         let display_name = record.display_name.clone();
         let result = (|| -> Result<(), String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let backup = self.store.create_backup_for(
                 Some(&id),
@@ -1429,6 +1517,7 @@ impl HubService {
 
     fn apply_real_profile(&self, device_id: &str, draft: ProfileSettings) -> Result<LiveState, String> {
         let record = self.record_for(device_id)?;
+        ensure_real_device_writable(&record)?;
         let id = draft.id;
         let cached = {
             let backend = self.backend.lock().unwrap();
@@ -1444,14 +1533,14 @@ impl HubService {
                 // Interactive single-field changes use an immediate write and
                 // changed-field-only readback. Multi-command button mapping
                 // edits retain the full verification transaction below.
-                if old.buttons == draft.buttons {
+                if old.buttons == draft.buttons && old.beast_x_v2 == draft.beast_x_v2 {
                     return self.apply_real_profile_fast(device_id, before, old, draft);
                 }
             }
         }
         let result = (|| -> Result<DeviceSnapshot, String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             if before.demo {
                 return Err("当前连接的不是真实设备".into());
@@ -1559,13 +1648,14 @@ impl HubService {
         draft: ProfileSettings,
     ) -> Result<LiveState, String> {
         let record = self.record_for(device_id)?;
+        ensure_real_device_writable(&record)?;
         let id = draft.id;
         let started = Instant::now();
         let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
         let _hid_guard = self.hid_lock.lock().unwrap();
         let mut session = self.hid_session.lock().unwrap();
         if session.is_none() {
-            *session = Some(HuanHid::open_best().map_err(|err| err.to_string())?);
+            *session = Some(HuanHid::open_catalog().map_err(|err| err.to_string())?);
         }
         if before.demo {
             return Err("当前连接的不是真实设备".into());
@@ -1682,7 +1772,7 @@ impl HubService {
         if !demo && existing_session.is_none() {
             let fresh = {
                 let _hid_guard = self.hid_lock.lock().unwrap();
-                let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+                let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
                 link.read_snapshot().map_err(|err| err.to_string())?
             };
             current = fresh;
@@ -1755,7 +1845,7 @@ impl HubService {
         } else {
             (|| -> Result<(), String> {
                 let _hid_guard = self.hid_lock.lock().unwrap();
-                let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+                let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
                 let fresh = link.read_snapshot().map_err(|err| err.to_string())?;
                 let old = fresh
                     .profiles
@@ -2121,7 +2211,7 @@ impl HubService {
             return Ok(device.macros.clone());
         }
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
         let mut slots = Vec::with_capacity(MACRO_SLOT_COUNT as usize);
         for slot in 1..=MACRO_SLOT_COUNT {
             let (name, raw) = link
@@ -2152,6 +2242,7 @@ impl HubService {
             return Err(format!("宏数据超过 {MAX_MACRO_PAYLOAD} 字节上限"));
         }
         let record = self.record_for(&id)?;
+        ensure_real_device_writable(&record)?;
         if record.demo {
             let (before, old) = {
                 let backend = self.backend.lock().unwrap();
@@ -2193,7 +2284,7 @@ impl HubService {
         let display_name = record.display_name.clone();
         let result = (|| -> Result<String, String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let (old_name, old_payload) = link
                 .read_macro_raw(slot)
@@ -2259,6 +2350,7 @@ impl HubService {
             return Err(format!("宏槽位必须在 1..=4 之间，收到 {slot}"));
         }
         let record = self.record_for(&id)?;
+        ensure_real_device_writable(&record)?;
         if record.demo {
             let (before, old) = {
                 let backend = self.backend.lock().unwrap();
@@ -2293,7 +2385,7 @@ impl HubService {
         let display_name = record.display_name.clone();
         let result = (|| -> Result<String, String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let (old_name, old_payload) = link
                 .read_macro_raw(slot)
@@ -2441,7 +2533,7 @@ impl HubService {
             });
         }
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
         let lcd = link.read_dongle_lcd_state().map_err(|err| format!("读取接收器 LCD 状态失败：{err}"))?;
         let mic = link.read_audio_mic_state().map_err(|err| format!("读取接收器麦克风状态失败：{err}"))?;
         Ok(ReceiverState {
@@ -2465,6 +2557,7 @@ impl HubService {
         }
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
+        ensure_real_device_writable(&record)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
         if !model.capabilities.receiver_state {
@@ -2493,7 +2586,7 @@ impl HubService {
         let result = (|| -> Result<bool, String> {
             let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let original = if kind == "lcd" {
                 link.read_dongle_lcd_state()
             } else {
@@ -2563,7 +2656,7 @@ impl HubService {
             return Ok(Vec::new());
         }
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = open_wireless_receiver_link()?;
         link.read_receiver_images().map_err(|err| format!("读取接收器图片信息失败：{err}"))
     }
 
@@ -2580,7 +2673,7 @@ impl HubService {
             return Ok(Vec::new());
         }
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = open_wireless_receiver_link()?;
         let metas = link.read_receiver_images().map_err(|err| format!("读取接收器图片清单失败：{err}"))?;
         let mut previews = Vec::new();
         for meta in metas {
@@ -2629,13 +2722,11 @@ impl HubService {
     /// original animation bytes as type-4 payloads. Existing raw images can be
     /// retained by index. The complete previous set is backed up and restored
     /// automatically when programming or byte-level readback fails.
-    #[allow(unreachable_code)]
     pub fn apply_receiver_image_set(
         &self,
         device_id: Option<&str>,
         selections: Vec<ReceiverImageSelection>,
     ) -> Result<ReceiverImageApplyResult, String> {
-        return Err("接收器图片写入已暂停：v0.23.4 写入后出现周期断连，需在官方 HUB 中恢复接收器默认。当前版本仅允许只读预览。".into());
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
@@ -2647,7 +2738,7 @@ impl HubService {
         }
         let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = open_wireless_receiver_link()?;
         let metas = link.read_receiver_images().map_err(|err| format!("读取写入前图片清单失败：{err}"))?;
         let mut previous = Vec::new();
         for meta in &metas {
@@ -2733,7 +2824,7 @@ impl HubService {
             return Ok(Vec::new());
         }
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = open_wireless_receiver_link()?;
         let metas = link.read_receiver_images().map_err(|err| format!("读取接收器图片清单失败：{err}"))?;
         if metas.is_empty() { return Ok(Vec::new()); }
         let folder = PathBuf::from(self.data_dir())
@@ -2793,7 +2884,7 @@ impl HubService {
         }
         let new_raw = png_to_type1_rgb565(&png, 360, 360)?;
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = open_wireless_receiver_link()?;
         let images = link.read_receiver_images().map_err(|err| format!("读取当前图片清单失败：{err}"))?;
         let main = images.iter().find(|image| image.index == 1).ok_or_else(|| "接收器当前没有主图（索引 1），请先完整备份并确认设备状态".to_string())?;
         if main.kind != 1 || main.width != 360 || main.height != 360 {
@@ -2813,11 +2904,18 @@ impl HubService {
             return Err(format!("主图写入失败：{err}；{}；写入前备份：{backup_text}", if restored.is_ok() { "已自动恢复原主图并回读一致" } else { "自动恢复未确认，请保留备份" }));
         }
         sleep(Duration::from_millis(600));
-        let (_, readback) = link.read_receiver_image(1).map_err(|err| format!("主图写入后回读失败：{err}；写入前备份：{backup_text}"))?;
-        if readback != new_raw {
+        // A post-write read can fail transiently even though the acknowledged
+        // write completed. Treat both read errors and byte mismatches as
+        // unverified writes and attempt the same checked rollback path.
+        let readback_failure = match link.read_receiver_image(1) {
+            Ok((_, readback)) if readback == new_raw => None,
+            Ok((_, _)) => Some("回读与写入数据不一致".to_string()),
+            Err(err) => Some(format!("回读失败：{err}")),
+        };
+        if let Some(reason) = readback_failure {
             let restored = link.program_receiver_image_raw(360, 360, 1, &old_raw)
                 .and_then(|_| { sleep(Duration::from_millis(500)); let (_, check) = link.read_receiver_image(1)?; if check == old_raw { Ok(()) } else { Err(DeviceError::Verification("原主图恢复后回读不一致".into())) } });
-            return Err(format!("主图回读与写入数据不一致；{}；写入前备份：{backup_text}", if restored.is_ok() { "已自动恢复原主图并回读一致" } else { "自动恢复未确认，请保留备份" }));
+            return Err(format!("主图写入后{reason}；{}；写入前备份：{backup_text}", if restored.is_ok() { "已自动恢复原主图并回读一致" } else { "自动恢复未确认，请保留备份" }));
         }
         log_event(
             &self.store,
@@ -2914,7 +3012,7 @@ impl HubService {
             return Err("演示模式不执行真实接收器清除命令".into());
         }
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = open_wireless_receiver_link()?;
         let echo = link.clear_receiver_image_expressions()
             .map_err(|err| format!("清除主/随机表情关联失败：{err}"))?;
         log_event(
@@ -2948,7 +3046,7 @@ impl HubService {
         let raw2 = std::fs::read(latest.join("image-2-4.raw")).map_err(|err| format!("读取第二张图备份失败：{err}"))?;
         if raw1.len() != 259200 || raw2.len() != 76872 { return Err("导出备份尺寸不是已确认的 259200 / 76872 字节，已停止".into()); }
         let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+        let mut link = open_wireless_receiver_link()?;
         let current = link.read_receiver_images().map_err(|err| format!("读取当前图片清单失败：{err}"))?;
         let mut old_images = Vec::new();
         let folder = root.join(format!("pre-restore-{}", now_iso().replace([':', '.', 'T', 'Z'], "-")));
@@ -3000,6 +3098,7 @@ impl HubService {
         let record = self.record_for(&device_id).map_err(|_| {
             format!("备份所属设备 {device_id} 不在当前运行模式中，不能恢复")
         })?;
+        ensure_real_device_writable(&record)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "备份所属型号不在官方目录中".to_string())?;
         let channel = if record.demo { "demo" } else { "wired" };
@@ -3013,7 +3112,7 @@ impl HubService {
         }
         let result = (|| -> Result<(), String> {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_best().map_err(|err| err.to_string())?;
+            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let safety = self
                 .store
@@ -3352,6 +3451,9 @@ fn changed_fields(old: &ProfileSettings, new: &ProfileSettings) -> Vec<String> {
     }
     if old.dpi_indicator != new.dpi_indicator {
         fields.push("DPI 指示灯".into());
+    }
+    if old.beast_x_v2 != new.beast_x_v2 {
+        fields.push("BEAST X V2 专属设置".into());
     }
     if !new.buttons.is_empty() && old.buttons != new.buttons {
         fields.push("按键映射".into());

@@ -59,10 +59,14 @@ pub fn build_request(group: u8, cmd: u8, data: &[u8]) -> Result<[u8; REPORT_LEN]
 
 /// Strip a possible report-ID zero prefix and return the canonical 64 bytes.
 pub fn canonical_response(raw: &[u8]) -> Result<&[u8], ProtocolError> {
+    canonical_response_mode(raw, false)
+}
+
+fn canonical_response_mode(raw: &[u8], accept_v2_ok: bool) -> Result<&[u8], ProtocolError> {
     if raw.len() < REPORT_LEN {
         return Err(ProtocolError::TooShort(raw.len()));
     }
-    let is_status = |byte: u8| (0xA0..=0xA4).contains(&byte);
+    let is_status = |byte: u8| (0xA0..=0xA4).contains(&byte) || (accept_v2_ok && byte == 0x02);
     let start = if is_status(raw[0]) {
         0
     } else if raw.len() >= REPORT_LEN + 1 && is_status(raw[1]) {
@@ -92,7 +96,28 @@ pub fn parse_response(
     expected_group: u8,
     expected_cmd: u8,
 ) -> Result<Response, ProtocolError> {
-    let r = canonical_response(raw)?;
+    parse_response_mode(raw, expected_group, expected_cmd, false)
+}
+
+/// Beast X V2 public production client and official web replies accept `0x02`
+/// in addition to `0xA1` as successful status. Keep this opt-in for V2 only:
+/// HUAN's verified receiver-image state machine and all existing models retain
+/// the strict `0xA1`-only parser.
+pub fn parse_response_beast_x_v2(
+    raw: &[u8],
+    expected_group: u8,
+    expected_cmd: u8,
+) -> Result<Response, ProtocolError> {
+    parse_response_mode(raw, expected_group, expected_cmd, true)
+}
+
+fn parse_response_mode(
+    raw: &[u8],
+    expected_group: u8,
+    expected_cmd: u8,
+    accept_v2_ok: bool,
+) -> Result<Response, ProtocolError> {
+    let r = canonical_response_mode(raw, accept_v2_ok)?;
     if r[0] == STATUS_BUSY {
         return Err(ProtocolError::Busy);
     }
@@ -102,7 +127,7 @@ pub fn parse_response(
     if r[0] == 0xA3 {
         return Err(ProtocolError::Unavailable);
     }
-    if r[0] != STATUS_OK {
+    if r[0] != STATUS_OK && !(accept_v2_ok && r[0] == 0x02) {
         return Err(ProtocolError::BadStatus(r[0]));
     }
     if r[2] != 0 && r[2] != 2 {
@@ -217,5 +242,22 @@ mod tests {
             parse_response(&wrong, 1, 0x81),
             Err(ProtocolError::CommandMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn v2_success_status_is_opt_in_and_does_not_weaken_strict_models() {
+        let mut reply = response(1, 0x9A, &[1, 1, 0, 0, 0, 1, 0, 0, 0, 100]);
+        reply[0] = 0x02;
+        assert_eq!(parse_response(&reply, 1, 0x9A), Err(ProtocolError::BadStatus(0x02)));
+        assert_eq!(parse_response_beast_x_v2(&reply, 1, 0x9A).unwrap().data.len(), 10);
+        let mut prefixed = vec![0];
+        prefixed.extend_from_slice(&reply);
+        assert_eq!(parse_response_beast_x_v2(&prefixed, 1, 0x9A).unwrap().data.len(), 10);
+        let mut unavailable = reply.clone();
+        unavailable[0] = 0xA3;
+        assert_eq!(parse_response_beast_x_v2(&unavailable, 1, 0x9A), Err(ProtocolError::Unavailable));
+        let mut mismatched = reply;
+        mismatched[5] = 0x95;
+        assert!(matches!(parse_response_beast_x_v2(&mismatched, 1, 0x9A), Err(ProtocolError::CommandMismatch { .. })));
     }
 }

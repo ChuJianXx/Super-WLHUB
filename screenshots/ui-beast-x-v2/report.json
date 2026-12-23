@@ -1,0 +1,70 @@
+{
+  "base": "http://127.0.0.1:1421",
+  "mockOnly": true,
+  "checks": [
+    {
+      "name": "仅内存Mock注入第四台V2演示设备，不进入Tauri",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "原有三台设备外增加V2，默认选择仍为HUAN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "仅V2显示一张紧凑专属卡，无重复说明小字",
+      "ok": true,
+      "detail": "BEAST X V2 专属 精确静默高度 1 mm 0.7 mm 2 mm 标准 精准 BHop 滚轮滤波 双向 向上 向下 滤波窗口 200 ms 0 ms 750 ms 传感器 X 1 -5 5 传感器 Y -1 -5 5 动态 DPI 编辑曲线 · 3 个速度点"
+    },
+    {
+      "name": "初始读取精确模式、BHop开启与动态DPI点数正确呈现",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "曲线弹窗读取三个速度点与两位小数倍率",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "曲线越界输入在弹窗内阻止应用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "曲线可添加至第四点，删除按钮可用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "曲线修改提交到配置并走自动保存",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "标准模式与两个开关变更走Mock自动保存并回读",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "切回HUAN不显示V2专属卡",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "重新选择V2后扩展修改仍保留，Mock往返不丢字段",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "重新进入曲线弹窗仍为修改后的250速度与8.00倍率",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "passed": 12,
+  "total": 12,
+  "ok": true
+}

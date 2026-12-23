@@ -89,6 +89,7 @@ function capsFor(modelKey: string): ModelCapabilities {
     };
   }
   if (modelKey === "huan") return { ...common, receiverState: true };
+  if (modelKey === "beast-x-v2") return { ...common, dpiMax: 50000, lightDeviceId: 2 };
   return common;
 }
 
@@ -304,7 +305,45 @@ function createInitialState(): MockState {
     candidateSince: null,
     candidateIso: null,
   };
-  const devices = [huan, ying, beast];
+  const devices: MockDevice[] = [huan, ying, beast];
+  let v2Demo: MockDevice | null = null;
+  if ((globalThis as typeof globalThis & { __WLHUB_V2_DEMO__?: boolean }).__WLHUB_V2_DEMO__) {
+    const snapshot = makeSnapshot("BEAST X V2 · 演示设备", 0xa856, 0xa857, 81, true);
+    snapshot.profiles = snapshot.profiles.map((profile, index) => ({
+      ...profile,
+      beastXv2: {
+        lodTenths: [10, 13, 15][index],
+        lodMode: index === 0 ? "precise" : "standard",
+        bhop: { direction: index === 0 ? "up" : "off", windowMs: index === 0 ? 200 : 0 },
+        sensorPosition: { x: index === 0 ? 1 : 0, y: index === 0 ? -1 : 0 },
+        dynamicDpi: {
+          enabled: index === 0,
+          points: index === 0 ? [
+            { speed: 0, ratioHundredths: 100 },
+            { speed: 20, ratioHundredths: 262 },
+            { speed: 40, ratioHundredths: 480 },
+          ] : [{ speed: 0, ratioHundredths: 100 }],
+        },
+      },
+    }));
+    v2Demo = {
+      id: "demo-v2",
+      modelKey: "beast-x-v2",
+      modelName: "BEAST X V2",
+      modelNameEn: "BEAST X V2",
+      displayName: "BEAST X V2",
+      fallback: { kind: "keep" },
+      snapshot,
+      software: null,
+      autoOrigin: null,
+      suppressedProcess: null,
+      view: initialView("demo-v2", "BEAST X V2", "beast-x-v2", clone(snapshot)),
+      candidateKey: null,
+      candidateSince: null,
+      candidateIso: null,
+    };
+    devices.push(v2Demo);
+  }
   const now = nowIso();
   const scenes: SceneRule[] = [
     {
@@ -370,6 +409,7 @@ function createInitialState(): MockState {
       "demo-huan": defaultProfileMeta(),
       "demo-ying": defaultProfileMeta(),
       "demo-beastx": defaultProfileMeta(),
+      ...(v2Demo ? { "demo-v2": defaultProfileMeta() } : {}),
     },
     scenes,
     localProfiles,
@@ -495,8 +535,8 @@ function validateForModel(dev: MockDevice, settings: ProfileSettings) {
   if (settings.dpiStages.length !== 6) throw new Error("DPI 阶段必须保留 6 个槽位");
   for (const stage of settings.dpiStages) {
     for (const value of [stage.x, stage.y]) {
-      if (value < 50 || value > 30000 || value % 50 !== 0) {
-        throw new Error("DPI 必须为 50 的倍数且在 50..=30000 之间");
+      if (value < 50 || value > 50000 || value % 50 !== 0) {
+        throw new Error("DPI 必须为 50 的倍数且在 50..=50000 之间");
       }
       if (value > caps.dpiMax) throw new Error(`${modelDisplay(dev)} 的 DPI 上限为 ${caps.dpiMax}`);
     }
@@ -518,6 +558,14 @@ function validateForModel(dev: MockDevice, settings: ProfileSettings) {
   }
   if (settings.dpiIndicator && !caps.dpiIndicator) {
     throw new Error(`${modelDisplay(dev)} 未提供 DPI 指示灯，已阻止写入该开关`);
+  }
+  if (settings.beastXv2) {
+    if (dev.modelKey !== "beast-x-v2") throw new Error(`${modelDisplay(dev)} 不支持写入 BEAST X V2 专属设置`);
+    const v2 = settings.beastXv2;
+    if (!Number.isInteger(v2.lodTenths) || v2.lodTenths < 7 || v2.lodTenths > 20 || !["standard", "precise"].includes(v2.lodMode)) throw new Error("V2 精确 LOD 无效");
+    if (!["off", "both", "up", "down"].includes(v2.bhop.direction) || !Number.isInteger(v2.bhop.windowMs) || v2.bhop.windowMs < 0 || v2.bhop.windowMs > 750) throw new Error("V2 BHop 无效");
+    for (const value of [v2.sensorPosition.x, v2.sensorPosition.y]) if (!Number.isInteger(value) || value < -5 || value > 5) throw new Error("V2 传感器位置无效");
+    if (!v2.dynamicDpi.points.length || v2.dynamicDpi.points.length > 12 || v2.dynamicDpi.points.some((point) => !Number.isInteger(point.speed) || point.speed < 0 || point.speed > 250 || !Number.isInteger(point.ratioHundredths) || point.ratioHundredths < 10 || point.ratioHundredths > 800)) throw new Error("V2 动态 DPI 无效");
   }
   if (settings.buttons && settings.buttons.length > 0) {
     if (!caps.buttonRemap) throw new Error(`${modelDisplay(dev)} 的官方能力表未开放按键重映射`);
@@ -588,7 +636,8 @@ function sameProfile(a: ProfileSettings, b: ProfileSettings) {
     JSON.stringify(a.dpiStageColors) === JSON.stringify(b.dpiStageColors) &&
     a.dpiIndicator === b.dpiIndicator &&
     JSON.stringify(a.buttons ?? []) === JSON.stringify(b.buttons ?? []) &&
-    JSON.stringify(a.lighting) === JSON.stringify(b.lighting)
+    JSON.stringify(a.lighting) === JSON.stringify(b.lighting) &&
+    JSON.stringify(a.beastXv2 ?? null) === JSON.stringify(b.beastXv2 ?? null)
   );
 }
 
@@ -1296,7 +1345,11 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
     case "cmd_read_receiver_image_previews": {
       const dev = deviceById(args.deviceId);
       if (!capsFor(dev.modelKey).receiverState) return [] satisfies ReceiverImagePreview[];
-      const testWindow = globalThis as typeof globalThis & { __WLHUB_PREVIEW_DELAY__?: number };
+      const testWindow = globalThis as typeof globalThis & { __WLHUB_PREVIEW_DELAY__?: number; __WLHUB_POST_APPLY_READ_FAILURES__?: number };
+      if (Number(testWindow.__WLHUB_POST_APPLY_READ_FAILURES__) > 0) {
+        testWindow.__WLHUB_POST_APPLY_READ_FAILURES__ = Number(testWindow.__WLHUB_POST_APPLY_READ_FAILURES__) - 1;
+        throw new Error("接收器图片读取暂时不可用（演示 A3）");
+      }
       if (Number(testWindow.__WLHUB_PREVIEW_DELAY__) > 0) {
         await new Promise((resolve) => setTimeout(resolve, Number(testWindow.__WLHUB_PREVIEW_DELAY__)));
       }

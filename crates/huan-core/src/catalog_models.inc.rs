@@ -203,4 +203,25 @@
             profile_names: true, dpi_stage_colors: true, dpi_indicator: false, button_remap: true, receiver_state: false,
         },
     },
+    // Public OpenMouse WLMouse protocol implementation + vendor package
+    // metadata + local nRF54LM20 firmware identity. This is the 64-byte main
+    // protocol surface; the separate 512-byte V2 screen extensions are not
+    // represented by the shared catalog capability fields.
+    ModelDescriptor {
+        key: "beast-x-v2".into(), name_en: "BEAST X V2".into(), name_zh: "BEAST X V2".into(), ui_folder: "WL_BEAST_X_V2".into(),
+        vendor_id: 0x36A7, pid_wired: 0xA857, pid_receiver_8k: 0xA856,
+        vendor_id_wireless_1k: 0, pid_wireless_1k: 0,
+        protocol_family: "new".into(), support_level: "protocol-ready".into(),
+        capabilities: ModelCapabilities {
+            profile_count: 3, dpi_max: 50000, dpi_stages: 6,
+            lod_values: vec![0.7, 1.0, 2.0],
+            polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
+            polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
+            light_device_id: 2, light_effects: vec![4, 5],
+            key_sequence_wired: vec![0x01, 0x04, 0x05, 0x02, 0x03],
+            key_sequence_receiver: vec![],
+            receiver_key_device_id: 0x01,
+            profile_names: true, dpi_stage_colors: true, dpi_indicator: false, button_remap: true, receiver_state: false,
+        },
+    },
 ]

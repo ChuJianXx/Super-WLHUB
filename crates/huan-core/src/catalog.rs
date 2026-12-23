@@ -49,7 +49,7 @@ pub struct ModelDescriptor {
     pub pid_receiver_8k: u16,
     pub vendor_id_wireless_1k: u16,
     pub pid_wireless_1k: u16,
-    /// Protocol family key. All 12 current models use the vendor "new" protocol.
+    /// Protocol family key. The official 12 plus public-protocol V2 use "new".
     pub protocol_family: String,
     /// verified / protocol-ready / experimental / read-only
     pub support_level: String,
@@ -105,6 +105,11 @@ pub fn find_by_wired_pid(pid: u16) -> Option<&'static ModelDescriptor> {
     CATALOG.iter().find(|model| model.pid_wired == pid)
 }
 
+/// Whether a wired HID product ID belongs to a catalogued Wanling model.
+pub fn is_wired_transport_pid(pid: u16) -> bool {
+    find_by_wired_pid(pid).is_some()
+}
+
 /// Receiver PIDs are intentionally not used for model selection: HUAN and HUAN M
 /// share A863. Callers must use the device PID returned by the mouse handshake.
 pub fn find_by_receiver_pid(pid: u16) -> Vec<&'static ModelDescriptor> {
@@ -112,6 +117,40 @@ pub fn find_by_receiver_pid(pid: u16) -> Vec<&'static ModelDescriptor> {
         .iter()
         .filter(|model| model.pid_receiver_8k == pid)
         .collect()
+}
+
+/// Whether a receiver HID product ID belongs to a catalogued Wanling model.
+pub fn is_receiver_transport_pid(pid: u16) -> bool {
+    CATALOG.iter().any(|model| model.pid_receiver_8k == pid)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportRole {
+    Wired,
+    Receiver,
+}
+
+/// Resolve a physical product together with the mouse identity returned by
+/// its report-type-2 handshake. Receiver PIDs can be shared (A863), so the
+/// HID product alone is deliberately insufficient for a receiver session.
+pub fn resolve_transport_model(product_pid: u16, handshake_device_pid: u16) -> Option<(&'static ModelDescriptor, TransportRole)> {
+    let model = find_by_wired_pid(handshake_device_pid)?;
+    let role = transport_role(product_pid)?;
+    match role {
+        TransportRole::Wired if product_pid == model.pid_wired => Some((model, role)),
+        TransportRole::Receiver if product_pid == model.pid_receiver_8k => Some((model, role)),
+        _ => None,
+    }
+}
+
+pub fn transport_role(pid: u16) -> Option<TransportRole> {
+    if is_wired_transport_pid(pid) {
+        Some(TransportRole::Wired)
+    } else if is_receiver_transport_pid(pid) {
+        Some(TransportRole::Receiver)
+    } else {
+        None
+    }
 }
 
 pub fn find_by_1k_pid(vid: u16, pid: u16) -> Vec<&'static ModelDescriptor> {
@@ -131,6 +170,9 @@ pub fn validate_profile_for_model(
     settings.validate_and_normalize()?;
     let display = model.display_name();
     let caps = &model.capabilities;
+    if settings.beast_x_v2.is_some() && model.key != "beast-x-v2" {
+        return Err(format!("{display} 不支持写入 BEAST X V2 专属设置"));
+    }
     if settings.dpi_stages.len() > caps.dpi_stages as usize {
         return Err(format!(
             "{display} 最多支持 {} 个 DPI 阶段",
@@ -199,7 +241,7 @@ pub fn validate_profile_for_model(
 pub fn defaults_validated(model: &ModelDescriptor, id: u8) -> ProfileSettings {
     let mut profile = ProfileSettings::default_for(id);
     // Defaults are deliberately chosen to be valid for every model. The DPI
-    // stages max out at 24000 and polling/lod defaults are common to all 12.
+    // stages max out at 24000 and polling/lod defaults are common to all catalog models.
     profile
         .validate_and_normalize()
         .expect("generic defaults must remain valid");
@@ -213,20 +255,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_contains_all_twelve_official_models() {
-        assert_eq!(all_models().len(), 12);
+    fn catalog_contains_twelve_official_models_and_beast_x_v2() {
+        assert_eq!(all_models().len(), 13);
         let mut keys: Vec<&str> = all_models().iter().map(|m| m.key.as_str()).collect();
         keys.sort();
         keys.dedup();
-        assert_eq!(keys.len(), 12);
+        assert_eq!(keys.len(), 13);
         let mut wired_pids: Vec<u16> = all_models().iter().map(|m| m.pid_wired).collect();
         wired_pids.sort();
         wired_pids.dedup();
-        assert_eq!(wired_pids.len(), 12);
+        assert_eq!(wired_pids.len(), 13);
         assert_eq!(find_by_wired_pid(0xA864).unwrap().key, "huan");
         assert_eq!(find_by_wired_pid(0xA864).unwrap().support_level, "verified");
         assert_eq!(find_by_receiver_pid(0xA863).len(), 2);
         assert_eq!(find_by_1k_pid(0x373E, 0x0065).len(), 12);
+        let v2 = find_by_key("beast-x-v2").unwrap();
+        assert_eq!((v2.pid_wired, v2.pid_receiver_8k), (0xA857, 0xA856));
+        assert_eq!(find_by_receiver_pid(0xA856).len(), 1);
+        assert_eq!(v2.capabilities.dpi_max, 50000);
     }
 
     #[test]
@@ -254,6 +300,41 @@ mod tests {
     }
 
     #[test]
+    fn transport_pid_classifies_wired_and_receiver_without_confusing_channels() {
+        for model in all_models() {
+            assert!(is_wired_transport_pid(model.pid_wired), "{} wired PID", model.key);
+            assert!(is_receiver_transport_pid(model.pid_receiver_8k), "{} receiver PID", model.key);
+            assert!(!is_receiver_transport_pid(model.pid_wired));
+            assert!(!is_wired_transport_pid(model.pid_receiver_8k));
+        }
+        for unknown in [0, 0xFFFF, 0xA858] {
+            assert!(!is_wired_transport_pid(unknown));
+            assert!(!is_receiver_transport_pid(unknown));
+        }
+    }
+
+    #[test]
+    fn handshake_identity_resolves_all_models_and_disambiguates_shared_receivers() {
+        for model in all_models() {
+            let wired = resolve_transport_model(model.pid_wired, model.pid_wired).unwrap();
+            assert_eq!((wired.0.key.as_str(), wired.1), (model.key.as_str(), TransportRole::Wired));
+            let wireless = resolve_transport_model(model.pid_receiver_8k, model.pid_wired).unwrap();
+            assert_eq!((wireless.0.key.as_str(), wireless.1), (model.key.as_str(), TransportRole::Receiver));
+        }
+        // Same A863 receiver, identity from the paired mouse selects the profile.
+        assert_eq!(resolve_transport_model(0xA863, 0xA864).unwrap().0.key, "huan");
+        assert_eq!(resolve_transport_model(0xA863, 0xA859).unwrap().0.key, "huan-m");
+        // Mismatched channels and unknown identities never fall through to HUAN.
+        assert_eq!(resolve_transport_model(0xA863, 0xA863), None);
+        assert_eq!(resolve_transport_model(0xA864, 0xA875), None);
+        assert_eq!(resolve_transport_model(0xA878, 0xA879).unwrap().0.key, "sword-x");
+        assert_eq!(resolve_transport_model(0xA879, 0xA878), None);
+        assert_eq!(resolve_transport_model(0xA857, 0xA857).unwrap().0.key, "beast-x-v2");
+        assert_eq!(resolve_transport_model(0xA856, 0xA857).unwrap().0.key, "beast-x-v2");
+        assert_eq!(resolve_transport_model(0xA856, 0xA856), None);
+    }
+
+    #[test]
     fn every_model_accepts_catalog_defaults_and_rejects_bad_limits() {
         for model in all_models() {
             let mut profile = defaults_validated(model, 1);
@@ -278,5 +359,38 @@ mod tests {
         assert!(validate_profile_for_model(beast_x, &mut profile, "wired")
             .unwrap_err()
             .contains("0.7 mm"));
+    }
+
+    #[test]
+    fn v2_50000_dpi_passes_real_model_validation_while_other_models_keep_their_caps() {
+        let v2 = find_by_key("beast-x-v2").unwrap();
+        let mut profile = defaults_validated(v2, 1);
+        profile.dpi_stages[0].x = 50_000;
+        profile.dpi_stages[0].y = 50_000;
+        assert_eq!(validate_profile_for_model(v2, &mut profile, "wired"), Ok(()));
+        assert_eq!(profile.active_dpi_x, 50_000);
+
+        let mut beyond = profile.clone();
+        beyond.dpi_stages[0].x = 50_050;
+        beyond.dpi_stages[0].y = 50_050;
+        assert!(beyond.validate_and_normalize().is_err());
+
+        let beast_x = find_by_key("beast-x").unwrap();
+        let mut other = profile;
+        let error = validate_profile_for_model(beast_x, &mut other, "wired").unwrap_err();
+        assert!(error.contains("超过型号上限 26000"), "{error}");
+    }
+
+    #[test]
+    fn v2_extension_settings_are_rejected_for_other_catalog_models() {
+        let huan = find_by_key("huan").unwrap();
+        let mut profile = defaults_validated(huan, 1);
+        profile.beast_x_v2 = Some(crate::beast_x_v2::V2ProfileSettings::default());
+        let error = validate_profile_for_model(huan, &mut profile, "wired").unwrap_err();
+        assert!(error.contains("不支持写入 BEAST X V2 专属设置"), "{error}");
+        let v2 = find_by_key("beast-x-v2").unwrap();
+        let mut profile = defaults_validated(v2, 1);
+        profile.beast_x_v2 = Some(crate::beast_x_v2::V2ProfileSettings::default());
+        assert_eq!(validate_profile_for_model(v2, &mut profile, "wired"), Ok(()));
     }
 }

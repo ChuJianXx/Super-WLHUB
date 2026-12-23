@@ -8,8 +8,20 @@ use crate::models::{
     now_iso, parse_hex_color, ButtonMapping, DeviceSnapshot, DpiStage, ProfileSettings, ReceiverImageInfo,
     WheelLighting, DPI_MAX, DPI_MIN, MAX_DPI_STAGES, PROFILE_COUNT, STANDARD_BUTTON_CODES,
 };
-use crate::protocol::{build_request, canonical_response, parse_response, ProtocolError};
+use crate::catalog::TransportRole;
+use crate::beast_x_v2::{
+    bhop_write_payload, decode_bhop, decode_dynamic_dpi, decode_lod_tenths, decode_sensor_position,
+    dynamic_dpi_write_payload, lod_write_payload, sensor_position_write_payload, BhopSettings,
+    DynamicDpiCurve, LodMode, SensorPosition, V2ProfileSettings,
+};
+use crate::protocol::{
+    build_request, canonical_response, parse_response, parse_response_beast_x_v2, ProtocolError,
+};
 use crate::receiver_image::build_type1_program_packets;
+use crate::receiver_protocol::{
+    receiver_status, retry_receiver_completion, ReceiverCompletionError, COMMAND_GAP_MS,
+    FLUSH_READ_REPLY_DELAY_MS, PROGRAM_REPLY_DELAY_MS,
+};
 use crate::{PID_RECEIVER, PID_WIRED, VENDOR_ID};
 use encoding_rs::{GBK, UTF_16LE};
 use hidapi::{HidApi, HidDevice};
@@ -53,6 +65,8 @@ pub struct HuanHid {
     transport_pid: u16,
     firmware: String,
     device_pid: u16,
+    /// Catalog model selected from the report-type-2 mouse handshake.
+    model_key: String,
     receiver_firmware: Option<String>,
     receiver_available: bool,
     cancel: Option<Arc<AtomicBool>>,
@@ -67,6 +81,7 @@ impl HuanHid {
             transport_pid,
             firmware: "0.0.0.0".into(),
             device_pid: 0,
+            model_key: "huan".into(),
             receiver_firmware: None,
             receiver_available: false,
             cancel: None,
@@ -78,6 +93,13 @@ impl HuanHid {
         self.cancel
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
+
+    /// Public WLMouse clients use one exact profile-read framing across the
+    /// newer generations. Keep HUAN on its physically verified legacy path;
+    /// all other resolved catalog models follow the public request lengths.
+    fn uses_public_profile_framing(&self) -> bool {
+        self.model_key != "huan"
     }
 
     /// Read-only snapshot that cooperatively yields between HID exchanges when
@@ -95,17 +117,44 @@ impl HuanHid {
     /// Open the best available HUAN link. Wired USB is preferred when both the
     /// cable and the receiver are present; otherwise a paired 8K receiver is used.
     pub fn open_best() -> Result<Self, DeviceError> {
+        Self::open_internal(false)
+    }
+
+    /// Open the best supported catalog device for normal protocol operations.
+    /// All official catalog models share the official new command family and
+    /// are covered by this protocol implementation and public WLMouse clients;
+    /// per-operation capability and receiver-image guards still apply.
+    pub fn open_catalog() -> Result<Self, DeviceError> {
+        Self::open_internal(true)
+    }
+
+    /// Explicit read-only discovery alias used by diagnostic probes. Normal
+    /// catalog operations use `open_catalog`; receiver image operations keep
+    /// `open_best`, which is HUAN-only and additionally validates wireless mode.
+    pub fn open_catalog_readonly() -> Result<Self, DeviceError> {
+        Self::open_internal(true)
+    }
+
+    fn open_internal(all_catalog: bool) -> Result<Self, DeviceError> {
         let api = HidApi::new()?;
         let mut candidates: Vec<_> = api
             .device_list()
             .filter(|info| {
+                let pid = info.product_id();
+                let known_product = if all_catalog {
+                    crate::catalog::is_wired_transport_pid(pid) || crate::catalog::is_receiver_transport_pid(pid)
+                } else {
+                    pid == PID_WIRED || pid == PID_RECEIVER
+                };
                 info.vendor_id() == VENDOR_ID
-                    && (info.product_id() == PID_WIRED || info.product_id() == PID_RECEIVER)
+                    && known_product
                     && info.usage_page() == 0xFFFF
                     && info.usage() == 0
             })
             .collect();
-        candidates.sort_by_key(|info| if info.product_id() == PID_WIRED { 0 } else { 1 });
+        candidates.sort_by_key(|info| {
+            if if all_catalog { crate::catalog::is_wired_transport_pid(info.product_id()) } else { info.product_id() == PID_WIRED } { 0 } else { 1 }
+        });
 
         let mut wired: Option<Self> = None;
         let mut wireless: Option<Self> = None;
@@ -128,17 +177,20 @@ impl HuanHid {
             // First ask the mouse-facing channel (report type 2).
             if let Ok(data) = link.exchange_with_type(0, 0x81, &[], 2, 2) {
                 if let Ok(handshake) = parse_handshake(&data) {
-                    if handshake.device_pid == PID_WIRED {
+                    if let Some((model, role)) = crate::catalog::resolve_transport_model(info.product_id(), handshake.device_pid) {
                         link.firmware = handshake.firmware;
                         link.device_pid = handshake.device_pid;
-                        if info.product_id() == PID_WIRED {
+                        link.model_key = model.key.clone();
+                        if role == TransportRole::Wired {
                             wired = Some(link);
                         } else {
                             // The receiver also stores its own firmware version. Query it
                             // over report type 0 before storing the wireless mouse link.
                             if let Ok(receiver_data) = link.exchange_with_type(0, 0x81, &[], 0, 1) {
                                 if let Ok(receiver_handshake) = parse_handshake(&receiver_data) {
-                                    if receiver_handshake.device_pid == PID_RECEIVER {
+                                    if receiver_handshake.device_pid == info.product_id()
+                                        && crate::catalog::is_receiver_transport_pid(receiver_handshake.device_pid)
+                                    {
                                         receiver_firmware = Some(receiver_handshake.firmware);
                                     }
                                 }
@@ -152,10 +204,10 @@ impl HuanHid {
 
             // The 8K receiver answers its own firmware query even while the mouse
             // is charging over USB and the wireless mouse channel is temporarily busy.
-            if info.product_id() == PID_RECEIVER {
+            if crate::catalog::is_receiver_transport_pid(info.product_id()) {
                 if let Ok(data) = link.exchange_with_type(0, 0x81, &[], 0, 1) {
                     if let Ok(handshake) = parse_handshake(&data) {
-                        if handshake.device_pid == PID_RECEIVER {
+                        if handshake.device_pid == info.product_id() && crate::catalog::is_receiver_transport_pid(handshake.device_pid) {
                             receiver_firmware = Some(handshake.firmware);
                         }
                     }
@@ -168,12 +220,17 @@ impl HuanHid {
         } else if let Some(link) = wireless {
             link
         } else {
-            return Err(DeviceError::Unavailable(match receiver_firmware {
+            return Err(DeviceError::Unavailable(if all_catalog {
+                match receiver_firmware {
+                    Some(version) => format!("检测到万灵接收器（固件 {version}），但未检测到已配对的受支持鼠标。请确认鼠标已开机并切换到 2.4GHz，或改用数据线直连"),
+                    None => "未检测到官方目录内已支持的万灵鼠标或接收器。请关闭其他鼠标驱动并确认设备已连接".into(),
+                }
+            } else { match receiver_firmware {
                 Some(version) => format!(
                     "检测到 HUAN 8K 接收器（固件 {version}），但未检测到已配对的 HUAN 鼠标。请确认鼠标已开机并切换到 2.4GHz，或改用数据线直连"
                 ),
                 None => "未检测到 HUAN 8K 鼠标。请确认型号为万灵幻 HUAN 8K，并已退出其他鼠标驱动".into(),
-            }));
+            }}));
         };
         chosen.report_type = 2;
         chosen.receiver_available = receiver_firmware.is_some();
@@ -350,15 +407,28 @@ impl HuanHid {
     }
 
     pub fn connection(&self) -> &'static str {
-        if self.transport_pid == PID_RECEIVER {
+        if crate::catalog::transport_role(self.transport_pid) == Some(TransportRole::Receiver) {
             "receiver"
         } else {
             "wired"
         }
     }
 
+    /// Handshake-selected catalog key for diagnostics and model-specific tests.
+    pub fn model_key(&self) -> &str {
+        &self.model_key
+    }
+
+    pub fn transport_pid(&self) -> u16 {
+        self.transport_pid
+    }
+
+    pub fn device_pid(&self) -> u16 {
+        self.device_pid
+    }
+
     pub fn connection_label(&self) -> &'static str {
-        if self.transport_pid == PID_RECEIVER {
+        if crate::catalog::transport_role(self.transport_pid) == Some(TransportRole::Receiver) {
             "2.4GHz · 8K 接收器"
         } else {
             "USB 有线直连"
@@ -439,6 +509,131 @@ impl HuanHid {
     /// Read-only metadata inventory of user LCD images stored on the receiver.
     /// Official UI reads a picture count then metadata records; it does not
     /// transfer or modify image bytes here.
+    fn require_beast_x_v2(&self) -> Result<(), DeviceError> {
+        if self.model_key == "beast-x-v2" {
+            Ok(())
+        } else {
+            Err(DeviceError::Unavailable("该扩展功能仅适用于 BEAST X V2".into()))
+        }
+    }
+
+    /// V2-only exact LOD read. `A3` remains "unsupported"; malformed mode or
+    /// height codes are rejected instead of being coerced to a default.
+    pub fn read_beast_x_v2_lod(&mut self, profile: u8) -> Result<Option<(u8, LodMode)>, DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        let Some(data) = self.optional_read_sized(1, 0x88, &[profile], 3)? else {
+            return Ok(None);
+        };
+        if data.len() < 3 {
+            return Err(DeviceError::InvalidData("V2 精确 LOD 回包过短".into()));
+        }
+        let tenths = decode_lod_tenths(data[1])
+            .ok_or_else(|| DeviceError::InvalidData("V2 返回了未知的 LOD 高度码".into()))?;
+        let mode = LodMode::from_wire_code(data[2])
+            .ok_or_else(|| DeviceError::InvalidData("V2 返回了未知的 LOD 模式码".into()))?;
+        Ok(Some((tenths, mode)))
+    }
+
+    /// Write exact LOD and mode through V2 group1 0x08, then read back both.
+    pub fn write_beast_x_v2_lod(&mut self, profile: u8, tenths: u8, mode: LodMode) -> Result<(u8, LodMode), DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        let payload = lod_write_payload(profile, tenths, mode).map_err(|err| DeviceError::InvalidData(err.to_string()))?;
+        self.exchange(1, 0x08, &payload)
+            .map_err(|err| annotate_write_error("V2 精确 LOD", err))?;
+        sleep(Duration::from_millis(80));
+        let confirmed = self
+            .read_beast_x_v2_lod(profile)?
+            .ok_or_else(|| DeviceError::Verification("V2 精确 LOD 回读不可用".into()))?;
+        if confirmed != (tenths, mode) {
+            return Err(DeviceError::Verification(format!(
+                "V2 精确 LOD 回读不一致：期望 {tenths}/{mode:?}，实际 {confirmed:?}"
+            )));
+        }
+        Ok(confirmed)
+    }
+
+    pub fn read_beast_x_v2_bhop(&mut self, profile: u8) -> Result<Option<BhopSettings>, DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        let Some(data) = self.optional_read_sized(0, 0xA4, &[profile], 5)? else {
+            return Ok(None);
+        };
+        decode_bhop(&data)
+            .map(Some)
+            .ok_or_else(|| DeviceError::InvalidData("V2 BHop 回包长度、方向或窗口无效".into()))
+    }
+
+    pub fn write_beast_x_v2_bhop(&mut self, profile: u8, settings: BhopSettings) -> Result<BhopSettings, DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        let payload = bhop_write_payload(profile, settings).map_err(|err| DeviceError::InvalidData(err.to_string()))?;
+        self.exchange(0, 0x24, &payload).map_err(|err| annotate_write_error("V2 BHop", err))?;
+        sleep(Duration::from_millis(80));
+        let confirmed = self
+            .read_beast_x_v2_bhop(profile)?
+            .ok_or_else(|| DeviceError::Verification("V2 BHop 回读不可用".into()))?;
+        if confirmed != settings {
+            return Err(DeviceError::Verification("V2 BHop 回读与请求不一致".into()));
+        }
+        Ok(confirmed)
+    }
+
+    pub fn read_beast_x_v2_sensor_position(&mut self, profile: u8) -> Result<Option<SensorPosition>, DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        let Some(data) = self.optional_read_sized(1, 0x95, &[profile], 3)? else {
+            return Ok(None);
+        };
+        decode_sensor_position(&data)
+            .map(Some)
+            .ok_or_else(|| DeviceError::InvalidData("V2 传感器位置回包无效".into()))
+    }
+
+    pub fn write_beast_x_v2_sensor_position(&mut self, profile: u8, position: SensorPosition) -> Result<SensorPosition, DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        let payload = sensor_position_write_payload(profile, position).map_err(|err| DeviceError::InvalidData(err.to_string()))?;
+        self.exchange(1, 0x15, &payload)
+            .map_err(|err| annotate_write_error("V2 传感器位置", err))?;
+        sleep(Duration::from_millis(80));
+        let confirmed = self
+            .read_beast_x_v2_sensor_position(profile)?
+            .ok_or_else(|| DeviceError::Verification("V2 传感器位置回读不可用".into()))?;
+        if confirmed != position {
+            return Err(DeviceError::Verification("V2 传感器位置回读与请求不一致".into()));
+        }
+        Ok(confirmed)
+    }
+
+    pub fn read_beast_x_v2_dynamic_dpi(&mut self, profile: u8) -> Result<Option<DynamicDpiCurve>, DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        // Public V2 client declares 9 here and decodes the reply's own count.
+        let Some(data) = self.optional_read_sized(1, 0x9A, &[profile], 9)? else {
+            return Ok(None);
+        };
+        decode_dynamic_dpi(&data)
+            .map(Some)
+            .ok_or_else(|| DeviceError::InvalidData("V2 动态 DPI 回包头、计数、倍率或长度无效".into()))
+    }
+
+    pub fn write_beast_x_v2_dynamic_dpi(&mut self, profile: u8, curve: &DynamicDpiCurve) -> Result<DynamicDpiCurve, DeviceError> {
+        self.require_beast_x_v2()?;
+        validate_profile_id(profile)?;
+        let payload = dynamic_dpi_write_payload(profile, curve).map_err(|err| DeviceError::InvalidData(err.to_string()))?;
+        self.exchange(1, 0x1A, &payload).map_err(|err| annotate_write_error("V2 动态 DPI", err))?;
+        sleep(Duration::from_millis(100));
+        let confirmed = self
+            .read_beast_x_v2_dynamic_dpi(profile)?
+            .ok_or_else(|| DeviceError::Verification("V2 动态 DPI 回读不可用".into()))?;
+        if &confirmed != curve {
+            return Err(DeviceError::Verification("V2 动态 DPI 回读与请求不一致".into()));
+        }
+        Ok(confirmed)
+    }
+
     pub fn read_receiver_images(&mut self) -> Result<Vec<ReceiverImageInfo>, DeviceError> {
         if self.connection() != "receiver" {
             return Ok(Vec::new());
@@ -570,21 +765,62 @@ impl HuanHid {
         Ok(())
     }
 
+    fn receive_receiver_status(&mut self) -> Result<Option<u8>, DeviceError> {
+        let mut rx = [0u8; HID_BUFFER_LEN];
+        let read = self.device.get_feature_report(&mut rx)?;
+        Ok(receiver_status(&rx[..read]))
+    }
+
+    /// Official `retrySetGetWithDelay`: exact status classification, bounded
+    /// polling/resend cadence, and a hard error if the receiver never confirms.
+    fn await_receiver_reply(&self, packet: &[u8; 64], first: Option<u8>, delay_ms: u64) -> Result<(), DeviceError> {
+        let device = &self.device;
+        let mut send = |request: &[u8; 64]| -> Result<(), hidapi::HidError> {
+            let mut tx = [0u8; HID_BUFFER_LEN];
+            tx[1..].copy_from_slice(request);
+            device.send_feature_report(&tx)
+        };
+        let mut receive = || -> Result<Option<u8>, hidapi::HidError> {
+            let mut rx = [0u8; HID_BUFFER_LEN];
+            let read = device.get_feature_report(&mut rx)?;
+            Ok(receiver_status(&rx[..read]))
+        };
+        let mut wait = |ms| sleep(Duration::from_millis(ms));
+        retry_receiver_completion(packet, first, &mut send, &mut receive, &mut wait, delay_ms).map_err(|error| match error {
+            ReceiverCompletionError::Transport(err) => DeviceError::Hid(err),
+            ReceiverCompletionError::NotAcknowledged { last_status, delay_ms } => DeviceError::Protocol(
+                ProtocolError::UnexpectedResponse(format!(
+                    "接收器未确认图片写入：状态 {}，延时 {}ms 的重试已耗尽",
+                    last_status.map(|value| format!("0x{value:02X}")).unwrap_or_else(|| "无响应".into()),
+                    delay_ms
+                )),
+            ),
+        })
+    }
+
     fn program_receiver_image_packet(&mut self, packet: &[u8; 64]) -> Result<(), DeviceError> {
         let mut tx = [0u8; HID_BUFFER_LEN];
         tx[1..].copy_from_slice(packet);
-        for _ in 0..3 {
-            self.device.send_feature_report(&tx)?;
-            for _ in 0..30 {
-                sleep(Duration::from_millis(1));
-                let mut rx = [0u8; HID_BUFFER_LEN];
-                let read = self.device.get_feature_report(&mut rx)?;
-                if rx[..read.min(3)].contains(&0xA1) {
-                    return Ok(());
-                }
-            }
-        }
-        Err(ProtocolError::Busy.into())
+        self.device.send_feature_report(&tx)?;
+        let first = self.receive_receiver_status()?;
+        self.await_receiver_reply(packet, first, PROGRAM_REPLY_DELAY_MS)
+    }
+
+    /// Official `getImageToFw`: group 5 command 0x80 with data 00 00 00 00 09.
+    /// Firmware static analysis shows this flushes the pending flash page and
+    /// triggers a zero-length validation read (the official request is length
+    /// 0 at offset 9). It is not the raw data-write operation.
+    fn flush_and_read_receiver_image(&mut self) -> Result<(), DeviceError> {
+        let mut packet = build_request(5, 0x80, &[0, 0, 0, 0, 9])?;
+        packet[2] = 0;
+        packet[3] = 5;
+        let mut tx = [0u8; HID_BUFFER_LEN];
+        tx[1..].copy_from_slice(&packet);
+        self.device.send_feature_report(&tx)?;
+        // Official uses commonDelay (30ms) before the first readback.
+        sleep(Duration::from_millis(FLUSH_READ_REPLY_DELAY_MS));
+        let first = self.receive_receiver_status()?;
+        self.await_receiver_reply(&packet, first, FLUSH_READ_REPLY_DELAY_MS)
     }
 
     /// Program one raw receiver image using the official packet layout. The
@@ -594,7 +830,7 @@ impl HuanHid {
     }
 
     /// Official multi-image session: locate once, program each image in order,
-    /// drain after each image, then signal update completion once.
+    /// flush/read back each image, then signal update completion once.
     pub fn program_receiver_images_raw(&mut self, images: &[(u16, u16, u8, Vec<u8>)]) -> Result<usize, DeviceError> {
         if self.connection() != "receiver" {
             return Err(DeviceError::InvalidData("仅接收器通道可写入 LCD 图片".into()));
@@ -604,14 +840,17 @@ impl HuanHid {
         for (width, height, kind, data) in images {
             all_packets.push(build_type1_program_packets(*width, *height, *kind, data).map_err(DeviceError::InvalidData)?);
         }
-        self.send_receiver_image_command(0x04, &[2], 1, COMMON_DELAY.as_millis() as u64)?;
+        self.send_receiver_image_command(0x04, &[2], 1, FLUSH_READ_REPLY_DELAY_MS)?;
         let mut total = 0usize;
         for packets in &all_packets {
             for packet in packets { self.program_receiver_image_packet(packet)?; }
             total += packets.len();
-            self.send_receiver_image_command(0x80, &[0, 0, 0, 0, 9], 5, COMMON_DELAY.as_millis() as u64)?;
+            // Official UI sleeps 50ms both before and after getImageToFw.
+            sleep(Duration::from_millis(COMMAND_GAP_MS));
+            self.flush_and_read_receiver_image()?;
+            sleep(Duration::from_millis(COMMAND_GAP_MS));
         }
-        self.send_receiver_image_command(0x05, &[], 1, COMMON_DELAY.as_millis() as u64)?;
+        self.send_receiver_image_command(0x05, &[], 1, FLUSH_READ_REPLY_DELAY_MS)?;
         Ok(total)
     }
 
@@ -692,7 +931,12 @@ impl HuanHid {
             for _ in 0..4 {
                 let mut rx = [0u8; HID_BUFFER_LEN];
                 let read = self.device.get_feature_report(&mut rx)?;
-                match parse_response(&rx[..read], group, cmd) {
+                let parsed = if self.uses_public_profile_framing() {
+                    parse_response_beast_x_v2(&rx[..read], group, cmd)
+                } else {
+                    parse_response(&rx[..read], group, cmd)
+                };
+                match parsed {
                     Ok(response) => return Ok(response.data),
                     Err(ProtocolError::Busy) => {
                         sleep(RETRY_DELAY);
@@ -741,7 +985,11 @@ impl HuanHid {
     }
 
     fn read_active_profile(&mut self) -> Result<u8, DeviceError> {
-        let data = self.exchange(0, 0x85, &[])?;
+        let data = if self.uses_public_profile_framing() {
+            self.exchange_sized(0, 0x85, &[], 1)?
+        } else {
+            self.exchange(0, 0x85, &[])?
+        };
         let value = *data
             .first()
             .ok_or_else(|| DeviceError::InvalidData("当前配置响应为空".into()))?;
@@ -755,7 +1003,11 @@ impl HuanHid {
 
     /// Official protocol `getProfileList`: group 0 command 0x86.
     pub fn read_profile_count(&mut self) -> Result<u8, DeviceError> {
-        let data = self.exchange(0, 0x86, &[])?;
+        let data = if self.uses_public_profile_framing() {
+            self.exchange_sized(0, 0x86, &[], 1)?
+        } else {
+            self.exchange(0, 0x86, &[])?
+        };
         data.first()
             .copied()
             .ok_or_else(|| DeviceError::InvalidData("配置数量响应为空".into()))
@@ -1041,7 +1293,12 @@ impl HuanHid {
         }
 
         // --- DPI stages and active stage ---
-        match self.exchange(1, 0x81, &[id, MAX_DPI_STAGES as u8]) {
+        let dpi_stages_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(1, 0x81, &[id], 10)
+        } else {
+            self.exchange(1, 0x81, &[id, MAX_DPI_STAGES as u8])
+        };
+        match dpi_stages_reply {
             Ok(data) => match parse_dpi_stages(&data) {
                 Ok((count, stages)) => {
                     profile.dpi_stage_count = count;
@@ -1051,7 +1308,12 @@ impl HuanHid {
             },
             Err(err) => warn_into(warnings, id, "DPI 阶段", err),
         }
-        match self.exchange(1, 0x82, &[id]) {
+        let active_stage_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(1, 0x82, &[id], 2)
+        } else {
+            self.exchange(1, 0x82, &[id])
+        };
+        match active_stage_reply {
             Ok(data) => {
                 if let Some(value) = data.get(1).copied() {
                     if (1..=MAX_DPI_STAGES as u8).contains(&value) {
@@ -1063,7 +1325,12 @@ impl HuanHid {
             }
             Err(err) => warn_into(warnings, id, "当前 DPI 阶段", err),
         }
-        profile.independent_xy = match self.exchange(1, 0x8D, &[id, 0]) {
+        let separate_axes_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(1, 0x8D, &[id], 2)
+        } else {
+            self.exchange(1, 0x8D, &[id, 0])
+        };
+        profile.independent_xy = match separate_axes_reply {
             Ok(data) => data.get(1).copied().unwrap_or(0) != 0,
             Err(err) => {
                 warn_into(warnings, id, "XY 独立灵敏度", err);
@@ -1090,7 +1357,12 @@ impl HuanHid {
         }
 
         // --- Performance switches ---
-        profile.polling_rate = match self.exchange(1, 0x80, &[id, 0])
+        let polling_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(1, 0x80, &[id], 2)
+        } else {
+            self.exchange(1, 0x80, &[id, 0])
+        };
+        profile.polling_rate = match polling_reply
             .ok()
             .and_then(|data| data.get(1).copied())
             .and_then(decode_polling_rate)
@@ -1101,7 +1373,12 @@ impl HuanHid {
                 1000
             }
         };
-        match self.exchange(1, 0x88, &[id, 0])
+        let lod_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(1, 0x88, &[id], 3)
+        } else {
+            self.exchange(1, 0x88, &[id, 0])
+        };
+        match lod_reply
             .ok()
             .and_then(|data| data.get(1).copied())
             .and_then(decode_lod)
@@ -1109,7 +1386,12 @@ impl HuanHid {
             Some(lod) => profile.lod_mm = lod,
             None => warnings.push(format!("配置 {id} 的静默高度读取失败或返回未知档位，已使用默认值")),
         }
-        profile.debounce_ms = match self.exchange(0, 0x88, &[id])
+        let debounce_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(0, 0x88, &[id], 2)
+        } else {
+            self.exchange(0, 0x88, &[id])
+        };
+        profile.debounce_ms = match debounce_reply
             .ok()
             .and_then(|data| data.get(1).copied())
         {
@@ -1119,14 +1401,24 @@ impl HuanHid {
                 4
             }
         };
-        profile.sleep_seconds = match self.exchange(0, 0x87, &[id, 0, 0]) {
+        let sleep_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(0, 0x87, &[id], 3)
+        } else {
+            self.exchange(0, 0x87, &[id, 0, 0])
+        };
+        profile.sleep_seconds = match sleep_reply {
             Ok(data) if data.len() >= 3 => u16::from_be_bytes([data[1], data[2]]),
             _ => {
                 warnings.push(format!("配置 {id} 的休眠时间读取失败，已使用默认值"));
                 300
             }
         };
-        profile.angle_tune_deg = match self.exchange(1, 0x94, &[id, 0])
+        let angle_tune_reply = if self.uses_public_profile_framing() {
+            self.exchange_sized(1, 0x94, &[id], 2)
+        } else {
+            self.exchange(1, 0x94, &[id, 0])
+        };
+        profile.angle_tune_deg = match angle_tune_reply
             .ok()
             .and_then(|data| data.get(1).copied())
         {
@@ -1159,6 +1451,32 @@ impl HuanHid {
             Ok(_) => warnings.push(format!("配置 {id} 的滚轮灯效响应长度异常，已禁止直接写入")),
             Err(err) => warn_into(warnings, id, "滚轮灯效", err),
         }
+        if self.model_key == "beast-x-v2" {
+            let mut read_failed = false;
+            let lod = match self.read_beast_x_v2_lod(id) {
+                Ok(value) => value,
+                Err(err) => { read_failed = true; warnings.push(format!("配置 {id} 的 V2 精确 LOD 读取失败：{err}")); None }
+            };
+            let bhop = match self.read_beast_x_v2_bhop(id) {
+                Ok(value) => value,
+                Err(err) => { read_failed = true; warnings.push(format!("配置 {id} 的 V2 BHop 读取失败：{err}")); None }
+            };
+            let sensor = match self.read_beast_x_v2_sensor_position(id) {
+                Ok(value) => value,
+                Err(err) => { read_failed = true; warnings.push(format!("配置 {id} 的 V2 传感器位置读取失败：{err}")); None }
+            };
+            let dynamic = match self.read_beast_x_v2_dynamic_dpi(id) {
+                Ok(value) => value,
+                Err(err) => { read_failed = true; warnings.push(format!("配置 {id} 的 V2 动态 DPI 读取失败：{err}")); None }
+            };
+            match (lod, bhop, sensor, dynamic) {
+                (Some((lod_tenths, lod_mode)), Some(bhop), Some(sensor_position), Some(dynamic_dpi)) if !read_failed => {
+                    profile.beast_x_v2 = Some(V2ProfileSettings { lod_tenths, lod_mode, bhop, sensor_position, dynamic_dpi });
+                }
+                (Some(_), Some(_), Some(_), Some(_)) => {}
+                _ => {}
+            }
+        }
         profile
     }
 
@@ -1170,7 +1488,16 @@ impl HuanHid {
         label: &str,
         warnings: &mut Vec<String>,
     ) -> bool {
-        match self.exchange(group, cmd, data) {
+        let reply = if self.uses_public_profile_framing() {
+            if let Some(&profile) = data.first() {
+                self.exchange_sized(group, cmd, &[profile], 2)
+            } else {
+                self.exchange(group, cmd, data)
+            }
+        } else {
+            self.exchange(group, cmd, data)
+        };
+        match reply {
             Ok(payload) => payload.get(1).copied().unwrap_or(0) != 0,
             Err(err) => {
                 warnings.push(format!("{label}读取失败：{err}"));
@@ -1180,6 +1507,9 @@ impl HuanHid {
     }
 
     pub fn read_snapshot(&mut self) -> Result<DeviceSnapshot, DeviceError> {
+        let model = crate::catalog::find_by_key(&self.model_key)
+            .unwrap_or_else(|| crate::catalog::find_by_key("huan").expect("HUAN catalog entry"));
+        let model_label = if model.key == "huan" { "HUAN 8K".to_string() } else { format!("{} 8K", model.name_en) };
         let mut warnings = Vec::new();
         let active = self.read_active_profile()?;
         let count = self
@@ -1189,7 +1519,8 @@ impl HuanHid {
             .unwrap_or(0);
         if count != PROFILE_COUNT {
             return Err(DeviceError::InvalidData(format!(
-                "设备报告配置数量为 {count}，此程序只支持三档配置的 HUAN 8K"
+                "设备报告配置数量为 {count}，{} 需要三档配置",
+                model.display_name()
             )));
         }
 
@@ -1215,7 +1546,7 @@ impl HuanHid {
         }
 
         Ok(DeviceSnapshot {
-            model: "HUAN 8K".into(),
+            model: model_label,
             connection: self.connection().into(),
             connection_label: self.connection_label().into(),
             vendor_id: VENDOR_ID,
@@ -1328,8 +1659,20 @@ impl HuanHid {
             })?;
             self.exchange(1, 0x00, &[id, key])?;
         }
-        if (current.lod_mm - target.lod_mm).abs() >= 0.005 {
-            self.exchange(1, 0x08, &[id, encode_lod(target.lod_mm)])?;
+        // When a V2 extension snapshot is present it owns the exact LOD write
+        // below, avoiding a coarse Standard write followed by another LOD write.
+        if target.beast_x_v2.is_none() && (current.lod_mm - target.lod_mm).abs() >= 0.005 {
+            if self.model_key == "beast-x-v2" {
+                // Public V2 client sends Standard mode explicitly for its
+                // three-byte coarse LOD write. Editing another field leaves
+                // this branch untouched, preserving a previously read mode.
+                let tenths = (target.lod_mm * 10.0).round() as u8;
+                let payload = lod_write_payload(id, tenths, LodMode::Standard)
+                    .map_err(|err| DeviceError::InvalidData(err.to_string()))?;
+                self.exchange(1, 0x08, &payload)?;
+            } else {
+                self.exchange(1, 0x08, &[id, encode_lod(target.lod_mm)])?;
+            }
         }
         if current.debounce_ms != target.debounce_ms {
             self.exchange(0, 0x08, &[id, target.debounce_ms])?;
@@ -1403,6 +1746,27 @@ impl HuanHid {
                 if !unchanged {
                     self.write_button(id, target_mapping)?;
                 }
+            }
+        }
+        if let Some(target_ext) = &target.beast_x_v2 {
+            if self.model_key != "beast-x-v2" {
+                return Err(DeviceError::InvalidData("仅 BEAST X V2 可写专属扩展设置".into()));
+            }
+            let old = current.beast_x_v2.as_ref();
+            let lod_changed = old.is_none_or(|value| {
+                value.lod_tenths != target_ext.lod_tenths || value.lod_mode != target_ext.lod_mode
+            });
+            if lod_changed {
+                self.write_beast_x_v2_lod(id, target_ext.lod_tenths, target_ext.lod_mode)?;
+            }
+            if old.is_none_or(|value| value.bhop != target_ext.bhop) {
+                self.write_beast_x_v2_bhop(id, target_ext.bhop)?;
+            }
+            if old.is_none_or(|value| value.sensor_position != target_ext.sensor_position) {
+                self.write_beast_x_v2_sensor_position(id, target_ext.sensor_position)?;
+            }
+            if old.is_none_or(|value| value.dynamic_dpi != target_ext.dynamic_dpi) {
+                self.write_beast_x_v2_dynamic_dpi(id, &target_ext.dynamic_dpi)?;
             }
         }
         if settle {

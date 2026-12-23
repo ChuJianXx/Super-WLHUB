@@ -110,8 +110,8 @@ await step("final-user-layout", async () => {
   await page.waitForTimeout(100);
   check("可返回查看设备当前主图片", (await page.locator(".receiver-preview-caption").innerText()).includes("当前图片 · 360×360") && (await page.locator(".receiver-preview-stage img").getAttribute("src")).includes("WL24.png"));
   const receiverReadOnlyText = await page.locator(".receiver-user-card").innerText();
-  check("接收器卡片明确冻结幻接收器模块并引导前往官方HUB", receiverReadOnlyText.includes("幻接收器模块暂停开发") && receiverReadOnlyText.includes("屏幕图片、随机图、配对与固件升级请使用万灵官方 HUB") && receiverReadOnlyText.includes("已移出后续 UI 设计范围") && (await page.locator(".receiver-official-notice button").innerText()).includes("前往官方 HUB"));
-  check("安全回滚版不渲染应用、暂存、上传或修改图片按钮", (await page.locator(".receiver-staging, .receiver-picked-actions, .receiver-apply-btn, .receiver-gallery-tools button, input[aria-label=导入自定义主图], input[aria-label=导入自定义随机图片]").count()) === 0);
+  check("接收器图片编辑入口明确限定为无线模式并提示断开数据线", receiverReadOnlyText.includes("仅在无线模式下操作接收器图片") && receiverReadOnlyText.includes("请断开鼠标数据线") && receiverReadOnlyText.includes("2.4GHz") && receiverReadOnlyText.includes("逐项等待确认并回读校验") && (await page.locator(".receiver-wireless-notice").count()) === 1 && (await page.locator(".receiver-official-notice").count()) === 0);
+  check("无线接收器模式恢复预设应用、暂存、上传与自定义图片编辑入口", (await page.locator(".receiver-staging, .receiver-picked-actions, .receiver-apply-btn, .receiver-gallery-tools button, input[aria-label=导入自定义主图], input[aria-label=导入自定义随机图片]").count()) >= 6);
   check("只读模式下当前两张图片与官方图库预览完整保留", (await page.locator(".receiver-current-thumb:not(.is-loading) img").count()) === 2 && (await page.locator(".receiver-preset").count()) === 25);
   const autoCardPlacement = await page.locator(".device-info-card .device-auto-switch").boundingBox();
   const statPlacement = await page.locator(".device-info-card .stat-grid:not(.performance-grid)").boundingBox();

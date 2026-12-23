@@ -506,6 +506,10 @@ pub fn decode_macro_steps(raw: &[u8]) -> Result<Vec<MacroStep>, String> {
 }
 pub const DPI_MIN: u16 = 50;
 pub const DPI_MAX: u16 = 30_000;
+/// Highest catalog DPI ceiling accepted by generic normalization. Per-model
+/// validation below applies the actual limit (30000 for most models, 50000
+/// for Beast X V2); DPI_MAX remains the default UI default/slider ceiling.
+pub const DPI_PROTOCOL_MAX: u16 = 50_000;
 pub const SLEEP_DISABLED: u16 = 0xFFFF;
 pub const POLLING_RATES: [u16; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
 pub const LOD_VALUES: [f32; 3] = [0.7, 1.0, 2.0];
@@ -575,6 +579,10 @@ pub struct ProfileSettings {
     #[serde(default)]
     pub buttons: Vec<ButtonMapping>,
     pub lighting: WheelLighting,
+    /// Exact V2-only settings. None means unknown/not applicable and must not
+    /// cause extension commands to be sent to other models.
+    #[serde(default, rename = "beastXv2")]
+    pub beast_x_v2: Option<crate::beast_x_v2::V2ProfileSettings>,
 }
 
 impl ProfileSettings {
@@ -611,6 +619,7 @@ impl ProfileSettings {
                 speed: 6,
                 raw_effect: default_wheel_effect(),
             },
+            beast_x_v2: None,
         }
     }
 
@@ -635,9 +644,9 @@ impl ProfileSettings {
         }
         for (index, stage) in self.dpi_stages.iter().enumerate() {
             for (axis, value) in [("X", stage.x), ("Y", stage.y)] {
-                if !(DPI_MIN..=DPI_MAX).contains(&value) || value % 50 != 0 {
+                if !(DPI_MIN..=DPI_PROTOCOL_MAX).contains(&value) || value % 50 != 0 {
                     return Err(format!(
-                        "第 {} 阶段 {axis} 轴 DPI 须为 50 的倍数且在 50..=30000 之间，收到 {value}",
+                        "第 {} 阶段 {axis} 轴 DPI 须为 50 的倍数且在 50..=50000 之间，收到 {value}",
                         index + 1
                     ));
                 }
@@ -693,6 +702,9 @@ impl ProfileSettings {
         }
 
         self.lighting.validate_and_normalize()?;
+        if let Some(v2) = &self.beast_x_v2 {
+            v2.validate().map_err(|err| format!("BEAST X V2 专属设置无效：{err}"))?;
+        }
         Ok(())
     }
 
@@ -725,6 +737,7 @@ impl ProfileSettings {
             && self.dpi_indicator == other.dpi_indicator
             && self.buttons == other.buttons
             && self.lighting == other.lighting
+            && self.beast_x_v2 == other.beast_x_v2
     }
 
     /// Inactive DPI slots are not returned by the device, so they carry no
@@ -1550,5 +1563,46 @@ mod macro_modifier_tests {
         }
         assert!(decode_macro_steps(&[9]).is_err());
         assert!(decode_macro_steps(&[10]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod v2_profile_persistence_tests {
+    use super::*;
+    use crate::beast_x_v2::{BhopDirection, V2ProfileSettings};
+
+    #[test]
+    fn legacy_profile_without_v2_field_deserializes_and_keeps_absent_extension() {
+        let legacy = ProfileSettings::default_for(2);
+        let mut value = serde_json::to_value(&legacy).unwrap();
+        assert!(value.get("beastXv2").is_some_and(|field| field.is_null()));
+        value.as_object_mut().unwrap().remove("beastXv2");
+        let restored: ProfileSettings = serde_json::from_value(value).unwrap();
+        assert!(restored.beast_x_v2.is_none());
+        assert!(legacy.semantically_equal(&restored));
+    }
+
+    #[test]
+    fn v2_extension_survives_json_roundtrip_and_participates_in_semantic_diff() {
+        let common = ProfileSettings::default_for(1);
+        let mut extended = common.clone();
+        extended.beast_x_v2 = Some(V2ProfileSettings::default());
+        assert!(!common.semantically_equal(&extended));
+        assert_ne!(common.beast_x_v2, extended.beast_x_v2);
+        let json = serde_json::to_string(&extended).unwrap();
+        assert!(json.contains("\"beastXv2\":{"));
+        let decoded: ProfileSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, extended);
+        assert!(decoded.semantically_equal(&extended));
+
+        let mut bhop_changed = extended.clone();
+        bhop_changed.beast_x_v2.as_mut().unwrap().bhop.direction = BhopDirection::Down;
+        assert!(!bhop_changed.semantically_equal(&extended));
+        let mut curve_changed = extended.clone();
+        curve_changed.beast_x_v2.as_mut().unwrap().dynamic_dpi.points[0].ratio_hundredths = 101;
+        assert!(!curve_changed.semantically_equal(&extended));
+        assert!(extended.validate_and_normalize().is_ok());
+        curve_changed.beast_x_v2.as_mut().unwrap().dynamic_dpi.points[0].ratio_hundredths = 801;
+        assert!(curve_changed.validate_and_normalize().is_err());
     }
 }
