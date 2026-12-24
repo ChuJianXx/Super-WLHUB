@@ -1262,7 +1262,11 @@ impl HuanHid {
     /// Official macro storage protocol (group 4). Slots are 1..=4.
     pub fn read_macro_size(&mut self, slot: u8) -> Result<u32, DeviceError> {
         validate_macro_slot(slot)?;
-        match self.exchange_sized(4, 0x81, &[0, slot], 6) {
+        // Empty HUAN slots immediately answer A2/busy. Treat that as the
+        // known empty-slot result without entering the long generic recovery
+        // path for a write-like "not ready" reply. A brief bounded probe still
+        // lets a genuinely populated slot return its size.
+        match self.exchange_attempts(4, 0x81, &[0, slot], self.report_type, 1, Some(6)) {
             Ok(data) if data.len() >= 6 => {
                 Ok(u32::from_be_bytes([data[2], data[3], data[4], data[5]]))
             }
@@ -1747,6 +1751,9 @@ impl HuanHid {
     ) -> Result<(), DeviceError> {
         let id = target.id;
         validate_profile_id(id)?;
+        if target.tracking_mode && !target.hyper_mode {
+            return Err(DeviceError::InvalidData("极速模式需要先开启高速模式".into()));
+        }
 
         if current.independent_xy != target.independent_xy {
             self.exchange(1, 0x0D, &[id, bool_byte(target.independent_xy)])?;

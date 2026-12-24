@@ -28,6 +28,15 @@ const AUTO_LOOP_INTERVAL: Duration = Duration::from_millis(100);
 const AUTO_FAILURE_RETRY: Duration = Duration::from_secs(3);
 const RECEIVER_IMAGE_WIRELESS_ONLY: &str =
     "接收器图片仅支持无线模式：请断开鼠标数据线，并通过已配对的 2.4GHz 接收器连接后再操作";
+const RECEIVER_IMAGE_WRITES_ENABLED: bool = false;
+
+fn ensure_receiver_image_writes_enabled() -> Result<(), String> {
+    if RECEIVER_IMAGE_WRITES_ENABLED {
+        Ok(())
+    } else {
+        Err("接收器图片写入已暂停：实机仍出现写入后异常，当前仅开放只读预览。本次操作未访问或修改接收器。".into())
+    }
+}
 
 /// Receiver images belong to the dongle and are available only when the HID
 /// transport actually resolved to the wireless receiver. `open_best` prefers
@@ -591,7 +600,7 @@ impl HubService {
         let result = {
             let mut session = self.hid_session.lock().unwrap();
             if session.is_none() {
-    match HuanHid::open_catalog() {
+                match HuanHid::open_catalog() {
                     Ok(link) => {
                         *session = Some(link);
                         Ok(())
@@ -1073,16 +1082,21 @@ impl HubService {
                 .switch(profile)?;
         } else {
             let _hid_guard = self.hid_lock.lock().unwrap();
-            let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
-            link.switch_profile(profile).map_err(|err| err.to_string())?;
+            let mut session = self.hid_session.lock().unwrap();
+            if session.is_none() {
+                *session = Some(HuanHid::open_catalog().map_err(|err| err.to_string())?);
+            }
+            if let Err(err) = session.as_mut().expect("HID session opened above").switch_profile(profile) {
+                *session = None;
+                return Err(err.to_string());
+            }
+            drop(session);
             let mut backend = self.backend.lock().unwrap();
             if let Some(device) = backend.find_mut(device_id) {
                 if let Some(snapshot) = device.real_snapshot.as_mut() {
                     snapshot.active_profile = profile;
                     snapshot.read_at = now_iso();
                     snapshot.connected = true;
-                } else if let Ok(snapshot) = link.read_snapshot() {
-                    device.real_snapshot = Some(snapshot);
                 }
                 device.error = None;
             }
@@ -1220,6 +1234,7 @@ impl HubService {
         let model = catalog::find_by_key(&model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
         catalog::validate_profile_for_model(model, &mut draft, &channel)?;
+        validate_mode_prerequisite(&draft)?;
         self.restore_software_baseline_if_needed(&id)?;
         if demo {
             self.apply_demo_profile(&id, draft)
@@ -2457,12 +2472,13 @@ impl HubService {
                 roots.push(PathBuf::from(value));
             }
         }
-        let suffixes = [
-            r"HUAN-HUB\HUAN-HUB.exe",
-            r"HUAN HUB\HUAN-HUB.exe",
-            r"WLMouse\HUAN-HUB\HUAN-HUB.exe",
-            r"Programs\HUAN-HUB\HUAN-HUB.exe",
-        ];
+    let suffixes = [
+        r"HUAN-HUB\HUAN-HUB.exe",
+        r"HUAN HUB\HUAN-HUB.exe",
+        r"WLMouse\HUAN-HUB\HUAN-HUB.exe",
+        r"Programs\HUAN-HUB\HUAN-HUB.exe",
+        r"WL MOUSE HUB\WL MOUSE HUB.exe",
+    ];
         for root in roots {
             for suffix in suffixes {
                 let candidate = root.join(suffix);
@@ -2733,6 +2749,7 @@ impl HubService {
         device_id: Option<&str>,
         selections: Vec<ReceiverImageSelection>,
     ) -> Result<ReceiverImageApplyResult, String> {
+        ensure_receiver_image_writes_enabled()?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
@@ -2878,6 +2895,7 @@ impl HubService {
     /// Replace only the main LCD image (index 1, type 1 RGB565) from a 360x360 PNG.
     /// Current bytes are backed up first; failure or readback mismatch attempts rollback.
     pub fn replace_receiver_main_image(&self, device_id: Option<&str>, png: Vec<u8>) -> Result<ReceiverImageWriteResult, String> {
+        ensure_receiver_image_writes_enabled()?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key)
@@ -3007,6 +3025,7 @@ impl HubService {
     /// Firmware 0.1.1.4 echoes [02] but keeps both stored raw image slots intact;
     /// this method intentionally does not claim a physical erase or rewrite them.
     pub fn clear_receiver_image_expressions(&self, device_id: Option<&str>) -> Result<String, String> {
+        ensure_receiver_image_writes_enabled()?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key)
@@ -3037,6 +3056,7 @@ impl HubService {
     /// Saves current images first, programs in one official session, reads every
     /// image back, and attempts rollback if any byte differs.
     pub fn restore_receiver_images_from_latest_export(&self, device_id: Option<&str>) -> Result<String, String> {
+        ensure_receiver_image_writes_enabled()?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
@@ -3249,6 +3269,14 @@ impl HubService {
             "manual",
         );
         Ok(self.live_state())
+    }
+}
+
+fn validate_mode_prerequisite(profile: &ProfileSettings) -> Result<(), String> {
+    if profile.tracking_mode && !profile.hyper_mode {
+        Err("极速模式需要先开启高速模式".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -4139,6 +4167,25 @@ mod tests {
             assert!(flag.load(Ordering::Acquire), "foreground operation must interrupt read-only previews");
         }
         assert!(!flag.load(Ordering::Acquire), "preview priority must be released when the foreground operation ends");
+    }
+
+    #[test]
+    fn receiver_image_writes_remain_disabled_until_real_device_issue_is_resolved() {
+        let error = ensure_receiver_image_writes_enabled().unwrap_err();
+        assert!(error.contains("仅开放只读预览") && error.contains("未访问或修改接收器"), "{error}");
+    }
+
+    #[test]
+    fn extreme_mode_requires_high_speed_mode() {
+        let mut profile = ProfileSettings::default_for(1);
+        profile.hyper_mode = false;
+        profile.tracking_mode = true;
+        assert_eq!(validate_mode_prerequisite(&profile).unwrap_err(), "极速模式需要先开启高速模式");
+        profile.tracking_mode = false;
+        assert!(validate_mode_prerequisite(&profile).is_ok());
+        profile.hyper_mode = true;
+        profile.tracking_mode = true;
+        assert!(validate_mode_prerequisite(&profile).is_ok());
     }
 
     fn demo_service(dir: &std::path::Path) -> Arc<HubService> {
