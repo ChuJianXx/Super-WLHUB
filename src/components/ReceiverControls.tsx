@@ -16,7 +16,8 @@ export const RECEIVER_PRESETS = [
 // and reuse its result while the app stays open.
 const previewCache = new Map<string, ReceiverImagePreview[]>();
 /** Receiver image editing is available only on the wireless receiver channel. */
-const RECEIVER_WRITE_ENABLED = true;
+// Real-device writes are still unsafe: keep receiver images strictly read-only.
+const RECEIVER_WRITE_ENABLED = false;
 
 type StagedImage = {
   key: string;

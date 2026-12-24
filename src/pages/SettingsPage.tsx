@@ -205,6 +205,24 @@ export function SettingsPage({
             {bootstrap.migratedFromV1 && <div className="data-note"><Info size={15} /><p>旧版配置已自动迁移。</p></div>}
           </section>
 
+
+          <section className="settings-card panel official-hub-card">
+            <div className="settings-card-head">
+              <span className="settings-head-icon"><ExternalLink size={19} /></span><h2>官方 HUB</h2>
+            </div>
+            <div className="official-hub-body">
+              <label className="official-hub-field">
+                <span>程序路径</span>
+                <input aria-label="官方 HUB 可执行文件路径" value={officialPath} maxLength={512} placeholder="选择官方 HUB 安装位置" onChange={(event) => setOfficialPath(event.target.value)} />
+              </label>
+              <div className="official-hub-actions">
+                <Button variant="secondary" size="sm" icon={<Search size={14} />} onClick={() => void detectOfficialHub()} loading={detectBusy}>自动检测</Button>
+                <Button variant="secondary" size="sm" icon={<Check size={14} />} onClick={() => void saveOfficialPath()}>保存</Button>
+                <Button variant="primary" size="sm" icon={<ExternalLink size={14} />} onClick={() => void launchOfficialHub()} loading={launchBusy}>启动官方 HUB</Button>
+              </div>
+              <p className="hub-helper">固件升级请在官方 HUB 中完成。</p>
+            </div>
+          </section>
         </div>
 
         <div className="settings-column">
@@ -246,23 +264,6 @@ export function SettingsPage({
             <p className="about-line">本地运行 · 非万灵官方发行版</p>
           </section>
 
-          <section className="settings-card panel official-hub-card">
-            <div className="settings-card-head">
-              <span className="settings-head-icon"><ExternalLink size={19} /></span><h2>官方 HUB</h2>
-            </div>
-            <div className="official-hub-body">
-              <label className="official-hub-field">
-                <span>程序路径</span>
-                <input aria-label="官方 HUB 可执行文件路径" value={officialPath} maxLength={512} placeholder="选择官方 HUB 安装位置" onChange={(event) => setOfficialPath(event.target.value)} />
-              </label>
-              <div className="official-hub-actions">
-                <Button variant="secondary" size="sm" icon={<Search size={14} />} onClick={() => void detectOfficialHub()} loading={detectBusy}>自动检测</Button>
-                <Button variant="secondary" size="sm" icon={<Check size={14} />} onClick={() => void saveOfficialPath()}>保存</Button>
-                <Button variant="primary" size="sm" icon={<ExternalLink size={14} />} onClick={() => void launchOfficialHub()} loading={launchBusy}>启动官方 HUB</Button>
-              </div>
-              <p className="hub-helper">固件升级请在官方 HUB 中完成。</p>
-            </div>
-          </section>
         </div>
       </div>
 

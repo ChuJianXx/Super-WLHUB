@@ -958,14 +958,14 @@ export function ProfilesPage({
                 title="高速模式"
                 description="高速模式有利于提高性能，但会增加功耗，可以和高回报率同时开启"
                 checked={working.hyperMode}
-                  onChange={(checked) => patch({ hyperMode: checked }, 0)}
+                  onChange={(checked) => patch(checked ? { hyperMode: true } : { hyperMode: false, trackingMode: false }, 0)}
                 icon={<Gauge size={15} />}
               />
               <ToggleTile
                 title="极速模式"
                 description="20K扫描率，极致性能，但会增加功耗，可以和高回报率同时开启，此模式需先开启高速模式"
                 checked={working.trackingMode}
-                  onChange={(checked) => patch({ trackingMode: checked }, 0)}
+                  onChange={(checked) => patch(checked ? { hyperMode: true, trackingMode: true } : { trackingMode: false }, 0)}
                 icon={<Zap size={15} />}
               />
               <ToggleTile

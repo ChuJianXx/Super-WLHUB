@@ -111,7 +111,7 @@ await step("final-user-layout", async () => {
   check("可返回查看设备当前主图片", (await page.locator(".receiver-preview-caption").innerText()).includes("当前图片 · 360×360") && (await page.locator(".receiver-preview-stage img").getAttribute("src")).includes("WL24.png"));
   const receiverReadOnlyText = await page.locator(".receiver-user-card").innerText();
   check("接收器编辑页采用官方式直接控制，不再重复显示无线连接说明小字", !receiverReadOnlyText.includes("仅在无线模式下操作接收器图片") && !receiverReadOnlyText.includes("请断开鼠标数据线") && (await page.locator(".receiver-wireless-notice").count()) === 0 && (await page.locator(".receiver-official-notice").count()) === 0);
-  check("无线接收器模式恢复预设应用、暂存、上传与自定义图片编辑入口", (await page.locator(".receiver-staging, .receiver-picked-actions, .receiver-apply-btn, .receiver-gallery-tools button, input[aria-label=导入自定义主图], input[aria-label=导入自定义随机图片]").count()) >= 6);
+  check("接收器图片写入暂停期间隐藏暂存、应用、上传与自定义编辑入口，只保留只读预览", (await page.locator(".receiver-staging, .receiver-picked-actions, .receiver-apply-btn, .receiver-gallery-tools button, input[aria-label=导入自定义主图], input[aria-label=导入自定义随机图片]").count()) === 0);
   check("只读模式下当前两张图片与官方图库预览完整保留", (await page.locator(".receiver-current-thumb:not(.is-loading) img").count()) === 2 && (await page.locator(".receiver-preset").count()) === 25);
   const autoCardPlacement = await page.locator(".device-info-card .device-auto-switch").boundingBox();
   const statPlacement = await page.locator(".device-info-card .stat-grid:not(.performance-grid)").boundingBox();
