@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowRight, BatteryCharging, Cable, Radio, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, BatteryCharging, Cable, ExternalLink, Radio, RefreshCw, SlidersHorizontal } from "lucide-react";
 
 type Version = { major: number; minor: number };
 type MacroEvent = { code: number; state: number; delay: number };
@@ -207,8 +207,25 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     } catch (cause) { setError(String(cause)); }
     finally { setBusy(false); }
   };
+  const openOfficialConfig = async () => {
+    setError(null);
+    try { await invoke("cmd_open_scyrox_official_config"); }
+    catch (cause) { setError(String(cause)); }
+  };
   const remapAction = async (key: number, value: string) => {
-    const [type, a] = value.split(":").map(Number);
+    const [type, a, b, c] = value.split(":").map(Number);
+    if (type === 3) {
+      if (!Number.isInteger(a) || a < 0 || a > 3 || !s.macros[a]?.events.length || !Number.isInteger(b) || b < 1 || b > 4 || !Number.isInteger(c) || c < 1 || c > 255) { setError("请选择已保存的宏"); return; }
+      stopRecording();
+      setSaving(`map-${key}`); setError(null); setNotice(null);
+      try {
+        const outcome = await invoke<Outcome>("cmd_write_scyrox_v6s_macro_binding", { pid, key, slot: a, mode: b, count: c });
+        if (outcome.overview) setOverview(outcome.overview);
+        if (outcome.success) setNotice(`${PHYSICAL_KEYS[key] ?? `按键 ${key}`}已绑定宏并回读确认`); else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      } catch (cause) { setError(String(cause)); }
+      finally { setSaving(null); }
+      return;
+    }
     if (type !== 0) return;
     const action = { kind: "mouse", action: a };
     stopRecording();
@@ -404,7 +421,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
         {select("按键消抖", "debounceRaw", s.debounceRaw, range(0, 30).map((value) => ({ value, label: `${value}` })))}
         {select("休眠时间", "sleepMs", s.sleepMs, [15000, 30000, 60000, 120000, 300000, 600000].map((value) => ({ value, label: `${value / 1000} 秒` })))}
         {select("传感器角度", "angleDegrees", s.angleRaw, range(-30, 30).map((value) => ({ value, label: `${value}°` })))}
-      </div><div className="v6s-toggles">{toggle("Motion Sync", "motionSync", s.motionSync)}{toggle("动态 DPI", "dynamicDpi", s.dynamicDpi)}{toggle("20K FPS 采样", "samplingMode", s.samplingMode)}{toggle("直线修正", "angleSnap", s.angleSnap)}</div></div>
+      </div><div className="v6s-toggles">{toggle("Motion Sync", "motionSync", s.motionSync)}{toggle("20K FPS 采样", "samplingMode", s.samplingMode)}{toggle("直线修正", "angleSnap", s.angleSnap)}<button type="button" className="v6s-official-link" onClick={() => void openOfficialConfig()}><ExternalLink size={13} /><span>去官网配置</span></button></div></div>
       {wired && <div className="panel v6s-slots"><div className="v6s-block-title"><h2>DPI 档位</h2><div className="v6s-dpi-count" aria-label="DPI 启用档数"><button aria-label="减少 DPI 档数" disabled={disabled || recording || s.dpiStageCount <= 1} onClick={() => void setDpiCount(s.dpiStageCount - 1)}>−</button><b>{s.dpiStageCount}</b><button aria-label="增加 DPI 档数" disabled={disabled || recording || s.dpiStageCount >= 5} onClick={() => void setDpiCount(s.dpiStageCount + 1)}>＋</button></div></div><div className="v6s-dpi-grid">
         {s.dpi.map((value, index) => { const enabled = index < s.dpiStageCount; return <div key={`${s.activeProfileIndex}-${index}-${value}`} className={`v6s-dpi-stage ${index === s.activeDpiLevel ? "active" : ""} ${enabled ? "" : "inactive"}`}><label><small>等级 {index + 1}{index === s.activeDpiLevel ? " · 当前" : !enabled ? " · 未启用" : ""}</small><input aria-label={`DPI 第 ${index + 1} 档`} type="number" min={100} max={50000} step={100} defaultValue={value} disabled={disabled || recording || saving !== null} onBlur={(event) => void saveDpi(index, event.currentTarget)} /></label>{enabled && index !== s.activeDpiLevel && <button disabled={disabled || recording || saving !== null} onClick={() => void selectDpiLevel(index)}>{saving === `dpi-level-${index}` ? "切换中…" : "切换到此档"}</button>}</div>; })}
       </div></div>}
@@ -479,6 +496,10 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
               {editableMapping
                 ? <select aria-label={label} value={value} disabled={disabled || recording || key === 0 || saving !== null} onChange={(e) => void remapAction(key, e.target.value)}>
                   {macro && <option value={`3:${mapping!.slot}:${mapping!.mode}:${mapping!.count}`}>{targetName}</option>}
+                  {s.macros.map((macroItem, slot) => {
+                    const macroValue = `3:${slot}:4:1`;
+                    return macroItem.events.length > 0 && macroValue !== value ? <option key={`macro-${slot}`} value={macroValue}>{`${macroItem.name.trim() || `宏 ${slot + 1}`} · 执行 1 次`}</option> : null;
+                  })}
                   {MOUSE_ACTIONS.map((name, action) => <option key={`m${action}`} value={`0:${action}`}>{name}</option>)}
                 </select>
                 : <b>{targetName}</b>}

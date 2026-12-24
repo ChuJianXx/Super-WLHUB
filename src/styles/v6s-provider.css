@@ -81,4 +81,5 @@
 .v6s-macro-bind input{width:66px}
 .v6s-macro-bind button{border:1px solid var(--mint);border-radius:8px;background:var(--mint-soft);color:var(--mint-ink);padding:7px 12px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
 .v6s-macro-bind button:disabled{opacity:.5;cursor:default}
+.v6s-official-link{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--mint);border-radius:9px;background:var(--mint-soft);color:var(--mint-ink);padding:7px 11px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
 @media(max-width:700px){.v6s-macro-meta{flex-wrap:wrap}.v6s-macro-meta select,.v6s-macro-meta input{flex-basis:160px}.v6s-macro-actions{justify-content:flex-start}.v6s-insert-mouse{margin-right:0}}

@@ -71,10 +71,13 @@ pub fn v6s_device_info(overview: &V6sReadOnlyOverview) -> crate::models::DeviceI
     }
 }
 
-/// Shared-list projection when only the inexpensive identifying overview has
-/// been refreshed. Detailed battery/firmware fields stay unknown until a full
-/// trusted overview is cached; nothing is fabricated.
-pub fn v6s_device_info_from_runtime(view: &crate::models::DeviceRuntimeView) -> crate::models::DeviceInfo {
+/// Shared-list projection using the latest trusted overview for firmware and
+/// battery metadata. Runtime identity/liveness/profile remain authoritative;
+/// without a cached overview the detailed fields stay unknown.
+pub fn v6s_device_info_from_runtime(
+    view: &crate::models::DeviceRuntimeView,
+    overview: Option<&V6sReadOnlyOverview>,
+) -> crate::models::DeviceInfo {
     let wired = view.device_id == "scyrox-v6s-wired";
     crate::models::DeviceInfo {
         id: view.device_id.clone(),
@@ -82,7 +85,14 @@ pub fn v6s_device_info_from_runtime(view: &crate::models::DeviceRuntimeView) -> 
         display_name: "赛洛斯 V6S".into(), demo: false, support_level: "verified".into(), ui_folder: "scyrox-v6s".into(),
         capabilities: v6s_model_capabilities(), connected: view.connected,
         sleeping: false, connection_label: if wired { "USB 有线直连" } else { "2.4GHz 无线接收器" }.into(),
-        firmware: "—".into(), battery_percent: None, charging: false,
+        firmware: overview
+            .and_then(|overview| overview.firmware_version)
+            .map(|version| format!("{}.{}", version.major, version.minor))
+            .unwrap_or_else(|| "—".into()),
+        battery_percent: overview.and_then(|overview| overview.mouse_card.battery_percent),
+        charging: overview
+            .and_then(|overview| overview.mouse_card.charging)
+            .unwrap_or(false),
         active_profile: view.active_profile.clamp(1, 4), profile_count: 4,
         fallback: crate::models::TargetSpec::Keep, error: view.error.clone(), active_local_profile_id: None,
     }

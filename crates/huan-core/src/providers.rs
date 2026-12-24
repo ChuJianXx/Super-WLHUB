@@ -38,6 +38,17 @@ impl DeviceProvider for ScyroxProvider {
 /// legacy Huan fallback. Adding a brand adds one implementation and entry here.
 pub static PROVIDERS: &[&(dyn DeviceProvider)] = &[&ScyroxProvider, &HuanProvider];
 
+/// Runtime-enumerated devices of non-Huan providers are not copied into the
+/// persisted Huan catalog. Scene validation uses this allowlist so rules may
+/// target a currently supported external device without inventing arbitrary
+/// persisted IDs. Huan devices remain valid only through persisted records.
+pub fn is_registered_external_device_id(id: &str) -> bool {
+    PROVIDERS
+        .iter()
+        .copied()
+        .any(|provider| provider.kind() != ProviderKind::Huan && provider.owns_device_id(id))
+}
+
 pub fn provider_for_device_id(id: &str) -> &'static dyn DeviceProvider {
     PROVIDERS.iter().copied().find(|provider| provider.owns_device_id(id))
         .expect("Huan fallback provider always owns unmatched legacy ids")
@@ -55,6 +66,10 @@ mod tests {
         assert_eq!(provider_for_device_id("scyrox-v6s-wired").kind(), ProviderKind::Scyrox);
         assert_eq!(provider_for_device_id("scyrox-v6s-receiver").kind(), ProviderKind::Scyrox);
         assert_eq!(provider_for_device_id("huan-0123").kind(), ProviderKind::Huan);
+        assert!(is_registered_external_device_id("scyrox-v6s-wired"));
+        assert!(is_registered_external_device_id("scyrox-v6s-receiver"));
+        assert!(!is_registered_external_device_id("scyrox-v6s-unknown"));
+        assert!(!is_registered_external_device_id("huan-0123"));
         assert_eq!(provider_for_model_key("scyrox-v6s").unwrap().profile_slots(), 4);
         assert_eq!(provider_for_model_key("huan").unwrap().profile_slots(), 3);
         assert!(provider_for_model_key("unknown-vendor").is_none());
