@@ -7,6 +7,7 @@ import { AutoPage } from "./pages/AutoPage";
 import { DevicePage } from "./pages/DevicePage";
 import { ProfilesPage, type PendingProfileSwitch } from "./pages/ProfilesPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { V6sProviderPage } from "./components/V6sProviderPage";
 import type {
   ActivityEvent,
   BackupInfo,
@@ -352,6 +353,7 @@ function HubApp() {
         : "等待万灵设备连接";
   const statusTone = demo || sleeping ? "amber" : live.connected ? "mint" : "red";
   const changeScenes = (next: SceneRule[]) => setScenes(next);
+  const selectedProviderIsScyrox = Boolean(live.selectedDeviceId?.startsWith("scyrox-v6s-"));
 
   return (
     <div className="root-frame">
@@ -391,7 +393,7 @@ function HubApp() {
             </div>
           )}
           <RetainedDevicePage
-              active={page === "device"}
+              active={page === "device" && !selectedProviderIsScyrox}
               live={live}
               profileMeta={profileMeta}
               activity={activity}
@@ -401,6 +403,9 @@ function HubApp() {
               onRefreshAll={refreshDevice}
               refreshing={refreshing}
           />
+          {selectedProviderIsScyrox && (page === "device" || page === "profiles") && (
+            <V6sProviderPage mode={page === "device" ? "device" : "config"} onNavigate={(next) => void navigate(next)} onLive={(next) => applyLive(next as LiveState)} />
+          )}
           {page === "auto" && (
             <AutoPage
               live={live}
@@ -412,7 +417,7 @@ function HubApp() {
               onNavigate={(next) => void navigate(next)}
             />
           )}
-          {page === "profiles" && (
+          {page === "profiles" && !selectedProviderIsScyrox && (
             <ProfilesPage
               live={live}
               profileMeta={profileMeta}

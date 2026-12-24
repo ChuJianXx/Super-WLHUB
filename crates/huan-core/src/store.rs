@@ -247,6 +247,18 @@ impl Store {
         self.inner.lock().unwrap().selected_device_id.clone()
     }
 
+    /// Persist selection of a device owned by a registered external provider.
+    /// Provider membership is validated by HubService before this is called.
+    pub fn select_external_device(&self, id: &str) -> Result<(), String> {
+        self.mutate(|state| {
+            if state.settings.demo_mode {
+                return Err("演示模式不能选择外接真实设备".into());
+            }
+            state.selected_device_id = Some(id.to_string());
+            Ok(())
+        })
+    }
+
     pub fn select_device(&self, id: &str) -> Result<DeviceRecord, String> {
         self.mutate(|state| {
             let record = state
@@ -999,7 +1011,10 @@ impl Store {
             .filter(|device| device.demo == state.settings.demo_mode)
             .map(|device| device.id.clone())
             .collect::<HashSet<_>>();
-        if !state
+        let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
+            crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox
+        });
+        if !external_real_selected && !state
             .selected_device_id
             .as_ref()
             .is_some_and(|id| active.contains(id))
@@ -1146,7 +1161,10 @@ fn ensure_mode_seed(state: &mut PersistedState, demo_mode: bool) {
         .as_ref()
         .and_then(|id| state.devices.iter().find(|device| &device.id == id))
         .is_some_and(|device| device.demo == demo_mode);
-    if !mode_has_selected {
+    let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
+        crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox
+    });
+    if !mode_has_selected && !external_real_selected {
         state.selected_device_id = state
             .devices
             .iter()
@@ -1506,8 +1524,13 @@ mod tests {
 
         assert!(store.upsert_scene(sample_scene("bad3", "C:\\game.exe", TargetSpec::Keep)).is_err());
         assert!(store
-            .upsert_scene(sample_scene("bad4", "game.exe", TargetSpec::Onboard { slot: 4 }))
+            .upsert_scene(sample_scene("bad4", "game.exe", TargetSpec::Onboard { slot: 5 }))
             .is_err());
+        // Shared scenes can target slot 4 of a four-slot non-WLMouse device.
+        // WLMouse execution still enforces the model's 1..=3 capability.
+        assert!(store
+            .upsert_scene(sample_scene("v6s-slot4", "game.exe", TargetSpec::Onboard { slot: 4 }))
+            .is_ok());
         let mut settings = AppSettings::default();
         settings.debounce_ms = 5000;
         assert!(store.update_settings(settings).is_err());

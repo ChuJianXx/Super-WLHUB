@@ -5,6 +5,10 @@ use time::OffsetDateTime;
 use crate::catalog::ModelCapabilities;
 
 pub const PROFILE_COUNT: u8 = 3;
+/// Maximum onboard slot accepted by the provider-neutral rule model.
+/// WLMouse still enforces its own 3-slot capability at execution time;
+/// Scyrox V6S uses all four slots.
+pub const GENERIC_ONBOARD_TARGET_LIMIT: u8 = 4;
 pub const MAX_DPI_STAGES: usize = 6;
 pub const STANDARD_BUTTON_CODES: [u8; 5] = [1, 2, 3, 4, 5];
 
@@ -917,8 +921,8 @@ impl Default for TargetSpec {
 impl TargetSpec {
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Onboard { slot } if !(1..=PROFILE_COUNT).contains(slot) => {
-                Err("目标配置槽位必须在 1..=3 之间".into())
+            Self::Onboard { slot } if !(1..=GENERIC_ONBOARD_TARGET_LIMIT).contains(slot) => {
+                Err("目标配置槽位必须在 1..=4 之间".into())
             }
             Self::Local { profile_id } if profile_id.trim().is_empty() => {
                 Err("本地软件配置目标缺少 profileId".into())
@@ -1040,7 +1044,10 @@ impl SceneRule {
                 || key.strip_prefix("device:").is_some_and(|v| !v.trim().is_empty())
                 || key
                     .strip_prefix("model:")
-                    .is_some_and(|v| crate::catalog::find_by_key(v).is_some());
+                    .is_some_and(|v| {
+                        crate::catalog::find_by_key(v).is_some()
+                            || v == crate::scyrox::V6S_MODEL_KEY
+                    });
             if !valid {
                 return Err(format!("场景目标键无效：{key}"));
             }
@@ -1052,8 +1059,13 @@ impl SceneRule {
     }
 
     pub fn applies_to(&self, device: &DeviceRecord) -> bool {
+        self.applies_to_identity(&device.id)
+    }
+
+    /// Provider-neutral scope check used by non-WLMouse devices as well.
+    pub fn applies_to_identity(&self, device_id: &str) -> bool {
         self.enabled
-            && (self.scope == "all" || self.device_ids.iter().any(|id| id == &device.id))
+            && (self.scope == "all" || self.device_ids.iter().any(|id| id == device_id))
     }
 
     pub fn matches_app(&self, app: &ForegroundApp) -> bool {
@@ -1072,9 +1084,15 @@ impl SceneRule {
     }
 
     pub fn resolve_target(&self, device: &DeviceRecord) -> TargetSpec {
+        self.resolve_target_for_identity(&device.id, &device.model_key)
+    }
+
+    /// Resolve a scene target without requiring a WLMouse catalog record.
+    /// Explicit device ID takes priority, then model key, then default.
+    pub fn resolve_target_for_identity(&self, device_id: &str, model_key: &str) -> TargetSpec {
         self.targets
-            .get(&format!("device:{}", device.id))
-            .or_else(|| self.targets.get(&format!("model:{}", device.model_key)))
+            .get(&format!("device:{device_id}"))
+            .or_else(|| self.targets.get(&format!("model:{model_key}")))
             .or_else(|| self.targets.get("default"))
             .cloned()
             .unwrap_or(TargetSpec::Keep)
