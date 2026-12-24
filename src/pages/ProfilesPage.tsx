@@ -339,6 +339,11 @@ export function ProfilesPage({
   const sleepMinutes = sleepDisabled ? 5 : clamp(Math.round(working.sleepSeconds / 60) || 1, 1, 30);
   const selectedInfo = live.devices.find((item) => item.id === live.selectedDeviceId);
   const supportedEffects = selectedInfo?.capabilities.lightEffects ?? [4, 5];
+  const pollingRates = !selectedInfo
+    ? POLLING_RATES
+    : (selectedInfo.connectionLabel.includes("2.4GHz")
+      ? selectedInfo.capabilities.pollingRatesWireless
+      : selectedInfo.capabilities.pollingRatesWired);
   const lightModeOptions = [...[1, 2, 4, 5, 6].filter((mode) => supportedEffects.includes(mode)), 0].map((mode) => ({ value: mode, label: lightModeLabel(mode) }));
   const lightModeValid = working.lighting.mode === 0 || supportedEffects.includes(working.lighting.mode);
   const commitDraft = (next: ProfileSettings | null, delay = 60) => {
@@ -354,6 +359,8 @@ export function ProfilesPage({
   };
 
   const patchLighting = (changes: Partial<WheelLighting>) => {
+    // 滚轮灯效写入仅 HUAN 有实机依据；其它型号保持原始只读数据。
+    if (selectedInfo?.modelKey !== "huan") return;
     const current = draftRef.current;
     if (current) {
       const continuous = changes.brightness !== undefined || changes.speed !== undefined;
@@ -835,7 +842,7 @@ export function ProfilesPage({
                 </div>
               </div>
               <Segmented
-                options={POLLING_RATES.map((rate) => ({
+            options={pollingRates.map((rate) => ({
                   value: rate,
                   label: rate >= 1000 ? `${rate / 1000}K` : String(rate),
                   hint: "Hz",
@@ -914,7 +921,7 @@ export function ProfilesPage({
                   />
                 </div>
               </div>
-              <div className="field-block angle-block">
+              {selectedInfo?.modelKey !== "beast-mini" && <div className="field-block angle-block">
                 <div className="field-block-head">
                   <span className="field-icon"><Crosshair size={17} /></span>
                   <div>
@@ -934,7 +941,7 @@ export function ProfilesPage({
                   accent={meta.color}
                 />
                 <div className="angle-scale-marks"><span>-30°</span><span>0°</span><span>30°</span></div>
-              </div>
+              </div>}
             </div>
 
             <div className="toggle-grid">
@@ -1083,7 +1090,7 @@ export function ProfilesPage({
             );
           })()}
 
-          <section className="edit-card lighting-card panel">
+          {selectedInfo?.modelKey === "huan" && <section className="edit-card lighting-card panel">
             <div className="edit-card-head">
               <span className="edit-card-icon"><Lightbulb size={19} /></span>
               <div><h3>滚轮灯效</h3></div>
@@ -1185,7 +1192,7 @@ export function ProfilesPage({
                 </div>
               </div>
             )}
-          </section>
+          </section>}
 
           <MacroEditor deviceId={live.selectedDeviceId} onChanged={() => void onRefreshAll()} />
         </div>

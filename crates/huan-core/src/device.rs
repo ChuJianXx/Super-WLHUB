@@ -25,6 +25,7 @@ use crate::receiver_protocol::{
 use crate::{PID_RECEIVER, PID_WIRED, VENDOR_ID};
 use encoding_rs::{GBK, UTF_16LE};
 use hidapi::{HidApi, HidDevice};
+use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::sleep;
@@ -71,10 +72,27 @@ pub struct HuanHid {
     receiver_available: bool,
     cancel: Option<Arc<AtomicBool>>,
     pub interface_description: String,
+    wire_trace_enabled: bool,
+    wire_sequence: u64,
+    wire_log: Vec<WireFrame>,
+}
+
+/// One raw Feature transaction exactly as sent or returned by the HID transport.
+/// Diagnostic tools enable tracing explicitly; normal HUB sessions keep it off
+/// and allocate no per-transaction strings.
+#[derive(Debug, Clone, Serialize)]
+pub struct WireFrame {
+    pub seq: u64,
+    pub direction: &'static str,
+    pub group: u8,
+    pub command: u8,
+    pub length: usize,
+    /// Complete byte string including the leading HID report ID (normally 0).
+    pub hex: String,
 }
 
 impl HuanHid {
-    fn new(device: HidDevice, transport_pid: u16, interface_description: String) -> Self {
+    fn new(device: HidDevice, transport_pid: u16, interface_description: String, wire_trace_enabled: bool) -> Self {
         Self {
             device,
             report_type: 2,
@@ -86,6 +104,9 @@ impl HuanHid {
             receiver_available: false,
             cancel: None,
             interface_description,
+            wire_trace_enabled,
+            wire_sequence: 0,
+            wire_log: Vec::new(),
         }
     }
 
@@ -93,6 +114,21 @@ impl HuanHid {
         self.cancel
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
+
+    fn record_wire(&mut self, direction: &'static str, group: u8, command: u8, bytes: &[u8]) {
+        if !self.wire_trace_enabled || self.wire_log.len() >= 50_000 {
+            return;
+        }
+        self.wire_sequence += 1;
+        self.wire_log.push(WireFrame {
+            seq: self.wire_sequence,
+            direction,
+            group,
+            command,
+            length: bytes.len(),
+            hex: bytes.iter().map(|byte| format!("{byte:02X}")).collect(),
+        });
     }
 
     /// Public WLMouse clients use one exact profile-read framing across the
@@ -135,7 +171,22 @@ impl HuanHid {
         Self::open_internal(true)
     }
 
+    /// Diagnostic-only catalog open retaining raw request/reply frames from
+    /// handshake through the caller's final command. Bounded to 50,000 frames
+    /// per handle; ordinary application paths never enable this allocation.
+    pub fn open_catalog_traced() -> Result<Self, DeviceError> {
+        Self::open_internal_with_trace(true, true)
+    }
+
+    pub fn take_wire_frames(&mut self) -> Vec<WireFrame> {
+        std::mem::take(&mut self.wire_log)
+    }
+
     fn open_internal(all_catalog: bool) -> Result<Self, DeviceError> {
+        Self::open_internal_with_trace(all_catalog, false)
+    }
+
+    fn open_internal_with_trace(all_catalog: bool, trace: bool) -> Result<Self, DeviceError> {
         let api = HidApi::new()?;
         let mut candidates: Vec<_> = api
             .device_list()
@@ -172,7 +223,7 @@ impl HuanHid {
                 info.interface_number(),
                 info.usage_page()
             );
-            let mut link = Self::new(dev, info.product_id(), description);
+            let mut link = Self::new(dev, info.product_id(), description, trace);
 
             // First ask the mouse-facing channel (report type 2).
             if let Ok(data) = link.exchange_with_type(0, 0x81, &[], 2, 2) {
@@ -254,7 +305,7 @@ impl HuanHid {
             if (pid == PID_WIRED && wired.is_some()) || (pid == PID_RECEIVER && receiver.is_some()) { continue; }
             let dev = match info.open_device(&api) { Ok(dev) => dev, Err(_) => continue };
             let description = format!("{}:{:04X} / interface {} / pairing", info.vendor_id(), pid, info.interface_number());
-            let link = Self::new(dev, pid, description);
+        let link = Self::new(dev, pid, description, false);
             if pid == PID_WIRED { wired = Some(link); } else { receiver = Some(link); }
         }
         match (wired, receiver) {
@@ -275,7 +326,7 @@ impl HuanHid {
                 && info.usage() == 0
         }) {
             if let Ok(dev) = info.open_device(&api) {
-                return Ok(Self::new(dev, PID_RECEIVER, format!("36A7:A863 / interface {} / pairing reopen", info.interface_number())));
+            return Ok(Self::new(dev, PID_RECEIVER, format!("36A7:A863 / interface {} / pairing reopen", info.interface_number()), false));
             }
         }
         Err(DeviceError::Unavailable("配对重启后尚未重新发现 HUAN 8K 接收器".into()))
@@ -906,6 +957,48 @@ impl HuanHid {
         attempts: usize,
         declared_len: Option<u8>,
     ) -> Result<Vec<u8>, DeviceError> {
+        let mut last = self.exchange_attempts(group, cmd, data, report_type, attempts, declared_len);
+        // BEAST G wired can ACK a real independent-XY write with A1, keep
+        // serving reads briefly, then answer every command with A0. Re-sending
+        // on the same handle never clears that state. Only an exhausted Busy
+        // takes this recovery path, with a bounded backoff for pending commit.
+        if matches!(last, Err(DeviceError::Protocol(ProtocolError::Busy))) {
+            for delay_ms in [120u64, 250, 500, 1000, 2000, 3000] {
+                sleep(Duration::from_millis(delay_ms));
+                if self.reopen_same_transport().is_ok() {
+                    last = self.exchange_attempts(group, cmd, data, report_type, attempts, declared_len);
+                    if !matches!(last, Err(DeviceError::Protocol(ProtocolError::Busy))) {
+                        break;
+                    }
+                }
+            }
+        }
+        last
+    }
+
+    /// Reopen only the already-identified vendor interface. Catalog identity,
+    /// report type, firmware and tracing state stay bound to this handle.
+    fn reopen_same_transport(&mut self) -> Result<(), DeviceError> {
+        let api = HidApi::new()?;
+        let info = api.device_list().find(|info| {
+            info.vendor_id() == VENDOR_ID
+                && info.product_id() == self.transport_pid
+                && info.usage_page() == 0xFFFF
+                && info.usage() == 0
+        }).ok_or(DeviceError::NoDevice)?;
+        self.device = info.open_device(&api)?;
+        Ok(())
+    }
+
+    fn exchange_attempts(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        report_type: u8,
+        attempts: usize,
+        declared_len: Option<u8>,
+    ) -> Result<Vec<u8>, DeviceError> {
         if self.is_cancelled() {
             return Err(DeviceError::Interrupted);
         }
@@ -919,6 +1012,7 @@ impl HuanHid {
 
         let mut last_error: Option<DeviceError> = None;
         for attempt in 0..attempts.max(1) {
+            self.record_wire("tx", group, cmd, &tx);
             self.device.send_feature_report(&tx)?;
             sleep(if group == 0 && cmd == 0x81 {
                 Duration::from_millis(68)
@@ -931,6 +1025,7 @@ impl HuanHid {
             for _ in 0..4 {
                 let mut rx = [0u8; HID_BUFFER_LEN];
                 let read = self.device.get_feature_report(&mut rx)?;
+                self.record_wire("rx", group, cmd, &rx[..read]);
                 let parsed = if self.uses_public_profile_framing() {
                     parse_response_beast_x_v2(&rx[..read], group, cmd)
                 } else {
@@ -1418,12 +1513,13 @@ impl HuanHid {
         } else {
             self.exchange(1, 0x94, &[id, 0])
         };
-        profile.angle_tune_deg = match angle_tune_reply
-            .ok()
-            .and_then(|data| data.get(1).copied())
-        {
-            Some(raw) => decode_angle_tune(raw),
-            None => {
+        profile.angle_tune_deg = match angle_tune_reply {
+            Ok(data) if data.get(1).is_some() => decode_angle_tune(data[1]),
+            // Confirmed on BEAST MINI 1.0.2.5 (A885/A886): g1:0x94 replies A3
+            // and the vendor HUB itself resets a manually set value to zero.
+            // Keep the neutral internal field without claiming a real reading.
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) if self.model_key == "beast-mini" => 0,
+            Err(_) | Ok(_) => {
                 warnings.push(format!("配置 {id} 的角度调整读取失败，已使用默认值"));
                 0
             }

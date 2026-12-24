@@ -5,7 +5,7 @@
 面向万灵鼠标的本地配置中心。把板载配置、灯效、按键映射和宏录制放到一个桌面界面里，并可按前台应用自动切换配置。完全本地运行，无云端依赖。
 
 > [!IMPORTANT]
-> **当前正式版：v0.27.3。** HUAN 8K 无线接收器图片事务已修复并在本项目实体设备完成写入、回读与恢复；其它目录型号及 BEAST X V2 的普通设置按官方配置、公开 WLMouse 协议与本地固件静态证据启用，非本项目逐型号实体验收。接手者先读 [协作者规则](AGENTS.md)、[型号适配矩阵](docs/MODEL_ADAPTATION_MATRIX.md) 与 [v0.27.3 发布说明](docs/RELEASE_NOTES_v0.27.3.md)。
+> **当前正式版：v0.9.0。** HUAN 8K 无线接收器图片事务已修复并在本项目实体设备完成写入、回读与恢复；其它目录型号及 BEAST X V2 的普通设置按官方配置、公开 WLMouse 协议与本地固件静态证据启用，非本项目逐型号实体验收。接手者先读 [协作者规则](AGENTS.md)、[型号适配矩阵](docs/MODEL_ADAPTATION_MATRIX.md) 与 [v0.9.0 发布说明](docs/RELEASE_NOTES_v0.9.0.md)。
 
 ![Super WLHUB 我的设备](screenshots/final-device.png)
 
@@ -42,19 +42,19 @@ HUAN 8K 在本项目完成真机验证；其余目录型号与 V2 依据官方�
 
 1. 关闭其它正在占用鼠标的配置工具。
 2. 使用数据线直连鼠标，或插入已配对的兼容接收器并打开鼠标；一次优先只连接一只待配置设备。
-3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.27.3_x64-setup.exe` 安装。旧已撤下版本不再提供；图片操作仅在 HUAN 无线接收器模式开放。
+3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.9.0_x64-setup.exe` 安装。旧已撤下版本不再提供；图片操作仅在 HUAN 无线接收器模式开放。
 4. 在“我的设备”查看状态；在“配置”修改板载设置；在“自动切换”添加应用规则。
 
 鼠标休眠时会保留最后读取的状态并显示“睡眠中 · 移动鼠标唤醒”，唤醒后自动刷新。首次启动或连接时自动备份当前配置；旧版数据目录继续沿用，已有设置和备份会保留并按新策略轮转。
 
-详细操作见 [使用指南](docs/USAGE.md)。当前版本见 [v0.27.3 发布说明](docs/RELEASE_NOTES_v0.27.3.md)；[v0.27.2](docs/RELEASE_NOTES_v0.27.2.md) 为上一正式版。v0.23.0–v0.27.2 的历史发布说明与事故证据保留在 `docs/`，不用于推断当前接收器写入范围或型号支持。
+详细操作见 [使用指南](docs/USAGE.md)。当前版本见 [v0.9.0 发布说明](docs/RELEASE_NOTES_v0.9.0.md)；[v0.27.3](docs/RELEASE_NOTES_v0.27.3.md) 为上一正式版。v0.23.0–v0.27.3 的历史发布说明与事故证据保留在 `docs/`，不用于推断当前接收器写入范围或型号支持。
 
 ## UI 设计交接
 
 - 接手入口：[docs/UI_DESIGN_HANDOFF.md](docs/UI_DESIGN_HANDOFF.md) — 技术栈、Mock 启动、页面/组件地图、设计令牌、截图、状态覆盖、测试方法与第一轮任务建议。
 - 协作边界与当前状态：[AGENTS.md](AGENTS.md) — 接收器写入门禁、证据要求、型号适配约定、UI规范与发布规则。
 - 初始交接压缩包：`handoff/Super-WLHUB-UI-Handoff-v0.23.5.zip`，包含当时的设计手册与基线截图，保留为交接快照。
-- 历史交付：[UI_HANDOFF_FOLLOWUP.md](docs/UI_HANDOFF_FOLLOWUP.md) 保留早期界面验收记录。v0.27.2 的传感器卡片重排与提示见其发布说明；v0.27.3 的无线图片修复、全型号静态启用、V2扩展、字段契约与远程诊断工具见 [当前发布说明](docs/RELEASE_NOTES_v0.27.3.md)。
+- 历史交付：[UI_HANDOFF_FOLLOWUP.md](docs/UI_HANDOFF_FOLLOWUP.md) 保留早期界面验收记录。v0.27.2 的传感器卡片重排与提示见其发布说明；v0.27.3 的无线图片修复、全型号静态启用、V2扩展与字段契约测试见该版发布说明；v0.9.0 的实机抓包适配、通道能力门禁、Busy恢复与完整发布验证见 [当前发布说明](docs/RELEASE_NOTES_v0.9.0.md)。
 - 界面内指引：“我的设备 → 接收器屏幕”的琥珀提示条说明模块暂停与官方 HUB 去向，并提供“前往官方 HUB”按钮；“设置 → 官方 HUB”保留路径检测与启动。
 
 ## 开发与验证
