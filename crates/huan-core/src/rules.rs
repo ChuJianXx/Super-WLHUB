@@ -49,6 +49,29 @@ pub fn desired_target_for_device(
     }
 }
 
+/// Provider-neutral scene evaluation. WLMouse devices keep using
+/// `desired_target_for_device`; other vendors can reuse the exact same rules
+/// with their own stable id/model namespace and fallback target.
+pub fn desired_target_for_identity(
+    scenes: &[SceneRule],
+    app: &ForegroundApp,
+    device_id: &str,
+    model_key: &str,
+    fallback: &TargetSpec,
+) -> (Option<String>, TargetSpec) {
+    let matched = if app.process_name.trim().is_empty() {
+        None
+    } else {
+        scenes
+            .iter()
+            .find(|scene| scene.applies_to_identity(device_id) && scene.matches_app(app))
+    };
+    match matched {
+        Some(scene) => (Some(scene.id.clone()), scene.resolve_target_for_identity(device_id, model_key)),
+        None => (None, fallback.clone()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

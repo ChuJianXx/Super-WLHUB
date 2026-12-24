@@ -12,6 +12,7 @@ use crate::models::{
     MACRO_SLOT_COUNT, MAX_MACRO_PAYLOAD,
 };
 use crate::rules;
+use crate::scyrox;
 use crate::receiver_image::{base64_encode, encode_type1_png, png_to_type1_rgb565};
 use crate::store::{Store, DEFAULT_REAL_DEVICE_ID};
 use std::collections::HashMap;
@@ -106,6 +107,177 @@ mod receiver_wireless_guard_tests {
             let error = ensure_real_device_writable(&record(key, false)).unwrap_err();
             assert!(error.contains("协议策略尚未登记"), "{key}: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod v6s_auto_hardware_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    #[ignore = "requires physical wired V6S; switches to slot 3 briefly and restores"]
+    fn v6s_shared_scene_target_debounces_switches_and_restores_on_real_hardware() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = HubService::open(dir.path(), false).unwrap();
+        let mut settings = service.store.settings();
+        settings.auto_switch_enabled = true;
+        settings.demo_mode = false;
+        settings.debounce_ms = 40;
+        let baseline = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().expect("wired V6S");
+        let original = baseline.snapshot.active_profile_index;
+        let target_index = if original == 2 { 3 } else { 2 };
+        let mut targets = BTreeMap::new();
+        targets.insert(format!("model:{}", scyrox::V6S_MODEL_KEY), TargetSpec::Onboard { slot: target_index + 1 });
+        let mut scene = SceneRule {
+            id: "v6s-auto-test".into(), process_name: "v6s-auto-isolated-test.exe".into(),
+            window_title_contains: String::new(), enabled: true, scope: "all".into(),
+            device_ids: Vec::new(), targets, note: "isolated test".into(), created_at: now_iso(),
+        };
+        scene.validate().unwrap();
+        let scenes = vec![scene];
+        let app = ForegroundApp {
+            process_name: "V6S-AUTO-ISOLATED-TEST.EXE".into(), executable_path: String::new(),
+            window_title: "isolated scene test".into(), pid: 999999,
+        };
+        let mut state = DeviceLoopState::default();
+        let mut origin = None;
+        // First observation only arms the shared debounce candidate.
+        drive_v6s_auto_switch(&service, &settings, &scenes, Some(&app), false, &mut state, &mut origin);
+        assert_eq!(scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap().snapshot.active_profile_index, original);
+        std::thread::sleep(Duration::from_millis(70));
+        // Second observation after the configured delay performs the real switch.
+        drive_v6s_auto_switch(&service, &settings, &scenes, Some(&app), false, &mut state, &mut origin);
+        let after_target = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap();
+        let switched = after_target.snapshot.active_profile_index == target_index && origin == Some(original);
+        // No matching app restores the original manual slot.
+        drive_v6s_auto_switch(&service, &settings, &scenes, None, false, &mut state, &mut origin);
+        let final_snapshot = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap();
+        // Defensive cleanup before assertions so a failed assertion cannot leave test slot active.
+        if final_snapshot.snapshot.active_profile_index != original {
+            let _ = scyrox::switch_v6s_profile(scyrox::V6S_WIRED_PID, original);
+        }
+        assert!(switched, "scene target/debounce did not switch and retain original slot");
+        assert_eq!(origin, None);
+        assert_eq!(final_snapshot.snapshot.active_profile_index, original);
+        assert_eq!(final_snapshot.snapshot.dpi, baseline.snapshot.dpi);
+        assert_eq!(final_snapshot.snapshot.macros, baseline.snapshot.macros);
+    }
+
+    #[test]
+    #[ignore = "requires physical wired V6S; switches briefly and restores"]
+    fn v6s_service_manual_switch_updates_shared_runtime_activity_and_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = HubService::open(dir.path(), false).unwrap();
+        let selected = service.select_device("scyrox-v6s-wired").unwrap();
+        assert_eq!(selected.selected_device_id.as_deref(), Some("scyrox-v6s-wired"));
+        assert!(selected.devices.iter().any(|device| device.id == "scyrox-v6s-wired" && device.connected && device.profile_count == 4));
+        let original = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap().snapshot.active_profile_index + 1;
+        let target = if original == 3 { 4 } else { 3 };
+        let switched = service.switch_scyrox_profile_manual_checked(target, "scyrox-v6s-wired").unwrap_or_else(|error| {
+            let _ = service.switch_device_profile_manual(original);
+            panic!("manual switch failed: {error}");
+        });
+        let restored = service.switch_scyrox_profile_manual_checked(original, "scyrox-v6s-wired").unwrap_or_else(|error| {
+            let _ = scyrox::switch_v6s_profile(scyrox::V6S_WIRED_PID, original - 1);
+            panic!("manual restore failed: {error}");
+        });
+        assert!(switched.runtime.devices.iter().any(|v| v.device_id == "scyrox-v6s-wired" && v.active_profile == target && v.last_switch.as_ref().is_some_and(|s| s.source == "manual")));
+        assert!(restored.runtime.devices.iter().any(|v| v.device_id == "scyrox-v6s-wired" && v.active_profile == original));
+        let activity = service.store.activity();
+        assert!(activity.iter().any(|event| event.kind == "manual" && event.profile == Some(target) && event.title.contains("赛洛斯 V6S")));
+        let actual = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap();
+        assert_eq!(actual.snapshot.active_profile_index + 1, original);
+    }
+
+    #[test]
+    #[ignore = "opens and closes notepad briefly; requires foreground desktop and wired V6S"]
+    fn v6s_real_foreground_notepad_scene_switches_and_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = HubService::open(dir.path(), true).unwrap();
+        let mut settings = service.store.settings();
+        settings.auto_switch_enabled = true;
+        settings.demo_mode = false;
+        settings.debounce_ms = 80;
+        service.store.update_settings(settings).unwrap();
+        let baseline = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().expect("wired V6S");
+        let original = baseline.snapshot.active_profile_index;
+        let target = if original == 2 { 3 } else { 2 };
+        let mut targets = BTreeMap::new();
+        targets.insert(format!("model:{}", scyrox::V6S_MODEL_KEY), TargetSpec::Onboard { slot: target + 1 });
+        let mut scene = SceneRule {
+            id: "v6s-notepad-foreground-test".into(), process_name: "notepad.exe".into(),
+            window_title_contains: String::new(), enabled: true, scope: "all".into(),
+            device_ids: Vec::new(), targets, note: "isolated temporary test".into(), created_at: now_iso(),
+        };
+        scene.validate().unwrap();
+        service.store.upsert_scene(scene).unwrap();
+        let _ = std::process::Command::new("taskkill").args(["/IM", "Notepad.exe", "/F"]).status();
+        let note_path = dir.path().join("v6s-foreground-notepad-test.txt");
+        std::fs::write(&note_path, "temporary foreground test document\r\n").unwrap();
+        let mut child = std::process::Command::new("notepad.exe").arg(&note_path).spawn().expect("launch notepad");
+        let mut switched = false;
+        let mut seen_foreground = std::collections::BTreeSet::new();
+        // Let the shared background loop own the HID during activation/debounce;
+        // sample foreground without touching the mouse, then read the slot once.
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(sample) = foreground::get_foreground_app() {
+                let entry = format!("{}|{}", sample.process_name, sample.window_title);
+                let saw_notepad = entry.starts_with("Notepad.exe|") || entry.starts_with("notepad.exe|");
+                seen_foreground.insert(entry);
+                if saw_notepad { break; }
+            }
+        }
+        // Allow foreground activation, shared debounce and the HID transaction
+        // to complete before the single independent hardware readback.
+        std::thread::sleep(Duration::from_millis(2500));
+        if let Ok(Some(overview)) = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)) {
+            switched = overview.snapshot.active_profile_index == target;
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        // Windows 11's Notepad is an app execution alias: the spawned process
+        // exits after activating the real application, so close that foreground
+        // application by its image name as well.
+        let _ = std::process::Command::new("taskkill").args(["/IM", "Notepad.exe", "/F"]).status();
+        eprintln!("foreground samples: {seen_foreground:?}");
+        let mut restored = false;
+        std::thread::sleep(Duration::from_millis(1500));
+        if let Ok(Some(overview)) = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)) {
+            restored = overview.snapshot.active_profile_index == original;
+        }
+        service.shutdown();
+        if !restored {
+            let _ = scyrox::switch_v6s_profile(scyrox::V6S_WIRED_PID, original);
+        }
+        let activity = service.store.activity();
+        let switch_logged = activity.iter().any(|event| {
+            event.kind == "auto" && event.source == "auto"
+                && event.title.contains("赛洛斯 V6S")
+                && event.title.contains(&format!("配置 {}", target + 1))
+                && event.process.as_deref().is_some_and(|name| name.eq_ignore_ascii_case("notepad.exe"))
+        });
+        let restore_logged = activity.iter().any(|event| {
+            event.kind == "auto" && event.source == "auto"
+                && event.title == "已恢复 赛洛斯 V6S 配置"
+                && event.profile == Some(original + 1)
+        });
+        let runtime_ok = service.live_state().runtime.devices.iter().any(|view| {
+            view.device_id == "scyrox-v6s-wired" && view.connected
+                && view.model_key == scyrox::V6S_MODEL_KEY
+                && view.active_profile == original + 1 && view.state == "restored"
+        });
+        eprintln!("shared activity entries: {}", activity.len());
+        eprintln!("shared runtime contains restored V6S: {runtime_ok}");
+        if !switch_logged || !restore_logged || !switched || !restored {
+            eprintln!("shared activity detail: {activity:?}");
+        }
+        assert!(switched, "real foreground notepad did not trigger target slot; samples={seen_foreground:?}");
+        assert!(restored, "leaving notepad did not restore original slot");
+        assert!(switch_logged, "target slot switch missing from shared activity: {activity:?}");
+        assert!(restore_logged, "original slot restore missing from shared activity: {activity:?}");
+        assert!(runtime_ok, "shared runtime did not expose restored V6S device");
     }
 }
 
@@ -418,7 +590,7 @@ impl HubService {
     pub fn live_state(&self) -> LiveState {
         let settings = self.store.settings();
         let selected_pref = self.store.selected_device_id();
-        let (devices, selected_id, device, device_error) = {
+        let (mut devices, selected_id, device, device_error) = {
             let backend = self.backend.lock().unwrap();
             let mut devices = Vec::new();
             let mut snapshots: HashMap<String, Option<DeviceSnapshot>> = HashMap::new();
@@ -438,7 +610,7 @@ impl HubService {
                 snapshots.insert(item.record.id.clone(), snapshot);
             }
             let selected_id = selected_pref
-                .filter(|id| backend.find(id).is_some())
+                .filter(|id| backend.find(id).is_some() || id.starts_with("scyrox-v6s-"))
                 .or_else(|| backend.devices.first().map(|d| d.record.id.clone()));
             let selected_snapshot = selected_id
                 .as_ref()
@@ -455,10 +627,18 @@ impl HubService {
                 });
             (devices, selected_id, selected_snapshot, selected_error)
         };
-        let connected = devices.iter().any(|d| d.connected);
         let mut runtime = self.runtime.lock().unwrap().clone();
+        if !devices.iter().any(|info| info.id.starts_with("scyrox-v6s-")) {
+            if let Some(view) = runtime.devices.iter().find(|view| view.device_id.starts_with("scyrox-v6s-")) {
+                devices.push(scyrox::v6s_device_info_from_runtime(view));
+            }
+        }
+        let connected = devices.iter().any(|d| d.connected);
         runtime.demo_mode = settings.demo_mode;
-        runtime.devices.retain(|view| devices.iter().any(|d| d.id == view.device_id));
+        runtime.devices.retain(|view| {
+            devices.iter().any(|d| d.id == view.device_id)
+                || view.device_id == "scyrox-v6s-wired" || view.device_id == "scyrox-v6s-receiver"
+        });
         for info in &devices {
             if !runtime.devices.iter().any(|view| view.device_id == info.id) {
                 runtime.devices.push(default_runtime_view(info));
@@ -510,6 +690,70 @@ impl HubService {
         let settings = self.store.settings();
         if !settings.demo_mode {
             self.scan_real(true)?;
+        }
+        Ok(self.live_state())
+    }
+
+    /// Manual V6S profile selection through the same service/runtime/activity
+    /// boundary as WLMouse profile switching. `slot` is the user-facing 1..=4.
+    pub fn switch_scyrox_profile_manual_checked(&self, slot: u8, device_id: &str) -> Result<LiveState, String> {
+        let overview = scyrox::read_v6s_overview(None).map_err(|error| error.to_string())?
+            .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?;
+        let expected = match overview.role {
+            scyrox::V6sConnectionRole::WiredMouse => "scyrox-v6s-wired",
+            scyrox::V6sConnectionRole::Receiver => "scyrox-v6s-receiver",
+        };
+        if device_id != expected {
+            return Err(format!("请求的 V6S 设备通道 {device_id} 当前未连接；当前为 {expected}"));
+        }
+        self.switch_device_profile_manual(slot)
+    }
+
+    pub fn switch_device_profile_manual(&self, slot: u8) -> Result<LiveState, String> {
+        if !(1..=4).contains(&slot) {
+            return Err("V6S 配置槽位必须是 1–4".into());
+        }
+        let overview = scyrox::read_v6s_overview(None).map_err(|error| error.to_string())?
+            .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?;
+        let (pid, device_id) = match overview.role {
+            scyrox::V6sConnectionRole::WiredMouse => (scyrox::V6S_WIRED_PID, "scyrox-v6s-wired"),
+            scyrox::V6sConnectionRole::Receiver => (scyrox::V6S_RECEIVER_PID, "scyrox-v6s-receiver"),
+        };
+        let outcome = scyrox::switch_v6s_profile(pid, slot - 1).map_err(|error| error.to_string())?;
+        if !outcome.success {
+            log_event(&self.store, "error", "切换 V6S 配置失败", outcome.message.clone(), Some(slot), None, "manual");
+            return Err(outcome.message);
+        }
+        {
+            let mut runtime = self.runtime.lock().unwrap();
+            let view = runtime.devices.iter_mut().find(|view| view.device_id == device_id);
+            let view = match view {
+                Some(view) => view,
+                None => {
+                    runtime.devices.push(DeviceRuntimeView {
+                        device_id: device_id.into(),
+                        display_name: "赛洛斯 V6S".into(),
+                        model_key: scyrox::V6S_MODEL_KEY.into(),
+                        ..DeviceRuntimeView::default()
+                    });
+                    runtime.devices.last_mut().unwrap()
+                }
+            };
+            view.connected = true;
+            view.active_profile = slot;
+            view.state = "switched".into();
+            view.message = format!("已手动切换到配置 {slot}");
+            view.target = Some(TargetSpec::Onboard { slot });
+            view.error = None;
+            view.candidate_since = None;
+            view.last_switch = Some(LastSwitch {
+                timestamp: now_iso(), process_name: String::new(), profile: slot,
+                rule_id: None, source: "manual".into(), success: true,
+                message: outcome.message.clone(),
+            });
+        }
+        if outcome.changed {
+            log_event(&self.store, "manual", format!("已手动将赛洛斯 V6S 切换到配置 {slot}"), outcome.message, Some(slot), None, "manual");
         }
         Ok(self.live_state())
     }
@@ -2013,6 +2257,29 @@ impl HubService {
     }
 
     pub fn select_device(&self, id: &str) -> Result<LiveState, String> {
+        if crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox {
+            let overview = scyrox::read_v6s_overview(None).map_err(|error| error.to_string())?
+                .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?;
+            let wired = matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse);
+            let actual = if wired { "scyrox-v6s-wired" } else { "scyrox-v6s-receiver" };
+            if id != actual {
+                return Err(format!("请求的 V6S 通道 {id} 当前未连接；当前为 {actual}"));
+            }
+            self.store.select_external_device(id)?;
+            let mut runtime = self.runtime.lock().unwrap();
+            if let Some(view) = runtime.devices.iter_mut().find(|view| view.device_id == id) {
+                view.connected = true;
+                view.active_profile = overview.snapshot.active_profile_index + 1;
+            } else {
+                runtime.devices.push(DeviceRuntimeView {
+                    device_id: id.into(), display_name: "赛洛斯 V6S".into(), model_key: scyrox::V6S_MODEL_KEY.into(),
+                    connected: true, active_profile: overview.snapshot.active_profile_index + 1,
+                    state: "observing".into(), message: "已选择赛洛斯 V6S".into(), ..DeviceRuntimeView::default()
+                });
+            }
+            drop(runtime);
+            return Ok(self.live_state());
+        }
         self.store.select_device(id)?;
         Ok(self.live_state())
     }
@@ -3501,11 +3768,49 @@ fn changed_fields(old: &ProfileSettings, new: &ProfileSettings) -> Vec<String> {
     fields
 }
 
+fn refresh_scyrox_presence(service: &Arc<HubService>) {
+    let observed = scyrox::read_v6s_overview(None);
+    let mut runtime = service.runtime.lock().unwrap();
+    runtime.devices.retain(|view| !view.device_id.starts_with("scyrox-v6s-") || matches!(&observed, Ok(Some(_))));
+    match observed {
+        Ok(Some(overview)) => {
+            let wired = matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse);
+            let id = if wired { "scyrox-v6s-wired" } else { "scyrox-v6s-receiver" };
+            let active = overview.snapshot.active_profile_index + 1;
+            if let Some(view) = runtime.devices.iter_mut().find(|view| view.device_id == id) {
+                view.connected = true;
+                // Presence polling must not overwrite a slot committed by a
+                // concurrent manual/auto transaction with an older read.
+                if view.state == "offline" {
+                    view.state = "observing".into();
+                    view.message = "等待目标应用".into();
+                }
+            } else {
+                runtime.devices.push(DeviceRuntimeView {
+                    device_id: id.into(), display_name: "赛洛斯 V6S".into(),
+                    model_key: scyrox::V6S_MODEL_KEY.into(), connected: true,
+                    active_profile: active, state: "observing".into(),
+                    message: "V6S 在线，等待共用自动切换引擎评估".into(),
+                    ..DeviceRuntimeView::default()
+                });
+            }
+        }
+        _ => {
+            for view in runtime.devices.iter_mut().filter(|view| view.device_id.starts_with("scyrox-v6s-")) {
+                view.connected = false;
+                view.state = "offline".into();
+                view.message = "赛洛斯 V6S 未连接".into();
+            }
+        }
+    }
+}
+
 fn monitor_loop(weak: Weak<HubService>) {
     let Some(service) = weak.upgrade() else {
         return;
     };
     service.scan_real(false).ok();
+    refresh_scyrox_presence(&service);
     drop(service);
     loop {
         sleep(Duration::from_millis(900));
@@ -3516,6 +3821,178 @@ fn monitor_loop(weak: Weak<HubService>) {
             return;
         }
         service.scan_real(false).ok();
+        refresh_scyrox_presence(&service);
+    }
+}
+
+/// V6S branch of the same foreground-driven auto-switch loop. It shares the
+/// stored scenes, debounce setting, foreground sample and activity log. It is
+/// invoked only when the foreground identity or enabled state changes, so HID
+/// is not polled at the 100ms loop cadence.
+fn v6s_reset_candidate(state: &mut DeviceLoopState) {
+    state.candidate_key = None;
+    state.candidate_since = None;
+}
+
+fn drive_v6s_auto_switch(
+    service: &Arc<HubService>,
+    settings: &AppSettings,
+    scenes: &[SceneRule],
+    app: Option<&ForegroundApp>,
+    is_self: bool,
+    state: &mut DeviceLoopState,
+    origin: &mut Option<u8>,
+) {
+    // Pure rule precheck: unrelated foreground apps must not touch HID at all.
+    // A restore still needs the device even when the current app is unrelated.
+    if origin.is_none() && !settings.demo_mode && settings.auto_switch_enabled && !is_self {
+        if let Some(app_ref) = app {
+            let wanted = ["scyrox-v6s-wired", "scyrox-v6s-receiver"].iter().any(|id| {
+                let (_, desired) = rules::desired_target_for_identity(scenes, app_ref, id, scyrox::V6S_MODEL_KEY, &TargetSpec::Keep);
+                !matches!(desired, TargetSpec::Keep)
+            });
+            if !wanted {
+                v6s_reset_candidate(state);
+                return;
+            }
+        } else {
+            v6s_reset_candidate(state);
+            return;
+        }
+    }
+    if app.is_none() && origin.is_none() {
+        v6s_reset_candidate(state);
+        return;
+    }
+    let overview = match scyrox::read_v6s_overview(None) {
+        Ok(Some(overview)) => overview,
+        Ok(None) => { v6s_reset_candidate(state); return; }
+        Err(error) => {
+            v6s_reset_candidate(state);
+            let key = "v6s-auto-state-read".to_string();
+            let should_log = state.last_logged_failure.as_ref().is_none_or(|(last, at)| last != &key || at.elapsed() >= Duration::from_secs(15));
+            if should_log {
+                log_event(&service.store, "error", "V6S 自动切换状态读取失败", error.to_string(), None, app.map(|item| item.process_name.clone()), "auto");
+                state.last_logged_failure = Some((key, Instant::now()));
+            }
+            return;
+        }
+    };
+    let pid = match overview.role {
+        scyrox::V6sConnectionRole::WiredMouse => scyrox::V6S_WIRED_PID,
+        scyrox::V6sConnectionRole::Receiver => scyrox::V6S_RECEIVER_PID,
+    };
+    let active = overview.snapshot.active_profile_index;
+    let device_id = if pid == scyrox::V6S_WIRED_PID { "scyrox-v6s-wired" } else { "scyrox-v6s-receiver" };
+    let product_label = "赛洛斯 V6S";
+    state.view.device_id = device_id.into();
+    state.view.display_name = product_label.into();
+    state.view.model_key = scyrox::V6S_MODEL_KEY.into();
+    state.view.connected = true;
+    state.view.active_profile = active + 1;
+    state.view.error = None;
+    let target = if settings.demo_mode || !settings.auto_switch_enabled || is_self {
+        (None, TargetSpec::Keep)
+    } else if let Some(app_ref) = app {
+        rules::desired_target_for_identity(scenes, app_ref, device_id, scyrox::V6S_MODEL_KEY, &TargetSpec::Keep)
+    } else {
+        (None, TargetSpec::Keep)
+    };
+    let (rule_id, target) = target;
+    let TargetSpec::Onboard { slot } = target else {
+        v6s_reset_candidate(state);
+        // Keep/none: restore the slot that was active before automatic
+        // override. Manual selections are never overwritten while no rule
+        // applies.
+        if let Some(original) = *origin {
+            if active == original {
+                *origin = None;
+                state.view.state = "observing".into();
+                state.view.message = "等待目标应用".into();
+                return;
+            }
+            let reason = if is_self { "已切换到 Super WLHUB" } else if !settings.auto_switch_enabled { "自动切换已暂停" } else { "已离开目标应用" };
+            match scyrox::switch_v6s_profile(pid, original) {
+                Ok(outcome) if outcome.success => {
+                    *origin = None;
+                    state.last_failure = None;
+                    state.view.state = "restored".into();
+                    state.view.message = format!("{reason}，已恢复配置 {}", original + 1);
+                    state.view.active_profile = original + 1;
+                    log_event(&service.store, "auto", format!("已恢复 {product_label} 配置"), format!("{reason}，恢复配置 {}", original + 1), Some(original + 1), app.map(|a| a.process_name.clone()), "auto");
+                }
+                Ok(outcome) => {
+                    let message = format!("{product_label} 恢复失败：{}", outcome.message);
+                    state.last_failure = Some((format!("restore:{original}"), Instant::now()));
+                    log_event(&service.store, "error", format!("自动恢复失败 · {product_label}"), message, Some(original + 1), app.map(|a| a.process_name.clone()), "auto");
+                }
+                Err(error) => {
+                    state.last_failure = Some((format!("restore:{original}"), Instant::now()));
+                    log_event(&service.store, "error", format!("自动恢复失败 · {product_label}"), error.to_string(), Some(original + 1), app.map(|a| a.process_name.clone()), "auto");
+                }
+            }
+        }
+        return;
+    };
+    if !(1..=4).contains(&slot) {
+        v6s_reset_candidate(state);
+        return;
+    }
+    let target_index = slot - 1;
+    if active == target_index {
+        v6s_reset_candidate(state);
+        state.view.state = "switched".into();
+        state.view.message = format!("当前配置 {slot} 已匹配目标应用");
+        state.view.target = Some(TargetSpec::Onboard { slot });
+        state.view.matched_rule_id = rule_id.clone();
+        if *origin == Some(target_index) {
+            *origin = None;
+        }
+        return;
+    }
+    let process_key = app.map(|a| a.process_name.to_lowercase()).unwrap_or_default();
+    let key = format!("{process_key}|{slot}|{}", rule_id.as_deref().unwrap_or("fallback"));
+    if state.candidate_key.as_deref() != Some(key.as_str()) {
+        state.candidate_key = Some(key.clone());
+        state.candidate_since = Some(Instant::now());
+        state.last_failure = None;
+    }
+    state.view.state = "candidate".into();
+    state.view.message = format!("观察到目标应用，等待切换至配置 {slot}");
+    state.view.target = Some(TargetSpec::Onboard { slot });
+    state.view.matched_rule_id = rule_id.clone();
+    state.view.candidate_since = state.candidate_since.map(|value| value.elapsed().as_millis().to_string());
+    let elapsed = state.candidate_since.map(|since| since.elapsed().as_millis() as u64).unwrap_or(0);
+    if elapsed < settings.debounce_ms {
+        return;
+    }
+    if let Some((failure_key, at)) = &state.last_failure {
+        if failure_key == &key && at.elapsed() < AUTO_FAILURE_RETRY {
+            return;
+        }
+    }
+    match scyrox::switch_v6s_profile(pid, target_index) {
+        Ok(outcome) if outcome.success => {
+            if origin.is_none() {
+                *origin = Some(active);
+            }
+            v6s_reset_candidate(state);
+            state.last_failure = None;
+            state.view.state = "switched".into();
+            state.view.message = format!("已自动切换到配置 {slot}");
+            state.view.active_profile = target_index + 1;
+            state.view.candidate_since = None;
+            let process = app.map(|a| a.process_name.clone());
+            log_event(&service.store, "auto", format!("已为 {} 将 {product_label} 切换到配置 {slot}", process.clone().unwrap_or_default()), format!("{product_label} · 配置 {} · 由共用自动切换规则应用", slot), Some(slot), process, "auto");
+        }
+        Ok(outcome) => {
+            state.last_failure = Some((key, Instant::now()));
+            log_event(&service.store, "error", format!("自动切换失败 · {product_label}"), outcome.message, Some(slot), app.map(|a| a.process_name.clone()), "auto");
+        }
+        Err(error) => {
+            state.last_failure = Some((key, Instant::now()));
+            log_event(&service.store, "error", format!("自动切换失败 · {product_label}"), error.to_string(), Some(slot), app.map(|a| a.process_name.clone()), "auto");
+        }
     }
 }
 
@@ -3528,6 +4005,9 @@ fn auto_switch_loop(weak: Weak<HubService>) {
         })
         .unwrap_or_default();
     let mut states: HashMap<String, DeviceLoopState> = HashMap::new();
+    let mut v6s_state = DeviceLoopState::default();
+    let mut v6s_origin: Option<u8> = None;
+    let mut v6s_last_key = String::from("__init__");
 
     loop {
         sleep(AUTO_LOOP_INTERVAL);
@@ -3996,12 +4476,37 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             }
         }
 
+        if !settings.demo_mode {
+            let app_key = format!(
+                "{}|{}|{}|{}",
+                process_key,
+                app.as_ref().map(|a| a.window_title.as_str()).unwrap_or(""),
+                settings.auto_switch_enabled,
+                is_self,
+            );
+            if app_key != v6s_last_key {
+                drive_v6s_auto_switch(
+                    &service,
+                    &settings,
+                    &scenes,
+                    app.as_ref(),
+                    is_self,
+                    &mut v6s_state,
+                    &mut v6s_origin,
+                );
+                v6s_last_key = app_key;
+            }
+        }
+
         let selected_id = service.store.selected_device_id();
         let mut runtime = service.runtime.lock().unwrap();
         runtime.devices = inputs
             .iter()
             .filter_map(|input| states.get(&input.record.id).map(|state| state.view.clone()))
             .collect();
+        if !v6s_state.view.device_id.is_empty() {
+            runtime.devices.push(v6s_state.view.clone());
+        }
         runtime.current_app = app;
         runtime.demo_mode = settings.demo_mode;
         mirror_selected(&mut runtime, selected_id.as_deref());

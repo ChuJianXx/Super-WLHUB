@@ -3,6 +3,7 @@ use huan_core::models::{
     MacroSlot, MacroStep, ProfileMeta, ProfileSettings, ReceiverImageApplyResult, ReceiverImageExport, ReceiverImageInfo, ReceiverImagePreview, ReceiverImageSelection, ReceiverImageWriteResult, ReceiverState, SceneRule, TargetSpec,
 };
 use huan_core::service::{default_data_dir, HubService};
+use huan_core::providers::{provider_for_device_id, ProviderKind};
 use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -36,7 +37,15 @@ async fn cmd_switch_profile(
     profile: u8,
     device_id: Option<String>,
 ) -> Result<LiveState, String> {
-    state.switch_profile_manual(profile, device_id.as_deref())
+    match device_id.as_deref().map(provider_for_device_id).map(|provider| provider.kind()) {
+        Some(ProviderKind::Scyrox) => {
+            let id = device_id.as_deref().expect("resolved device id");
+            state.switch_scyrox_profile_manual_checked(profile, id)
+        }
+        Some(ProviderKind::Huan) | None => {
+            state.switch_profile_manual(profile, device_id.as_deref())
+        }
+    }
 }
 
 #[tauri::command]
@@ -103,6 +112,82 @@ fn cmd_launch_official_hub(
     path: Option<String>,
 ) -> Result<String, String> {
     state.launch_official_hub(path)
+}
+
+#[tauri::command]
+async fn cmd_read_scyrox_v6s() -> Result<Option<huan_core::scyrox::V6sReadOnlyOverview>, String> {
+    tauri::async_runtime::spawn_blocking(|| huan_core::scyrox::read_v6s_overview(None))
+        .await
+        .map_err(|error| format!("赛洛斯只读读取任务异常：{error}"))?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_write_scyrox_v6s(
+    pid: u16,
+    setting: huan_core::scyrox::V6sScalarSetting,
+) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    if !setting.verified_on(pid) {
+        return Err(format!("{} 尚未通过实机可逆验证，当前仅只读", setting.field_name()));
+    }
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_scalar(pid, setting))
+        .await
+        .map_err(|error| format!("赛洛斯写入验证任务异常：{error}"))?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_write_scyrox_v6s_mouse_mapping(pid: u16, key: u8, action: u8) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_mouse_mapping(pid, key, action))
+        .await.map_err(|error| format!("赛洛斯改键任务异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_create_scyrox_v6s_macro(pid: u16, slot: usize, name: String, events: Vec<huan_core::scyrox::V6sMacroEvent>) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::create_v6s_macro(pid, slot, &name, &events))
+        .await.map_err(|error| format!("赛洛斯宏事务异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_delete_scyrox_v6s_macro(pid: u16, slot: usize) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::delete_v6s_macro(pid, slot))
+        .await.map_err(|error| format!("赛洛斯宏删除事务异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_replace_scyrox_v6s_macro(pid: u16, slot: usize, name: String, events: Vec<huan_core::scyrox::V6sMacroEvent>) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::replace_v6s_macro(pid, slot, &name, &events))
+        .await.map_err(|error| format!("赛洛斯宏覆盖事务异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_write_scyrox_v6s_dpi(pid: u16, index: usize, value: u16) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_dpi_stage(pid, index, value))
+        .await.map_err(|error| format!("赛洛斯DPI事务异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_select_scyrox_v6s_dpi_stage(pid: u16, level: u8) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::select_v6s_dpi_stage(pid, level))
+        .await.map_err(|error| format!("赛洛斯DPI档位切换异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_set_scyrox_v6s_dpi_count(pid: u16, count: u8) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::set_v6s_dpi_stage_count(pid, count))
+        .await.map_err(|error| format!("赛洛斯DPI档数设置异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_write_scyrox_v6s_button_action(pid: u16, key: u8, action: huan_core::scyrox::V6sButtonAction) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_button_action(pid, key, action))
+        .await.map_err(|error| format!("赛洛斯通用改键任务异常：{error}"))?.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cmd_write_scyrox_v6s_macro_binding(pid: u16, key: u8, slot: u8, mode: u8, count: u8) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_macro_binding(pid, key, slot, mode, count))
+        .await.map_err(|error| format!("赛洛斯宏绑定任务异常：{error}"))?.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -477,6 +562,17 @@ pub fn run() {
             cmd_delete_macro,
             cmd_detect_official_hub,
             cmd_launch_official_hub,
+            cmd_read_scyrox_v6s,
+            cmd_write_scyrox_v6s,
+            cmd_write_scyrox_v6s_mouse_mapping,
+            cmd_create_scyrox_v6s_macro,
+            cmd_delete_scyrox_v6s_macro,
+            cmd_replace_scyrox_v6s_macro,
+            cmd_write_scyrox_v6s_dpi,
+            cmd_select_scyrox_v6s_dpi_stage,
+            cmd_set_scyrox_v6s_dpi_count,
+            cmd_write_scyrox_v6s_button_action,
+            cmd_write_scyrox_v6s_macro_binding,
             cmd_read_receiver_state,
             cmd_set_receiver_state,
             cmd_read_receiver_images,

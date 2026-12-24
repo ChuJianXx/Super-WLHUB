@@ -8,6 +8,8 @@ pub mod mock;
 pub mod models;
 pub mod protocol;
 pub mod rules;
+pub mod scyrox;
+pub mod providers;
 pub mod receiver_image;
 pub mod receiver_protocol;
 pub mod service;
