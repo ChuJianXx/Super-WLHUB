@@ -480,6 +480,9 @@ pub struct HubService {
     store: Arc<Store>,
     backend: Mutex<BackendState>,
     runtime: Mutex<AutoRuntime>,
+    /// Latest trusted external-provider overview used to enrich the lightweight
+    /// runtime list with firmware/battery without another HID round-trip.
+    scyrox_overview: Mutex<Option<scyrox::V6sReadOnlyOverview>>,
     hid_lock: Mutex<()>,
     /// Long-lived interactive HID handle avoids ~220 ms enumeration/handshake
     /// on every autosave. Access is serialized by `hid_lock`.
@@ -504,6 +507,7 @@ impl HubService {
             store,
             backend: Mutex::new(backend),
             runtime: Mutex::new(initial_runtime),
+            scyrox_overview: Mutex::new(None),
             hid_lock: Mutex::new(()),
             hid_session: Mutex::new(None),
             hid_interactive: Arc::new(AtomicBool::new(false)),
@@ -538,6 +542,10 @@ impl HubService {
 
     pub fn shutdown(&self) {
         self.quit.store(true, Ordering::SeqCst);
+    }
+
+    pub fn remember_scyrox_overview(&self, overview: Option<&scyrox::V6sReadOnlyOverview>) {
+        *self.scyrox_overview.lock().unwrap() = overview.cloned();
     }
 
     pub fn data_dir(&self) -> String {
@@ -628,9 +636,18 @@ impl HubService {
             (devices, selected_id, selected_snapshot, selected_error)
         };
         let mut runtime = self.runtime.lock().unwrap().clone();
+        let scyrox_overview = self.scyrox_overview.lock().unwrap().clone();
         if !devices.iter().any(|info| info.id.starts_with("scyrox-v6s-")) {
             if let Some(view) = runtime.devices.iter().find(|view| view.device_id.starts_with("scyrox-v6s-")) {
-                devices.push(scyrox::v6s_device_info_from_runtime(view));
+                let overview = scyrox_overview.as_ref().filter(|overview| {
+                    let observed_id = if matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse) {
+                        "scyrox-v6s-wired"
+                    } else {
+                        "scyrox-v6s-receiver"
+                    };
+                    observed_id == view.device_id
+                });
+                devices.push(scyrox::v6s_device_info_from_runtime(view, overview));
             }
         }
         let connected = devices.iter().any(|d| d.connected);
@@ -3770,6 +3787,14 @@ fn changed_fields(old: &ProfileSettings, new: &ProfileSettings) -> Vec<String> {
 
 fn refresh_scyrox_presence(service: &Arc<HubService>) {
     let observed = scyrox::read_v6s_overview(None);
+    match &observed {
+        Ok(Some(overview)) => service.remember_scyrox_overview(Some(overview)),
+        Ok(None) => service.remember_scyrox_overview(None),
+        // A transient read timeout is not evidence of disconnection or of a
+        // different firmware; keep the last trusted metadata until the next
+        // successful full overview replaces it.
+        Err(_) => {}
+    }
     let mut runtime = service.runtime.lock().unwrap();
     runtime.devices.retain(|view| !view.device_id.starts_with("scyrox-v6s-") || matches!(&observed, Ok(Some(_))));
     match observed {

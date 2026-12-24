@@ -115,11 +115,33 @@ fn cmd_launch_official_hub(
 }
 
 #[tauri::command]
-async fn cmd_read_scyrox_v6s() -> Result<Option<huan_core::scyrox::V6sReadOnlyOverview>, String> {
-    tauri::async_runtime::spawn_blocking(|| huan_core::scyrox::read_v6s_overview(None))
+fn cmd_open_scyrox_official_config() -> Result<(), String> {
+    const URL: &str = "https://xn--dfv18nw92a.click/";
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", URL])
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("打开赛洛斯官网配置失败：{error}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = URL;
+        Err("当前系统未配置官网打开方式".into())
+    }
+}
+
+#[tauri::command]
+async fn cmd_read_scyrox_v6s(
+    state: HubState<'_>,
+) -> Result<Option<huan_core::scyrox::V6sReadOnlyOverview>, String> {
+    let overview = tauri::async_runtime::spawn_blocking(|| huan_core::scyrox::read_v6s_overview(None))
         .await
         .map_err(|error| format!("赛洛斯只读读取任务异常：{error}"))?
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    state.remember_scyrox_overview(overview.as_ref());
+    Ok(overview)
 }
 
 #[tauri::command]
@@ -562,6 +584,7 @@ pub fn run() {
             cmd_delete_macro,
             cmd_detect_official_hub,
             cmd_launch_official_hub,
+            cmd_open_scyrox_official_config,
             cmd_read_scyrox_v6s,
             cmd_write_scyrox_v6s,
             cmd_write_scyrox_v6s_mouse_mapping,

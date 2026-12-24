@@ -1348,21 +1348,25 @@ fn seed_demo_local_profiles(state: &mut PersistedState) {
 }
 
 fn validate_scene_references(state: &PersistedState, scene: &SceneRule) -> Result<(), String> {
+    let known_device = |device_id: &str| {
+        state.devices.iter().any(|device| device.id == device_id)
+            || crate::providers::is_registered_external_device_id(device_id)
+    };
     for device_id in &scene.device_ids {
-        if !state.devices.iter().any(|device| &device.id == device_id) {
+        if !known_device(device_id) {
             return Err(format!("场景引用了不存在的设备：{device_id}"));
         }
     }
     for (key, target) in &scene.targets {
         if let Some(device_id) = key.strip_prefix("device:") {
-            let Some(device) = state.devices.iter().find(|device| device.id == device_id) else {
+            if !known_device(device_id) {
                 return Err(format!("场景目标引用了不存在的设备：{device_id}"));
-            };
+            }
             if let TargetSpec::Local { profile_id } = target {
                 if !state
                     .local_profiles
                     .iter()
-                    .any(|profile| profile.device_id == device.id && profile.id == *profile_id)
+                    .any(|profile| profile.device_id == device_id && profile.id == *profile_id)
                 {
                     return Err(format!(
                         "场景目标引用的本地配置 {profile_id} 不属于设备 {device_id}"
@@ -1531,6 +1535,23 @@ mod tests {
         assert!(store
             .upsert_scene(sample_scene("v6s-slot4", "game.exe", TargetSpec::Onboard { slot: 4 }))
             .is_ok());
+        // V6S devices are runtime-enumerated provider records, not entries in
+        // the persisted Huan catalog. A scene may still target their stable ID.
+        let mut external = sample_scene("v6s-external", "game.exe", TargetSpec::Onboard { slot: 4 });
+        external.scope = "devices".into();
+        external.device_ids = vec!["scyrox-v6s-receiver".into()];
+        external
+            .targets
+            .insert("device:scyrox-v6s-receiver".into(), TargetSpec::Onboard { slot: 3 });
+        assert!(store.upsert_scene(external.clone()).is_ok());
+        let mut unknown = external;
+        unknown.id = "v6s-external-bad".into();
+        unknown.device_ids = vec!["scyrox-v6s-unknown".into()];
+        unknown.targets.remove("device:scyrox-v6s-receiver");
+        unknown
+            .targets
+            .insert("device:scyrox-v6s-unknown".into(), TargetSpec::Onboard { slot: 3 });
+        assert!(store.upsert_scene(unknown).is_err());
         let mut settings = AppSettings::default();
         settings.debounce_ms = 5000;
         assert!(store.update_settings(settings).is_err());
