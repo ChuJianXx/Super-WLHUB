@@ -3895,6 +3895,10 @@ fn drive_v6s_auto_switch(
         Err(error) => {
             v6s_reset_candidate(state);
             let key = "v6s-auto-state-read".to_string();
+            state.last_failure = Some((key.clone(), Instant::now()));
+            state.view.state = "error".into();
+            state.view.message = format!("赛洛斯 V6S 状态读取失败：{error}");
+            state.view.error = Some(error.to_string());
             let should_log = state.last_logged_failure.as_ref().is_none_or(|(last, at)| last != &key || at.elapsed() >= Duration::from_secs(15));
             if should_log {
                 log_event(&service.store, "error", "V6S 自动切换状态读取失败", error.to_string(), None, app.map(|item| item.process_name.clone()), "auto");
@@ -3949,12 +3953,37 @@ fn drive_v6s_auto_switch(
                 Ok(outcome) => {
                     let message = format!("{product_label} 恢复失败：{}", outcome.message);
                     state.last_failure = Some((format!("restore:{original}"), Instant::now()));
+                    state.view.state = "error".into();
+                    state.view.message = format!("{message}，将自动重试");
+                    state.view.error = Some(message.clone());
                     log_event(&service.store, "error", format!("自动恢复失败 · {product_label}"), message, Some(original + 1), app.map(|a| a.process_name.clone()), "auto");
                 }
                 Err(error) => {
                     state.last_failure = Some((format!("restore:{original}"), Instant::now()));
+                    let message = format!("{product_label} 恢复失败：{error}");
+                    state.view.state = "error".into();
+                    state.view.message = format!("{message}，将自动重试");
+                    state.view.error = Some(error.to_string());
                     log_event(&service.store, "error", format!("自动恢复失败 · {product_label}"), error.to_string(), Some(original + 1), app.map(|a| a.process_name.clone()), "auto");
                 }
+            }
+        } else {
+            state.view.target = None;
+            state.view.target_label = "保持当前".into();
+            state.view.matched_rule_id = None;
+            state.view.candidate_since = None;
+            if !settings.auto_switch_enabled {
+                state.view.state = "disabled".into();
+                state.view.message = "自动切换已暂停；仍可手动切换或编辑配置".into();
+            } else if is_self {
+                state.view.state = "observing".into();
+                state.view.message = "正在使用 Super WLHUB 调整设备，保持当前配置".into();
+            } else if app.is_none() {
+                state.view.state = "observing".into();
+                state.view.message = "等待前台窗口切换".into();
+            } else {
+                state.view.state = "observing".into();
+                state.view.message = "等待目标应用".into();
             }
         }
         return;
@@ -4012,13 +4041,35 @@ fn drive_v6s_auto_switch(
         }
         Ok(outcome) => {
             state.last_failure = Some((key, Instant::now()));
+            let message = format!("自动切换失败：{}，将自动重试", outcome.message);
+            state.view.state = "error".into();
+            state.view.message = message.clone();
+            state.view.error = Some(message);
             log_event(&service.store, "error", format!("自动切换失败 · {product_label}"), outcome.message, Some(slot), app.map(|a| a.process_name.clone()), "auto");
         }
         Err(error) => {
             state.last_failure = Some((key, Instant::now()));
+            let message = format!("自动切换失败：{error}，将自动重试");
+            state.view.state = "error".into();
+            state.view.message = message.clone();
+            state.view.error = Some(message);
             log_event(&service.store, "error", format!("自动切换失败 · {product_label}"), error.to_string(), Some(slot), app.map(|a| a.process_name.clone()), "auto");
         }
     }
+}
+
+/// The V6S state machine must run again while a debounce candidate is pending
+/// or after a failed transaction's retry backoff expires. Stable switched /
+/// restored / observing states still avoid polling HID at the 100 ms cadence.
+fn v6s_auto_evaluation_due(app_key: &str, last_key: &str, state: &DeviceLoopState) -> bool {
+    if app_key != last_key || state.view.state == "candidate" {
+        return true;
+    }
+    state.view.state == "error"
+        && state
+            .last_failure
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= AUTO_FAILURE_RETRY)
 }
 
 fn auto_switch_loop(weak: Weak<HubService>) {
@@ -4125,6 +4176,22 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 state.view.candidate_since = None;
                 state.view.connected = true;
                 state.view.error = None;
+                continue;
+            }
+
+            // Offline is a transport fact, independent of the foreground app,
+            // pause state or whether the UI itself is focused. Never present a
+            // missing device as observing/guarding.
+            if input.snapshot.is_none() {
+                reset_candidate(state);
+                state.view.state = "offline".into();
+                state.view.message = input
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "设备离线；连接后将自动补齐目标配置".into());
+                state.view.connected = false;
+                state.view.error = input.error.clone();
+                state.view.candidate_since = None;
                 continue;
             }
 
@@ -4509,7 +4576,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 settings.auto_switch_enabled,
                 is_self,
             );
-            if app_key != v6s_last_key {
+            if v6s_auto_evaluation_due(&app_key, &v6s_last_key, &v6s_state) {
                 drive_v6s_auto_switch(
                     &service,
                     &settings,
@@ -5698,6 +5765,25 @@ mod tests {
         assert!(!super::is_sleep_error(
             "未检测到万灵幻 HUAN 8K 设备（36A7:A864 有线或已配对的 36A7:A863 接收器）"
         ));
+    }
+
+    #[test]
+    fn v6s_auto_reevaluates_candidates_and_expired_retries() {
+        let mut state = super::DeviceLoopState::default();
+        assert!(super::v6s_auto_evaluation_due("game|title", "__init__", &state));
+        state.view.state = "switched".into();
+        assert!(!super::v6s_auto_evaluation_due("game|title", "game|title", &state));
+        assert!(super::v6s_auto_evaluation_due("other|title", "game|title", &state));
+        state.view.state = "candidate".into();
+        assert!(super::v6s_auto_evaluation_due("game|title", "game|title", &state));
+        state.view.state = "error".into();
+        state.last_failure = Some(("key".into(), std::time::Instant::now()));
+        assert!(!super::v6s_auto_evaluation_due("game|title", "game|title", &state));
+        state.last_failure = Some((
+            "key".into(),
+            std::time::Instant::now() - super::AUTO_FAILURE_RETRY - std::time::Duration::from_millis(1),
+        ));
+        assert!(super::v6s_auto_evaluation_due("game|title", "game|title", &state));
     }
 
     trait SanityExt {

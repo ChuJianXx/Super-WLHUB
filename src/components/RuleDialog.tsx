@@ -12,7 +12,7 @@ import type {
 import { parseTargetValue, targetValue, uid } from "../types";
 import { Button, Modal, Switch, useToast } from "./ui";
 
-const DEFAULT_SLOTS = [1, 2, 3];
+const DEFAULT_SLOTS = [1, 2, 3, 4];
 
 export function RuleDialog({
   open,
@@ -361,7 +361,7 @@ export function RuleDialog({
             <span>规则默认目标（设备未单独指定时）</span>
             <select value={defaultTarget} onChange={(event) => setDefaultTarget(event.target.value)}>
               <option value="keep">不切换（保持原选择配置）</option>
-              {DEFAULT_SLOTS.map((slot) => (
+              {DEFAULT_SLOTS.slice(0, 3).map((slot) => (
                 <option key={slot} value={`onboard:${slot}`}>
                   切换到板载配置 {slot}
                 </option>

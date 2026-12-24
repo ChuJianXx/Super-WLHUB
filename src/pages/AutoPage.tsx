@@ -517,7 +517,7 @@ export function AutoPage({
               const localActive = localProfiles.find(
                 (profile) => profile.id === (view?.activeLocalProfileId ?? device.activeLocalProfileId),
               );
-              const rawState = view?.state ?? "idle";
+              const rawState = device.connected ? (view?.state ?? "idle") : "offline";
               const state = deviceStatePresentation(rawState, live.settings.autoSwitchEnabled);
               const StateIcon = state.Icon;
               const lastSource = view?.lastSwitch?.source === "auto"
