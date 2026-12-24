@@ -63,7 +63,7 @@ export const api = {
   detectOfficialHub: () => call<string | null>("cmd_detect_official_hub"),
   launchOfficialHub: (path?: string | null) => call<string>("cmd_launch_official_hub", { path: path ?? null }),
   readReceiverState: (deviceId?: string | null) => call<ReceiverState>("cmd_read_receiver_state", { deviceId: deviceId ?? null }),
-  setReceiverState: (kind: "lcd" | "mic", enabled: boolean, deviceId?: string | null) =>
+  setReceiverState: (kind: "lcd" | "parameter" | "mic", enabled: boolean, deviceId?: string | null) =>
     call<ReceiverState>("cmd_set_receiver_state", { deviceId: deviceId ?? null, kind, enabled }),
   readReceiverImages: (deviceId?: string | null) => call<ReceiverImageInfo[]>("cmd_read_receiver_images", { deviceId: deviceId ?? null }),
   readReceiverImagePreviews: (deviceId?: string | null) => call<ReceiverImagePreview[]>("cmd_read_receiver_image_previews", { deviceId: deviceId ?? null }),

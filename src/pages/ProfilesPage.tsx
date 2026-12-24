@@ -338,7 +338,9 @@ export function ProfilesPage({
   const sleepDisabled = working.sleepSeconds === SLEEP_DISABLED || working.sleepSeconds === 0;
   const sleepMinutes = sleepDisabled ? 5 : clamp(Math.round(working.sleepSeconds / 60) || 1, 1, 30);
   const selectedInfo = live.devices.find((item) => item.id === live.selectedDeviceId);
+  const beastV1Family = selectedInfo ? ["beast-mini", "beast-x", "beast-max"].includes(selectedInfo.modelKey) : false;
   const supportedEffects = selectedInfo?.capabilities.lightEffects ?? [4, 5];
+  const lodValues = selectedInfo?.capabilities.lodValues ?? LOD_VALUES;
   const pollingRates = !selectedInfo
     ? POLLING_RATES
     : (selectedInfo.connectionLabel.includes("2.4GHz")
@@ -876,7 +878,7 @@ export function ProfilesPage({
                   </div>
                 </div>
                 <Segmented
-                  options={LOD_VALUES.map((value) => ({ value, label: `${value} mm` }))}
+                options={lodValues.map((value) => ({ value, label: `${value} mm` }))}
                   value={working.lodMm}
                   onChange={(value) => patch({ lodMm: value }, 0)}
                   ariaLabel="静默高度"
@@ -921,7 +923,7 @@ export function ProfilesPage({
                   />
                 </div>
               </div>
-              {selectedInfo?.modelKey !== "beast-mini" && <div className="field-block angle-block">
+              {!beastV1Family && <div className="field-block angle-block">
                 <div className="field-block-head">
                   <span className="field-icon"><Crosshair size={17} /></span>
                   <div>

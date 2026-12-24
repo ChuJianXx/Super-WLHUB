@@ -1,5 +1,5 @@
 {
-  "base": "http://127.0.0.1:1421",
+  "base": "http://127.0.0.1:1420",
   "mockOnly": true,
   "checks": [
     {
@@ -8,9 +8,9 @@
       "detail": ""
     },
     {
-      "name": "无线模式编辑提示替换旧冻结提示",
+      "name": "接收器页直接呈现官方控制，不重复显示无线连接说明小字",
       "ok": true,
-      "detail": "接收器屏幕\n\n三档配置共用 · 幻 HUAN 8K\n\n仅在无线模式下操作接收器图片\n\n请断开鼠标数据线，通过 2.4GHz 接收器连接后再设置；写入将逐项等待确认并回读校验。\n\n当前图片 · 360×360\n图片 1 · RGB565\n设为主图\n加入随机图\n屏幕显示\n接收器图像模式\n麦克风\n接收器音频状态\n官方预设\n25 款\n更换主图\n添加随机图\nWL16\nWL1\nWL2\nWL3\nWL4\nWL5\nWL6\nWL7\nWL8\nWL9\nWL10\nWL11\nWL12\nWL13\nWL14\nWL15\nWL17\nWL18\nWL19\nWL20\nWL21\nWL22\nWL23\nWL24\nWL25\n图片槽\n2 / 8 · 328.2 KiB\n应用到屏幕\n主图\n设备现有\n随机 1\n设备现有"
+      "detail": "接收器屏幕\n\n三档配置共用 · 幻 HUAN 8K\n\n当前图片 · 360×360\n图片 1 · RGB565\n设为主图\n加入随机图\n参数显示\n接收器实时参数\n屏幕开关\n接收器图像模式\n语音开关\n接收器音频状态\n官方预设\n25 款\n更换主图\n添加随机图\nWL16\nWL1\nWL2\nWL3\nWL4\nWL5\nWL6\nWL7\nWL8\nWL9\nWL10\nWL11\nWL12\nWL13\nWL14\nWL15\nWL17\nWL18\nWL19\nWL20\nWL21\nWL22\nWL23\nWL24\nWL25\n图片槽\n2 / 8 · 328.2 KiB\n应用到屏幕\n主图\n设备现有\n随机 1\n设备现有"
     },
     {
       "name": "旧冻结提示与官方 HUB 启动按钮不再渲染",
@@ -50,7 +50,7 @@
     {
       "name": "写后预览遇一次A3只显示简短暂忙标题且不出现失败标题或重复小字",
       "ok": true,
-      "detail": "接收器屏幕\n\n三档配置共用 · 幻 HUAN 8K\n\n仅在无线模式下操作接收器图片\n\n请断开鼠标数据线，通过 2.4GHz 接收器连接后再设置；写入将逐项等待确认并回读校验。\n\n已写入 · 预览暂忙\n稍后重试\n重试读取\n设为主图\n加入随机图\n屏幕显示\n接收器图像模式\n麦克风\n接收器音频状态\n官方预设\n25 款\n更换主图\n添加随机图\nWL16\nWL1\nWL2\nWL3\nWL4\nWL5\nWL6\nWL7\nWL8\nWL9\nWL10\nWL11\nWL12\nWL13\nWL14\nWL15\nWL17\nWL18\nWL19\nWL20\nWL21\nWL22\nWL23\nWL24\nWL25\n图片槽\n读取板载图片…\n应用到屏幕\n正在读取设备图片槽…"
+      "detail": "接收器屏幕\n\n三档配置共用 · 幻 HUAN 8K\n\n已写入 · 预览暂忙\n稍后重试\n重试读取\n设为主图\n加入随机图\n参数显示\n接收器实时参数\n屏幕开关\n接收器图像模式\n语音开关\n接收器音频状态\n官方预设\n25 款\n更换主图\n添加随机图\nWL16\nWL1\nWL2\nWL3\nWL4\nWL5\nWL6\nWL7\nWL8\nWL9\nWL10\nWL11\nWL12\nWL13\nWL14\nWL15\nWL17\nWL18\nWL19\nWL20\nWL21\nWL22\nWL23\nWL24\nWL25\n图片槽\n读取板载图片…\n应用到屏幕\n正在读取设备图片槽…"
     },
     {
       "name": "写后暂忙保留成功回执与重试读取入口",

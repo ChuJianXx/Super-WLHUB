@@ -189,7 +189,7 @@ interface MockState {
   previewScenario: "none" | "disconnected" | "auto-error";
   runtime: AutoRuntime;
     macros: Record<string, MacroSlot[]>;
-    receiver: { lcd: boolean; mic: boolean };
+  receiver: { lcd: boolean; parameter: boolean; mic: boolean };
 }
 
 function initialView(id: string, displayName: string, modelKey: string, snapshot: DeviceSnapshot): DeviceRuntimeView {
@@ -450,7 +450,7 @@ function createInitialState(): MockState {
     previewScenario: "none",
     runtime: emptyRuntime(true),
     macros: {},
-    receiver: { lcd: true, mic: true },
+  receiver: { lcd: true, parameter: true, mic: true },
   };
 }
 
@@ -1320,19 +1320,19 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
     }
     case "cmd_read_receiver_state": {
       const dev = deviceById(args.deviceId);
-      if (!capsFor(dev.modelKey).receiverState) return { supported: false, connection: "demo", lcdEnabled: null, micEnabled: null } satisfies ReceiverState;
-      return { supported: true, connection: "demo", lcdEnabled: state.receiver.lcd, micEnabled: state.receiver.mic } satisfies ReceiverState;
+      if (!capsFor(dev.modelKey).receiverState) return { supported: false, connection: "demo", lcdEnabled: null, parameterEnabled: null, micEnabled: null } satisfies ReceiverState;
+      return { supported: true, connection: "demo", lcdEnabled: state.receiver.lcd, parameterEnabled: state.receiver.parameter, micEnabled: state.receiver.mic } satisfies ReceiverState;
     }
     case "cmd_set_receiver_state": {
       const dev = deviceById(args.deviceId);
       if (!capsFor(dev.modelKey).receiverState) throw new Error(`${dev.displayName} 的官方能力表未开放接收器 LCD/麦克风状态`);
       const kind = String(args.kind);
-      if (kind !== "lcd" && kind !== "mic") throw new Error(`未知的接收器状态类型：${kind}`);
+      if (kind !== "lcd" && kind !== "parameter" && kind !== "mic") throw new Error(`未知的接收器状态类型：${kind}`);
       const enabled = Boolean(args.enabled);
-      const previous = kind === "lcd" ? state.receiver.lcd : state.receiver.mic;
+      const previous = kind === "lcd" ? state.receiver.lcd : kind === "parameter" ? state.receiver.parameter : state.receiver.mic;
       state.receiver[kind] = enabled;
-      log("settings", `已${enabled ? "开启" : "关闭"}${kind === "lcd" ? "接收器 LCD 状态" : "接收器麦克风状态"}（${dev.displayName}）`, `原值：${previous ? "开启" : "关闭"} · 新值：${enabled ? "开启" : "关闭"} · 已回读确认`);
-      return { supported: true, connection: "demo", lcdEnabled: state.receiver.lcd, micEnabled: state.receiver.mic } satisfies ReceiverState;
+      log("settings", `已${enabled ? "开启" : "关闭"}${kind === "lcd" ? "接收器 LCD 状态" : kind === "parameter" ? "接收器参数显示状态" : "接收器麦克风状态"}（${dev.displayName}）`, `原值：${previous ? "开启" : "关闭"} · 新值：${enabled ? "开启" : "关闭"} · 已回读确认`);
+      return { supported: true, connection: "demo", lcdEnabled: state.receiver.lcd, parameterEnabled: state.receiver.parameter, micEnabled: state.receiver.mic } satisfies ReceiverState;
     }
     case "cmd_read_receiver_images": {
       const dev = deviceById(args.deviceId);

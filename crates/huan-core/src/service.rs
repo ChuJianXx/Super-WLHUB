@@ -127,6 +127,7 @@ struct BackendDevice {
     macros: Vec<MacroSlot>,
     /// Demo-mode receiver state; real devices always read receiver state over report type 0.
     receiver_lcd: bool,
+    receiver_parameter: bool,
     receiver_mic: bool,
 }
 
@@ -186,8 +187,9 @@ impl BackendState {
                 software_session,
                 auto_origin_profile,
                 macros: empty_macro_slots(),
-                receiver_lcd: true,
-                receiver_mic: true,
+            receiver_lcd: true,
+            receiver_parameter: true,
+            receiver_mic: true,
             });
         }
         Self {
@@ -2519,6 +2521,7 @@ impl HubService {
                 supported: false,
                 connection: if record.demo { "demo".into() } else { "wired".into() },
                 lcd_enabled: None,
+                parameter_enabled: None,
                 mic_enabled: None,
             });
         }
@@ -2529,17 +2532,20 @@ impl HubService {
                 supported: true,
                 connection: "demo".into(),
                 lcd_enabled: Some(device.receiver_lcd),
+                parameter_enabled: Some(device.receiver_parameter),
                 mic_enabled: Some(device.receiver_mic),
             });
         }
         let _hid_guard = self.hid_lock.lock().unwrap();
         let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
         let lcd = link.read_dongle_lcd_state().map_err(|err| format!("读取接收器 LCD 状态失败：{err}"))?;
+        let parameter = link.read_lcd_parameter_state().map_err(|err| format!("读取接收器参数显示状态失败：{err}"))?;
         let mic = link.read_audio_mic_state().map_err(|err| format!("读取接收器麦克风状态失败：{err}"))?;
         Ok(ReceiverState {
-            supported: lcd.is_some() || mic.is_some(),
+            supported: lcd.is_some() || parameter.is_some() || mic.is_some(),
             connection: link.connection().to_string(),
             lcd_enabled: lcd,
+            parameter_enabled: parameter,
             mic_enabled: mic,
         })
     }
@@ -2552,7 +2558,7 @@ impl HubService {
         kind: &str,
         enabled: bool,
     ) -> Result<ReceiverState, String> {
-        if !matches!(kind, "lcd" | "mic") {
+        if !matches!(kind, "lcd" | "parameter" | "mic") {
             return Err(format!("未知的接收器状态类型：{kind}"));
         }
         let id = self.resolve_device_id(device_id)?;
@@ -2563,13 +2569,13 @@ impl HubService {
         if !model.capabilities.receiver_state {
             return Err(format!("{} 的官方能力表未开放接收器 LCD/麦克风状态", record.display_name));
         }
-        let label = if kind == "lcd" { "接收器 LCD 状态" } else { "接收器麦克风状态" };
+        let label = match kind { "lcd" => "接收器屏幕显示状态", "parameter" => "接收器参数显示状态", _ => "接收器麦克风状态" };
         if record.demo {
             let previous = {
                 let mut backend = self.backend.lock().unwrap();
                 let device = backend.find_mut(&id).ok_or_else(|| "演示设备不存在".to_string())?;
-                let previous = if kind == "lcd" { device.receiver_lcd } else { device.receiver_mic };
-                if kind == "lcd" { device.receiver_lcd = enabled; } else { device.receiver_mic = enabled; }
+                let previous = match kind { "lcd" => device.receiver_lcd, "parameter" => device.receiver_parameter, _ => device.receiver_mic };
+                match kind { "lcd" => device.receiver_lcd = enabled, "parameter" => device.receiver_parameter = enabled, _ => device.receiver_mic = enabled }
                 previous
             };
             log_event(
@@ -2587,33 +2593,33 @@ impl HubService {
             let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
             let _hid_guard = self.hid_lock.lock().unwrap();
             let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
-            let original = if kind == "lcd" {
-                link.read_dongle_lcd_state()
-            } else {
-                link.read_audio_mic_state()
+            let original = match kind {
+                "lcd" => link.read_dongle_lcd_state(),
+                "parameter" => link.read_lcd_parameter_state(),
+                _ => link.read_audio_mic_state(),
             }
             .map_err(|err| format!("读取{label}原值失败：{err}"))?
             .ok_or_else(|| "当前不是接收器通道，接收器专属状态不可用".to_string())?;
-            let write_result = if kind == "lcd" {
-                link.set_dongle_lcd_state(enabled)
-            } else {
-                link.set_audio_mic_state(enabled)
+            let write_result = match kind {
+                "lcd" => link.set_dongle_lcd_state(enabled),
+                "parameter" => link.set_lcd_parameter_state(enabled),
+                _ => link.set_audio_mic_state(enabled),
             };
             if let Err(err) = write_result {
                 return Err(format!("写入{label}失败：{err}；原值 {} 未改变", if original { "开启" } else { "关闭" }));
             }
             sleep(Duration::from_millis(300));
-            let actual = if kind == "lcd" {
-                link.read_dongle_lcd_state()
-            } else {
-                link.read_audio_mic_state()
+            let actual = match kind {
+                "lcd" => link.read_dongle_lcd_state(),
+                "parameter" => link.read_lcd_parameter_state(),
+                _ => link.read_audio_mic_state(),
             }
             .map_err(|err| format!("写入{label}后回读失败：{err}"))?;
             if actual != Some(enabled) {
-                let _ = if kind == "lcd" {
-                    link.set_dongle_lcd_state(original)
-                } else {
-                    link.set_audio_mic_state(original)
+                let _ = match kind {
+                    "lcd" => link.set_dongle_lcd_state(original),
+                    "parameter" => link.set_lcd_parameter_state(original),
+                    _ => link.set_audio_mic_state(original),
                 };
                 return Err(format!("{label}回读不一致，已尝试恢复原值 {}", if original { "开启" } else { "关闭" }));
             }
@@ -5026,10 +5032,16 @@ mod tests {
         assert!(initial.supported);
         assert_eq!(initial.connection, "demo");
         assert_eq!(initial.lcd_enabled, Some(true));
+        assert_eq!(initial.parameter_enabled, Some(true));
         assert_eq!(initial.mic_enabled, Some(true));
         let lcd_off = service.set_receiver_state(Some(DEMO_HUAN_ID), "lcd", false).unwrap();
         assert_eq!(lcd_off.lcd_enabled, Some(false));
+        assert_eq!(lcd_off.parameter_enabled, Some(true));
         assert_eq!(lcd_off.mic_enabled, Some(true));
+        let parameter_off = service.set_receiver_state(Some(DEMO_HUAN_ID), "parameter", false).unwrap();
+        assert_eq!(parameter_off.parameter_enabled, Some(false));
+        assert_eq!(parameter_off.lcd_enabled, Some(false));
+        assert_eq!(parameter_off.mic_enabled, Some(true));
         let mic_off = service.set_receiver_state(Some(DEMO_HUAN_ID), "mic", false).unwrap();
         assert_eq!(mic_off.mic_enabled, Some(false));
         assert!(service.set_receiver_state(Some(DEMO_HUAN_ID), "unknown", true).is_err());
@@ -5040,12 +5052,13 @@ mod tests {
         assert!(service.read_receiver_images(Some(DEMO_YING_ID)).unwrap().is_empty());
         assert!(service.export_receiver_images(Some(DEMO_HUAN_ID)).unwrap().is_empty());
         service.set_receiver_state(Some(DEMO_HUAN_ID), "lcd", true).unwrap();
+        service.set_receiver_state(Some(DEMO_HUAN_ID), "parameter", true).unwrap();
         service.set_receiver_state(Some(DEMO_HUAN_ID), "mic", true).unwrap();
         assert!(service
             .live_state()
             .activity
             .iter()
-            .any(|event| event.title.contains("接收器 LCD 状态") || event.title.contains("接收器麦克风状态")));
+                .any(|event| event.title.contains("接收器屏幕显示状态") || event.title.contains("接收器参数显示状态") || event.title.contains("接收器麦克风状态")));
         service.shutdown();
     }
 

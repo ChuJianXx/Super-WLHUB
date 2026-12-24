@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::Duration;
 
-const TOOL: &str = "Super WLHUB FullWire r36";
+const TOOL: &str = "Super WLHUB FullWire r38";
 const SAFE_TEST_NAME: &str = "WLHUB-RT";
 
 #[derive(Serialize)]
@@ -108,7 +108,7 @@ fn mode_part(connection: Option<&str>) -> &'static str {
 /// Keep every other warning blocking and never apply this exception to another
 /// model or to writes of the unsupported field.
 fn warning_blocks_writes(model_key: &str, warning: &str) -> bool {
-    !(model_key == "beast-mini" && warning.contains("配置 ") && warning.contains("的角度调整读取失败"))
+    !(huan_core::catalog::is_beast_v1_family(model_key) && warning.contains("配置 ") && warning.contains("的角度调整读取失败"))
 }
 
 fn test_boolean_setting(
@@ -241,7 +241,10 @@ fn main() {
         Ok(()) => {
             println!("{}", result);
             println!("报告已保存到桌面（或程序目录）：{stem}.txt");
-            println!("请把 .txt 报告发给开发者；同目录 .json 可一并发送。");
+            println!("请把同名 .txt 和 .json 一起提交到 GitHub，供开发者还原真实协议并继续适配其它型号：");
+            println!("https://github.com/ChuJianXx/Super-WLHUB/issues/new?template=protocol-report.yml");
+            println!("标题请写：协议回传：型号 / 有线或无线 / 固件版本；在 GitHub 页面直接拖入或粘贴这次生成的 JSON 和 TXT 内容。");
+            println!("报告中含设备PID、固件、配置快照与原始HID帧，不包含GitHub密码；请只上传本次测试报告，勿上传无关个人文件。");
         }
         Err(error) => {
             println!("{result}；报告写入失败：{error}");
@@ -551,7 +554,7 @@ fn run_checks(report: &mut Report, read_only: bool) -> Result<(), String> {
             } else { skip(report, "功能测试12：LOD写入往返", "该型号没有第二个公开LOD档位"); }
         }
     }
-    if restored && link.model_key() != "beast-mini" {
+    if restored && !huan_core::catalog::is_beast_v1_family(link.model_key()) {
         let old_angle = before.angle_tune_deg;
         let new_angle = if old_angle < 1 { old_angle + 1 } else { old_angle - 1 };
         let mut target = before.clone();
@@ -564,8 +567,8 @@ fn run_checks(report: &mut Report, read_only: bool) -> Result<(), String> {
         let ok_back = restore.as_ref().is_ok_and(|snapshot| snapshot.profiles.iter().find(|profile| profile.id == original_active).is_some_and(|profile| profile.angle_tune_deg == old_angle));
         check(report, "功能恢复13：角度微调恢复并读回", ok_back, restore.as_ref().map(|_| format!("已恢复 {old_angle}°")).unwrap_or_else(|error| error.to_string()));
         restored &= ok_back;
-    } else if restored && link.model_key() == "beast-mini" && before.angle_tune_deg == 0 {
-        skip(report, "功能测试13：角度微调写入往返", "BEAST MINI固件1.0.2.5对g1 0x94返回A3，不支持角度调整；保留默认值0，不发送无效写入");
+    } else if restored && huan_core::catalog::is_beast_v1_family(link.model_key()) && before.angle_tune_deg == 0 {
+        skip(report, "功能测试13：角度微调写入往返", "花兽v1系列按共用协议处理：Mini已实测该固件g1 0x94返回A3且不保存角度；同族角度微调只读，不发送无效写入");
     }
     if restored && before.dpi_stage_count > 1 {
         let old_stage = before.active_dpi_stage;

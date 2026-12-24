@@ -106,29 +106,35 @@ fn cmd_launch_official_hub(
 }
 
 #[tauri::command]
-fn cmd_read_receiver_state(
+async fn cmd_read_receiver_state(
     state: HubState<'_>,
     device_id: Option<String>,
 ) -> Result<ReceiverState, String> {
-    state.read_receiver_state(device_id.as_deref())
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.read_receiver_state(device_id.as_deref()))
+        .await.map_err(|error| format!("后台读取接收器状态失败：{error}"))?
 }
 
 #[tauri::command]
-fn cmd_set_receiver_state(
+async fn cmd_set_receiver_state(
     state: HubState<'_>,
     device_id: Option<String>,
     kind: String,
     enabled: bool,
 ) -> Result<ReceiverState, String> {
-    state.set_receiver_state(device_id.as_deref(), &kind, enabled)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.set_receiver_state(device_id.as_deref(), &kind, enabled))
+        .await.map_err(|error| format!("后台切换接收器状态失败：{error}"))?
 }
 
 #[tauri::command]
-fn cmd_read_receiver_images(
+async fn cmd_read_receiver_images(
     state: HubState<'_>,
     device_id: Option<String>,
 ) -> Result<Vec<ReceiverImageInfo>, String> {
-    state.read_receiver_images(device_id.as_deref())
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.read_receiver_images(device_id.as_deref()))
+        .await.map_err(|error| format!("后台读取接收器图片清单失败：{error}"))?
 }
 
 #[tauri::command]
@@ -136,7 +142,9 @@ async fn cmd_read_receiver_image_previews(
     state: HubState<'_>,
     device_id: Option<String>,
 ) -> Result<Vec<ReceiverImagePreview>, String> {
-    state.read_receiver_image_previews(device_id.as_deref())
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.read_receiver_image_previews(device_id.as_deref()))
+        .await.map_err(|error| format!("后台读取接收器图片预览失败：{error}"))?
 }
 
 #[tauri::command]
@@ -145,39 +153,51 @@ async fn cmd_apply_receiver_image_set(
     device_id: Option<String>,
     images: Vec<ReceiverImageSelection>,
 ) -> Result<ReceiverImageApplyResult, String> {
-    state.apply_receiver_image_set(device_id.as_deref(), images)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.apply_receiver_image_set(device_id.as_deref(), images))
+        .await.map_err(|error| format!("后台应用接收器图片失败：{error}"))?
 }
 
 #[tauri::command]
-fn cmd_export_receiver_images(
+async fn cmd_export_receiver_images(
     state: HubState<'_>,
     device_id: Option<String>,
 ) -> Result<Vec<ReceiverImageExport>, String> {
-    state.export_receiver_images(device_id.as_deref())
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.export_receiver_images(device_id.as_deref()))
+        .await.map_err(|error| format!("后台导出接收器图片失败：{error}"))?
 }
 
 #[tauri::command]
-fn cmd_replace_receiver_main_image(
+async fn cmd_replace_receiver_main_image(
     state: HubState<'_>,
     device_id: Option<String>,
     png: Vec<u8>,
 ) -> Result<ReceiverImageWriteResult, String> {
-    state.replace_receiver_main_image(device_id.as_deref(), png)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.replace_receiver_main_image(device_id.as_deref(), png))
+        .await.map_err(|error| format!("后台替换接收器主图失败：{error}"))?
 }
 
 #[tauri::command]
-fn cmd_pair_huan_receiver(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
-    state.pair_huan_receiver(device_id.as_deref())
+async fn cmd_pair_huan_receiver(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.pair_huan_receiver(device_id.as_deref()))
+        .await.map_err(|error| format!("后台接收器配对失败：{error}"))?
 }
 
 #[tauri::command]
-fn cmd_restore_receiver_images_from_latest_export(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
-    state.restore_receiver_images_from_latest_export(device_id.as_deref())
+async fn cmd_restore_receiver_images_from_latest_export(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.restore_receiver_images_from_latest_export(device_id.as_deref()))
+        .await.map_err(|error| format!("后台恢复接收器图片失败：{error}"))?
 }
 
 #[tauri::command]
-fn cmd_clear_receiver_image_expressions(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
-    state.clear_receiver_image_expressions(device_id.as_deref())
+async fn cmd_clear_receiver_image_expressions(state: HubState<'_>, device_id: Option<String>) -> Result<String, String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.clear_receiver_image_expressions(device_id.as_deref()))
+        .await.map_err(|error| format!("后台清除接收器图片失败：{error}"))?
 }
 
 #[tauri::command]

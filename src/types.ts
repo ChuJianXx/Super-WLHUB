@@ -239,6 +239,7 @@ export interface ReceiverState {
   supported: boolean;
   connection: string;
   lcdEnabled: boolean | null;
+  parameterEnabled: boolean | null;
   micEnabled: boolean | null;
 }
 

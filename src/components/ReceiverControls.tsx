@@ -66,7 +66,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
   const { notify } = useToast();
   const [fetched, setFetched] = useState<LiveState | null>(null);
   const [state, setState] = useState<ReceiverState | null>(null);
-  const [busy, setBusy] = useState<"lcd" | "mic" | null>(null);
+  const [busy, setBusy] = useState<"lcd" | "parameter" | "mic" | null>(null);
   const [previews, setPreviews] = useState<ReceiverImagePreview[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   // A confirmed write may be followed by a short interval where a fresh
@@ -113,7 +113,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
       if (!cancelled) setState(next);
     }).catch((error) => {
       if (!cancelled) {
-        setState({ supported: false, connection: "receiver", lcdEnabled: null, micEnabled: null });
+        setState({ supported: false, connection: "receiver", lcdEnabled: null, parameterEnabled: null, micEnabled: null });
         notify(errorMessage(error), "error");
       }
     });
@@ -123,9 +123,9 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
   useEffect(() => {
     let cancelled = false;
     if (!visible || !deviceId) return () => { cancelled = true; };
-    const cached = previewReload === 0 ? previewCache.get(deviceId) : undefined;
-    if (cached) {
-      setPreviews(cached);
+    if (previewReload === 0) {
+      const cached = previewCache.get(deviceId);
+      setPreviews(cached ?? null);
       setPreviewError(null);
       return () => { cancelled = true; };
     }
@@ -163,7 +163,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
 
   if (!visible || !deviceId) return null;
 
-  const toggle = async (kind: "lcd" | "mic", enabled: boolean) => {
+  const toggle = async (kind: "lcd" | "parameter" | "mic", enabled: boolean) => {
     setBusy(kind);
     try {
       setState(await api.setReceiverState(kind, enabled, deviceId));
@@ -172,9 +172,8 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
       try { setState(await api.readReceiverState(deviceId)); } catch { /* retain last read */ }
     } finally {
       setBusy(null);
-      // The long read-only transfer yields to a real control write and resumes
-      // automatically once the switch has been confirmed.
-      if (previews === null) setPreviewReload((value) => value + 1);
+      // A switch is an immediate receiver control. Never restart the slow
+      // full image transfer merely because a control changed.
     }
   };
 
@@ -325,7 +324,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
   const previewSource = showingPreset ? `/receiver-presets/${presetFile}` : actual?.dataUrl || null;
   const previewTitle = showingPreset
     ? `官方预设 · ${presetLabel(presetFile)}`
-    : actual ? `当前图片 · ${actual.width}×${actual.height}` : previewError ? (postWritePreviewPending ? "已写入 · 预览暂忙" : "当前图片读取失败") : (postWritePreviewPending ? "已写入 · 刷新预览" : "正在读取当前图片…");
+    : actual ? `当前图片 · ${actual.width}×${actual.height}` : previewError ? (postWritePreviewPending ? "已写入 · 预览暂忙" : "当前图片读取失败") : (postWritePreviewPending ? "已写入 · 刷新预览" : previews === null ? "当前图片未读取" : "正在读取当前图片…");
   const controlsReady = state !== null;
 
   return (
@@ -336,30 +335,23 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
           <h3>接收器屏幕</h3>
           <p>{`三档配置共用 · ${info?.displayName ?? "接收器"}`}</p>
         </div>
-        <button type="button" className="receiver-refresh" aria-label="刷新接收器当前图片" title="刷新当前图片" onClick={refreshPreviews} disabled={previews === null && !previewError}>
-          <RefreshCw size={14} className={previews === null && !previewError ? "spin" : ""} />
+        <button type="button" className="receiver-refresh" aria-label="刷新接收器当前图片" title="读取当前图片" onClick={refreshPreviews} disabled={previews === null && previewReload > 0 && !previewError}>
+          <RefreshCw size={14} className={previews === null && previewReload > 0 && !previewError ? "spin" : ""} />
         </button>
       </header>
-
-      <div className="receiver-wireless-notice" role="note" aria-label="接收器图片无线模式说明">
-        <div>
-          <b>仅在无线模式下操作接收器图片</b>
-          <p>请断开鼠标数据线，通过 2.4GHz 接收器连接后再设置；写入将逐项等待确认并回读校验。</p>
-        </div>
-      </div>
 
       <div className="receiver-screen-main">
         <div className="receiver-current-pane">
           <div className={`receiver-preview-stage ${state?.lcdEnabled === false ? "is-screen-off" : ""} ${showingPreset ? "is-preset" : ""}`}>
-            {previewSource ? <img src={previewSource} alt={previewTitle} draggable={false} /> : (!showingPreset && actual) || previewError ? <ImageIcon size={30} /> : <span className="receiver-preview-loader"><RefreshCw size={22} className="spin" /></span>}
+            {previewSource ? <img src={previewSource} alt={previewTitle} draggable={false} /> : (!showingPreset && actual) || previewError ? <ImageIcon size={30} /> : previews === null ? <ImageIcon size={30} /> : <span className="receiver-preview-loader"><RefreshCw size={22} className="spin" /></span>}
             {state?.lcdEnabled === false && <span className="receiver-screen-off-label">屏幕已关闭</span>}
           </div>
           <div className="receiver-preview-caption">
             <b>{previewTitle}</b>
-            {showingPreset ? <span>官方图库预览</span> : actual ? <span>图片 {actual.index} · {actual.kind === 1 ? "RGB565" : actual.dataUrl ? "动图" : "固件图像"}</span> : <span>{previewError ? (postWritePreviewPending ? "稍后重试" : "可重试读取") : "读取中"}</span>}
+            {showingPreset ? <span>官方图库预览</span> : actual ? <span>图片 {actual.index} · {actual.kind === 1 ? "RGB565" : actual.dataUrl ? "动图" : "固件图像"}</span> : <span>{previewError ? (postWritePreviewPending ? "稍后重试" : "点击刷新重试") : previews === null ? "点击右上角刷新" : "读取中"}</span>}
           </div>
           <div className="receiver-current-strip" aria-label="设备当前保存的图片">
-            {previews === null && !previewError && [0, 1].map((slot) => <span key={slot} className="receiver-current-thumb is-loading" />)}
+            {previews === null && previewReload > 0 && !previewError && [0, 1].map((slot) => <span key={slot} className="receiver-current-thumb is-loading" />)}
             {previews?.map((item, index) => (
               <button
                 key={`${item.index}-${item.kind}`}
@@ -383,11 +375,15 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
 
         <div className="receiver-user-rows">
           <div>
-            <span><b>屏幕显示</b><small>接收器图像模式</small></span>
+            <span><b>参数显示</b><small>接收器实时参数</small></span>
+            <Switch checked={Boolean(state?.parameterEnabled)} onChange={(checked) => void toggle("parameter", checked)} disabled={busy !== null || !controlsReady || !state?.supported || state?.parameterEnabled === null} label="接收器参数显示" />
+          </div>
+          <div>
+            <span><b>屏幕开关</b><small>接收器图像模式</small></span>
             <Switch checked={Boolean(state?.lcdEnabled)} onChange={(checked) => void toggle("lcd", checked)} disabled={busy !== null || !controlsReady || !state?.supported} label="接收器屏幕显示" />
           </div>
           <div>
-            <span><b>麦克风</b><small>接收器音频状态</small></span>
+            <span><b>语音开关</b><small>接收器音频状态</small></span>
             <Switch checked={Boolean(state?.micEnabled)} onChange={(checked) => void toggle("mic", checked)} disabled={busy !== null || !controlsReady || !state?.supported} label="接收器麦克风" />
           </div>
         </div>

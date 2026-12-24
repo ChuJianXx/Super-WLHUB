@@ -82,7 +82,7 @@ await step("final-user-layout", async () => {
     if ((await sourceHash(`public/${asset.publicPath}`)) !== asset.sha256) presetHashesOk = false;
   }
   check("万灵官方接收器预设25款原图与清单哈希一致", presetHashesOk);
-  check("接收器卡片初始即显示当前图片与官方预设图库", (await page.locator(".receiver-user-card").count()) === 1 && (await page.locator(".receiver-current-thumb:not(.is-loading)").count()) === 2 && (await page.locator(".receiver-preset").count()) === 25);
+  check("接收器卡片秒开：控制状态与官方预设立即可见，板载大图按需读取", (await page.locator(".receiver-user-card").count()) === 1 && (await page.locator(".receiver-current-thumb").count()) === 0 && (await page.locator(".receiver-preview-caption").innerText()).includes("当前图片未读取") && (await page.locator(".receiver-preset").count()) === 25);
   await page.locator(".receiver-user-card").scrollIntoViewIfNeeded();
   await page.waitForTimeout(250);
   const allPresetImagesLoaded = await page.locator(".receiver-preset img").evaluateAll((nodes) => nodes.every((node) => node.complete && node.naturalWidth > 0));
@@ -110,7 +110,7 @@ await step("final-user-layout", async () => {
   await page.waitForTimeout(100);
   check("可返回查看设备当前主图片", (await page.locator(".receiver-preview-caption").innerText()).includes("当前图片 · 360×360") && (await page.locator(".receiver-preview-stage img").getAttribute("src")).includes("WL24.png"));
   const receiverReadOnlyText = await page.locator(".receiver-user-card").innerText();
-  check("接收器图片编辑入口明确限定为无线模式并提示断开数据线", receiverReadOnlyText.includes("仅在无线模式下操作接收器图片") && receiverReadOnlyText.includes("请断开鼠标数据线") && receiverReadOnlyText.includes("2.4GHz") && receiverReadOnlyText.includes("逐项等待确认并回读校验") && (await page.locator(".receiver-wireless-notice").count()) === 1 && (await page.locator(".receiver-official-notice").count()) === 0);
+  check("接收器编辑页采用官方式直接控制，不再重复显示无线连接说明小字", !receiverReadOnlyText.includes("仅在无线模式下操作接收器图片") && !receiverReadOnlyText.includes("请断开鼠标数据线") && (await page.locator(".receiver-wireless-notice").count()) === 0 && (await page.locator(".receiver-official-notice").count()) === 0);
   check("无线接收器模式恢复预设应用、暂存、上传与自定义图片编辑入口", (await page.locator(".receiver-staging, .receiver-picked-actions, .receiver-apply-btn, .receiver-gallery-tools button, input[aria-label=导入自定义主图], input[aria-label=导入自定义随机图片]").count()) >= 6);
   check("只读模式下当前两张图片与官方图库预览完整保留", (await page.locator(".receiver-current-thumb:not(.is-loading) img").count()) === 2 && (await page.locator(".receiver-preset").count()) === 25);
   const autoCardPlacement = await page.locator(".device-info-card .device-auto-switch").boundingBox();
@@ -559,14 +559,7 @@ await step("profile-editor", async () => {
   check("删除宏后槽位回读为空", (await page.locator(".macro-slot-tab", { hasText: "宏 4" }).innerText()).includes("空槽") && (await page.locator('input[aria-label="宏名称"]').inputValue()) === "" && (await page.locator(".macro-step-row").count()) === 0, (await page.locator(".macro-slot-tab", { hasText: "宏 4" }).innerText()).replace(/\n/g, " | "));
   await switchPill("影 YING").click();
   await page.waitForTimeout(900);
-  const yingLightModes = (await page.locator(".lighting-row .segment").allInnerTexts()).map((text) => text.trim());
-  check("影 YING 灯效按官方能力显示频谱与波浪", yingLightModes.includes("频谱") && yingLightModes.includes("波浪") && yingLightModes.includes("常亮") && yingLightModes.includes("呼吸") && !yingLightModes.includes("电量指示"), yingLightModes.join(" / "));
-  await page.locator(".lighting-row .segment", { hasText: "波浪" }).click();
-  await page.waitForTimeout(220);
-  await page.locator(".lighting-card, .edit-card", { hasText: "滚轮灯效" }).first().scrollIntoViewIfNeeded().catch(() => {});
-  await shot("24-ying-wave-effects.png");
-  const yingWaveSaved = await waitFor(async () => (await page.locator(".profile-save-status.state-saved").count()) === 1, 50, 100);
-  check("影 YING 波浪效果无需手动保存即可回读", yingWaveSaved && (await page.locator(".lighting-row .segment.is-active").innerText()).includes("波浪"), await page.locator(".profile-save-status").innerText());
+  check("影 YING 仅保留只读灯效抓包，不显示或写入非HUAN滚轮灯效编辑器", (await page.locator(".lighting-card").count()) === 0 && (await page.locator(".edit-card", { hasText: "滚轮灯效" }).count()) === 0);
   await switchPill("幻 HUAN 8K").click();
   await page.waitForTimeout(900);
   const huanLightModes = (await page.locator(".lighting-row .segment").allInnerTexts()).map((text) => text.trim());
@@ -609,15 +602,20 @@ await step("settings", async () => {
   await shot("12-settings.png");
   await nav("设备");
   await page.waitForSelector(".receiver-user-card");
-  check("接收器屏幕与麦克风流到我的设备并标明三档共用", (await page.locator(".receiver-user-card").innerText()).includes("三档配置共用"));
+  const receiverText = await page.locator(".receiver-user-card").innerText();
+  check("接收器参数、屏幕与语音控制流到我的设备，采用官方命名且无说明小字", receiverText.includes("三档配置共用") && receiverText.includes("参数显示") && receiverText.includes("屏幕开关") && receiverText.includes("语音开关") && !receiverText.includes("请断开鼠标数据线"));
+  const parameterSwitch = page.locator('button[role="switch"][aria-label="接收器参数显示"]');
   const lcdSwitch = page.locator('button[role="switch"][aria-label="接收器屏幕显示"]');
   const micSwitch = page.locator('button[role="switch"][aria-label="接收器麦克风"]');
-  check("HUAN 显示接收器屏幕与麦克风开关", (await lcdSwitch.count()) === 1 && (await micSwitch.count()) === 1 && (await lcdSwitch.getAttribute("aria-checked")) === "true" && (await micSwitch.getAttribute("aria-checked")) === "true");
+  check("HUAN 独立显示参数、屏幕、语音三个开关", (await parameterSwitch.count()) === 1 && (await lcdSwitch.count()) === 1 && (await micSwitch.count()) === 1 && (await parameterSwitch.getAttribute("aria-checked")) === "true" && (await lcdSwitch.getAttribute("aria-checked")) === "true" && (await micSwitch.getAttribute("aria-checked")) === "true");
   await lcdSwitch.click(); await page.waitForTimeout(300);
-  check("接收器屏幕状态可关闭且不影响麦克风", (await lcdSwitch.getAttribute("aria-checked")) === "false" && (await micSwitch.getAttribute("aria-checked")) === "true");
+  check("接收器屏幕状态可关闭且不影响参数与语音", (await lcdSwitch.getAttribute("aria-checked")) === "false" && (await parameterSwitch.getAttribute("aria-checked")) === "true" && (await micSwitch.getAttribute("aria-checked")) === "true");
   await lcdSwitch.click(); await page.waitForTimeout(300);
+  await parameterSwitch.click(); await page.waitForTimeout(300);
+  check("接收器参数显示可独立关闭", (await parameterSwitch.getAttribute("aria-checked")) === "false" && (await lcdSwitch.getAttribute("aria-checked")) === "true" && (await micSwitch.getAttribute("aria-checked")) === "true");
+  await parameterSwitch.click(); await page.waitForTimeout(300);
   await micSwitch.click(); await page.waitForTimeout(300);
-  check("接收器麦克风状态可关闭并独立恢复", (await micSwitch.getAttribute("aria-checked")) === "false" && (await lcdSwitch.getAttribute("aria-checked")) === "true");
+  check("接收器语音开关可关闭并独立恢复", (await micSwitch.getAttribute("aria-checked")) === "false" && (await parameterSwitch.getAttribute("aria-checked")) === "true" && (await lcdSwitch.getAttribute("aria-checked")) === "true");
   await micSwitch.click(); await page.waitForTimeout(300);
   await switchPill("影 YING").click(); await page.waitForTimeout(500);
   check("无屏幕接收器的型号隐藏接收器控制", (await page.locator(".receiver-user-card").count()) === 0);

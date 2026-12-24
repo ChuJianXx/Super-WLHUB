@@ -1,0 +1,43 @@
+name: 协议抓包回传
+description: 使用 FullWire r37 回传真实鼠标 JSON/TXT 报告，用于协议适配与回归
+title: "协议回传：型号 / 有线或无线 / 固件版本"
+labels:
+  - protocol-report
+body:
+  - type: markdown
+    attributes:
+        value: |
+        感谢回传真实抓包。请从 [v0.9.1 Release](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.1) 下载 FullWire r38，完整解压后运行 `开始全功能测试.bat`。
+        仅上传程序生成的 JSON 与 TXT；它们包含设备PID、固件、配置与原始HID帧，不需要上传密码等无关数据。
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 本次连接方式
+      options:
+        - 有线直连
+        - 2.4GHz 无线接收器
+        - 两种各跑了一次
+        - 只读启动失败
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: 鼠标型号与固件版本
+      placeholder: 例如 BEAST MINI 8K / 1.0.2.5 / 无线
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 自动测试结果
+      description: 说明 original_restored、最终独立快照是否一致，以及任何明显异常；若自动恢复失败请先停止继续写入并告知。
+    validations:
+      required: true
+  - type: textarea
+    id: reports
+    attributes:
+      label: 回传报告
+      description: 请把同名 JSON 与 TXT 附件拖入这里（可压缩后上传）。避免只截屏，截图无法还原原始帧。
+    validations:
+      required: true

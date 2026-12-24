@@ -1,19 +1,21 @@
 [
     ModelDescriptor {
-        key: "huan-m".into(), name_en: "HUAN M".into(), name_zh: "幻 M".into(), ui_folder: "WLX_HUAN".into(),
+        key: "huan-m".into(), name_en: "HUAN M".into(), name_zh: "幻 M".into(), ui_folder: "WLX_HUANM".into(),
         vendor_id: 0x36A7, pid_wired: 0xA859, pid_receiver_8k: 0xA863,
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
-            lod_values: vec![0.7, 1.0, 1.3, 1.5, 1.7],
+            // Official HUB 1.0.46: HUAN M raises DPI ceiling to 50000 and
+            // enables precise LOD (0.7–1.7 mm, 0.1 mm steps).
+            profile_count: 3, dpi_max: 50000, dpi_stages: 6,
+            lod_values: vec![0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7],
             polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
             light_device_id: 2, light_effects: vec![4, 5],
             key_sequence_wired: vec![0x01, 0x04, 0x05, 0x02, 0x03],
             key_sequence_receiver: vec![],
             receiver_key_device_id: 0x01,
-            profile_names: true, dpi_stage_colors: true, dpi_indicator: false, button_remap: true, receiver_state: false,
+            profile_names: true, dpi_stage_colors: true, dpi_indicator: false, button_remap: true, receiver_state: true,
         },
     },
     ModelDescriptor {

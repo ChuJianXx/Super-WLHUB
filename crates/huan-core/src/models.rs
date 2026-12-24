@@ -209,6 +209,8 @@ pub struct ReceiverState {
     pub supported: bool,
     pub connection: String,
     pub lcd_enabled: Option<bool>,
+    /// Official HUB 1.0.46 `LCDParameterState`: g5:0x8A read / g5:0x0A write.
+    pub parameter_enabled: Option<bool>,
     pub mic_enabled: Option<bool>,
 }
 

@@ -19,11 +19,12 @@ try {
   await page.goto(base, { waitUntil: "networkidle" });
   await page.waitForSelector(".receiver-user-card", { timeout: 15000 });
   await page.locator(".receiver-user-card").scrollIntoViewIfNeeded();
+  await page.locator(".receiver-refresh").click();
   await page.waitForSelector(".receiver-stage-chip", { timeout: 15000 });
   check("仅内存演示模式，未进入 Tauri runtime", await page.evaluate(() => !window.__TAURI_INTERNALS__));
   const card = page.locator(".receiver-user-card");
   const text = await card.innerText();
-  check("无线模式编辑提示替换旧冻结提示", text.includes("仅在无线模式下操作接收器图片") && text.includes("请断开鼠标数据线") && text.includes("逐项等待确认并回读校验") && !text.includes("已冻结") && !text.includes("暂停开发") && !text.includes("前往官方 HUB"), text.slice(0, 400));
+  check("接收器页直接呈现官方控制，不重复显示无线连接说明小字", !text.includes("仅在无线模式下操作接收器图片") && !text.includes("请断开鼠标数据线") && !text.includes("已冻结") && !text.includes("暂停开发") && !text.includes("前往官方 HUB") && (await page.locator(".receiver-wireless-notice").count()) === 0, text.slice(0, 400));
   check("旧冻结提示与官方 HUB 启动按钮不再渲染", (await page.locator(".receiver-official-notice").count()) === 0 && (await card.getByRole("button", { name: /前往官方 HUB/ }).count()) === 0);
   check("恢复两张当前图片的暂存槽位及可用应用按钮", (await page.locator(".receiver-stage-chip").count()) === 2 && await page.locator(".receiver-apply-btn").isEnabled());
   check("恢复25个官方预设、上传入口与预览动作", (await page.locator(".receiver-preset").count()) === 25 && (await page.locator('input[aria-label="导入自定义主图"]').count()) === 1 && (await page.locator('input[aria-label="导入自定义随机图片"]').count()) === 1 && (await page.locator(".receiver-gallery-tools button").count()) === 2);

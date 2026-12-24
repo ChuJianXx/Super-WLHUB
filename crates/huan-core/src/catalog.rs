@@ -101,6 +101,13 @@ pub fn find_by_key(key: &str) -> Option<&'static ModelDescriptor> {
         .find(|model| model.key.eq_ignore_ascii_case(key.trim()))
 }
 
+/// BEAST v1 family shares the base command protocol; Mini, standard BEAST X
+/// and MAX differ chiefly in name and enclosure. Firmware-range capability
+/// fields stay per model, while protocol behavior is handled by family.
+pub fn is_beast_v1_family(key: &str) -> bool {
+    matches!(key, "beast-mini" | "beast-x" | "beast-max")
+}
+
 pub fn find_by_wired_pid(pid: u16) -> Option<&'static ModelDescriptor> {
     CATALOG.iter().find(|model| model.pid_wired == pid)
 }
@@ -295,8 +302,13 @@ mod tests {
         assert_eq!(sword_x.capabilities.receiver_key_device_id, 1);
 
         let huan_m = find_by_wired_pid(0xA859).unwrap();
-        assert_eq!(huan_m.capabilities.lod_values.len(), 5);
+        assert_eq!(huan_m.capabilities.dpi_max, 50_000);
+        assert_eq!(huan_m.ui_folder, "WLX_HUANM");
+        assert_eq!(huan_m.capabilities.lod_values.len(), 11);
+        assert_eq!(huan_m.capabilities.lod_values.first(), Some(&0.7));
+        assert_eq!(huan_m.capabilities.lod_values.last(), Some(&1.7));
         assert_eq!(huan_m.capabilities.light_device_id, 2);
+        assert!(huan_m.capabilities.receiver_state, "official 1.0.46 HUAN M has ScreenSetEnable=1");
     }
 
     #[test]

@@ -10,10 +10,6 @@
 .receiver-refresh:disabled { opacity: .55; cursor: default; }
 
 /* Scope freeze: receiver-specific work moves to the official HUAN HUB. */
-.receiver-wireless-notice { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 11px; border: 1px solid color-mix(in srgb, var(--mint) 28%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--mint-soft) 68%, var(--surface)); }
-.receiver-wireless-notice > div { min-width: 0; }
-.receiver-wireless-notice b { display: block; font-size: 11px; line-height: 1.35; color: var(--text); }
-.receiver-user-card .receiver-wireless-notice p { margin: 1px 0 0; font-size: 9.5px; line-height: 1.45; color: var(--text-2); }
 
 .receiver-screen-main { display: grid; grid-template-columns: 148px minmax(0, 330px); align-items: center; gap: 13px; }
 .receiver-current-pane { display: flex; flex-direction: column; align-items: center; min-width: 0; }
@@ -92,7 +88,6 @@
 }
 @media (max-width: 560px) {
   .receiver-user-card { grid-template-columns: minmax(0, 1fr); padding: 14px; }
-  .receiver-wireless-notice { align-items: flex-start; flex-direction: column; gap: 7px; }
   .receiver-screen-main { grid-template-columns: 126px minmax(0, 1fr); gap: 9px; }
   .receiver-preview-stage { width: 110px; height: 110px; }
   .receiver-user-rows > div { padding: 7px; }

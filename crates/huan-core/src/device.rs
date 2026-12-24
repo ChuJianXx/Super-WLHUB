@@ -538,6 +538,26 @@ impl HuanHid {
         Ok(())
     }
 
+    /// Official HUB 1.0.46 LCDParameterState getter (report type 0, group 5,
+    /// cmd 0x8A). This is distinct from screen on/off and voice/audio.
+    pub fn read_lcd_parameter_state(&mut self) -> Result<Option<bool>, DeviceError> {
+        if self.connection() != "receiver" {
+            return Ok(None);
+        }
+        match self.exchange_with_type_len(5, 0x8A, &[], 0, 3, Some(1)) {
+            Ok(data) => Ok(data.first().map(|value| *value != 0)),
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn set_lcd_parameter_state(&mut self, enabled: bool) -> Result<(), DeviceError> {
+        self.exchange_with_type_len(5, 0x0A, &[bool_byte(enabled)], 0, 3, Some(1))
+            .map_err(|err| annotate_write_error("接收器参数显示状态", err))?;
+        sleep(Duration::from_millis(260));
+        Ok(())
+    }
+
     /// Receiver-only microphone/audio state: report type 0, group 6, cmd 0x80/0x00.
     pub fn read_audio_mic_state(&mut self) -> Result<Option<bool>, DeviceError> {
         if self.connection() != "receiver" {
@@ -1518,7 +1538,7 @@ impl HuanHid {
             // Confirmed on BEAST MINI 1.0.2.5 (A885/A886): g1:0x94 replies A3
             // and the vendor HUB itself resets a manually set value to zero.
             // Keep the neutral internal field without claiming a real reading.
-            Err(DeviceError::Protocol(ProtocolError::Unavailable)) if self.model_key == "beast-mini" => 0,
+            Err(DeviceError::Protocol(ProtocolError::Unavailable)) if crate::catalog::is_beast_v1_family(&self.model_key) => 0,
             Err(_) | Ok(_) => {
                 warnings.push(format!("配置 {id} 的角度调整读取失败，已使用默认值"));
                 0
