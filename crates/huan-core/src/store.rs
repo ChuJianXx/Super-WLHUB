@@ -1035,7 +1035,7 @@ impl Store {
             .map(|device| device.id.clone())
             .collect::<HashSet<_>>();
         let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
-            crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox
+            crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() == crate::providers::ProviderKind::Scyrox)
         });
         if !external_real_selected && !state
             .selected_device_id
@@ -1185,7 +1185,7 @@ fn ensure_mode_seed(state: &mut PersistedState, demo_mode: bool) {
         .and_then(|id| state.devices.iter().find(|device| &device.id == id))
         .is_some_and(|device| device.demo == demo_mode);
     let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
-        crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox
+        crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() == crate::providers::ProviderKind::Scyrox)
     });
     if !mode_has_selected && !external_real_selected {
         state.selected_device_id = state

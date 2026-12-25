@@ -23,12 +23,18 @@ fn cmd_live_state(state: HubState<'_>) -> LiveState {
 
 #[tauri::command]
 async fn cmd_refresh_device(state: HubState<'_>) -> Result<LiveState, String> {
-    state.refresh_device()
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.refresh_device())
+        .await
+        .map_err(|error| format!("后台刷新设备任务异常：{error}"))?
 }
 
 #[tauri::command]
 async fn cmd_set_demo_mode(state: HubState<'_>, enabled: bool) -> Result<LiveState, String> {
-    state.set_demo_mode(enabled)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.set_demo_mode(enabled))
+        .await
+        .map_err(|error| format!("后台切换运行模式任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -37,15 +43,26 @@ async fn cmd_switch_profile(
     profile: u8,
     device_id: Option<String>,
 ) -> Result<LiveState, String> {
-    match device_id.as_deref().map(provider_for_device_id).map(|provider| provider.kind()) {
+    let provider_kind = match device_id.as_deref() {
+        Some(id) => Some(
+            provider_for_device_id(id)
+                .ok_or_else(|| format!("不支持的设备标识：{id}"))?
+                .kind(),
+        ),
+        None => None,
+    };
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || match provider_kind {
         Some(ProviderKind::Scyrox) => {
-            let id = device_id.as_deref().expect("resolved device id");
-            state.switch_scyrox_profile_manual_checked(profile, id)
+            let id = device_id.as_deref().ok_or_else(|| "缺少设备标识".to_string())?;
+            service.switch_scyrox_profile_manual_checked(profile, id)
         }
         Some(ProviderKind::Huan) | None => {
-            state.switch_profile_manual(profile, device_id.as_deref())
+            service.switch_profile_manual(profile, device_id.as_deref())
         }
-    }
+    })
+    .await
+    .map_err(|error| format!("后台切换配置任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -54,7 +71,10 @@ async fn cmd_apply_profile(
     profile: ProfileSettings,
     device_id: Option<String>,
 ) -> Result<LiveState, String> {
-    state.apply_profile(profile, device_id.as_deref())
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.apply_profile(profile, device_id.as_deref()))
+        .await
+        .map_err(|error| format!("后台写入配置任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -64,7 +84,10 @@ async fn cmd_rename_profile(
     profile: u8,
     name: String,
 ) -> Result<LiveState, String> {
-    state.rename_profile(device_id.as_deref(), profile, name)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.rename_profile(device_id.as_deref(), profile, name))
+        .await
+        .map_err(|error| format!("后台重命名配置任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -73,12 +96,18 @@ async fn cmd_reset_profile(
     device_id: Option<String>,
     profile: u8,
 ) -> Result<LiveState, String> {
-    state.reset_profile(device_id.as_deref(), profile)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.reset_profile(device_id.as_deref(), profile))
+        .await
+        .map_err(|error| format!("后台重置配置任务异常：{error}"))?
 }
 
 #[tauri::command]
 async fn cmd_read_macros(state: HubState<'_>, device_id: Option<String>) -> Result<Vec<MacroSlot>, String> {
-    state.read_macros(device_id.as_deref())
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.read_macros(device_id.as_deref()))
+        .await
+        .map_err(|error| format!("后台读取宏任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -89,7 +118,10 @@ async fn cmd_write_macro(
     name: String,
     steps: Vec<MacroStep>,
 ) -> Result<Vec<MacroSlot>, String> {
-    state.write_macro(device_id.as_deref(), slot, name, steps)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.write_macro(device_id.as_deref(), slot, name, steps))
+        .await
+        .map_err(|error| format!("后台写入宏任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -98,7 +130,10 @@ async fn cmd_delete_macro(
     device_id: Option<String>,
     slot: u8,
 ) -> Result<Vec<MacroSlot>, String> {
-    state.delete_macro(device_id.as_deref(), slot)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.delete_macro(device_id.as_deref(), slot))
+        .await
+        .map_err(|error| format!("后台删除宏任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -159,12 +194,10 @@ async fn cmd_write_scyrox_v6s(
     if !setting.verified_on(pid) {
         return Err(format!("{} 尚未通过实机可逆验证，当前仅只读", setting.field_name()));
     }
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_scalar(pid, setting))
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::apply_v6s_scalar(pid, setting)))
         .await
         .map_err(|error| format!("赛洛斯写入验证任务异常：{error}"))?
-        .map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
 }
 
 #[tauri::command]
@@ -174,10 +207,10 @@ async fn cmd_write_scyrox_v6s_mouse_mapping(
     key: u8,
     action: u8,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_mouse_mapping(pid, key, action))
-        .await.map_err(|error| format!("赛洛斯改键任务异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::apply_v6s_mouse_mapping(pid, key, action)))
+        .await
+        .map_err(|error| format!("赛洛斯改键任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -188,10 +221,10 @@ async fn cmd_create_scyrox_v6s_macro(
     name: String,
     events: Vec<huan_core::scyrox::V6sMacroEvent>,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::create_v6s_macro(pid, slot, &name, &events))
-        .await.map_err(|error| format!("赛洛斯宏事务异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::create_v6s_macro(pid, slot, &name, &events)))
+        .await
+        .map_err(|error| format!("赛洛斯宏事务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -200,10 +233,10 @@ async fn cmd_delete_scyrox_v6s_macro(
     pid: u16,
     slot: usize,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::delete_v6s_macro(pid, slot))
-        .await.map_err(|error| format!("赛洛斯宏删除事务异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::delete_v6s_macro(pid, slot)))
+        .await
+        .map_err(|error| format!("赛洛斯宏删除事务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -214,10 +247,10 @@ async fn cmd_replace_scyrox_v6s_macro(
     name: String,
     events: Vec<huan_core::scyrox::V6sMacroEvent>,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::replace_v6s_macro(pid, slot, &name, &events))
-        .await.map_err(|error| format!("赛洛斯宏覆盖事务异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::replace_v6s_macro(pid, slot, &name, &events)))
+        .await
+        .map_err(|error| format!("赛洛斯宏覆盖事务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -227,10 +260,10 @@ async fn cmd_write_scyrox_v6s_dpi(
     index: usize,
     value: u16,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_dpi_stage(pid, index, value))
-        .await.map_err(|error| format!("赛洛斯DPI事务异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::apply_v6s_dpi_stage(pid, index, value)))
+        .await
+        .map_err(|error| format!("赛洛斯DPI事务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -239,10 +272,10 @@ async fn cmd_select_scyrox_v6s_dpi_stage(
     pid: u16,
     level: u8,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::select_v6s_dpi_stage(pid, level))
-        .await.map_err(|error| format!("赛洛斯DPI档位切换异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::select_v6s_dpi_stage(pid, level)))
+        .await
+        .map_err(|error| format!("赛洛斯DPI档位切换异常：{error}"))?
 }
 
 #[tauri::command]
@@ -251,10 +284,10 @@ async fn cmd_set_scyrox_v6s_dpi_count(
     pid: u16,
     count: u8,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::set_v6s_dpi_stage_count(pid, count))
-        .await.map_err(|error| format!("赛洛斯DPI档数设置异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::set_v6s_dpi_stage_count(pid, count)))
+        .await
+        .map_err(|error| format!("赛洛斯DPI档数设置异常：{error}"))?
 }
 
 #[tauri::command]
@@ -264,10 +297,10 @@ async fn cmd_write_scyrox_v6s_button_action(
     key: u8,
     action: huan_core::scyrox::V6sButtonAction,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_button_action(pid, key, action))
-        .await.map_err(|error| format!("赛洛斯通用改键任务异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::apply_v6s_button_action(pid, key, action)))
+        .await
+        .map_err(|error| format!("赛洛斯通用改键任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -279,10 +312,10 @@ async fn cmd_write_scyrox_v6s_macro_binding(
     mode: u8,
     count: u8,
 ) -> Result<huan_core::scyrox::V6sWriteOutcome, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || huan_core::scyrox::apply_v6s_macro_binding(pid, key, slot, mode, count))
-        .await.map_err(|error| format!("赛洛斯宏绑定任务异常：{error}"))?.map_err(|error| error.to_string())?;
-    state.record_scyrox_write_outcome(&outcome);
-    Ok(outcome)
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.run_scyrox_write(move || huan_core::scyrox::apply_v6s_macro_binding(pid, key, slot, mode, count)))
+        .await
+        .map_err(|error| format!("赛洛斯宏绑定任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -480,8 +513,11 @@ fn cmd_list_backups(state: HubState<'_>) -> Vec<huan_core::models::BackupInfo> {
 }
 
 #[tauri::command]
-fn cmd_restore_backup(state: HubState<'_>, id: String) -> Result<LiveState, String> {
-    state.restore_backup(&id)
+async fn cmd_restore_backup(state: HubState<'_>, id: String) -> Result<LiveState, String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.restore_backup(&id))
+        .await
+        .map_err(|error| format!("后台恢复备份任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -507,8 +543,12 @@ fn cmd_clear_activity(state: HubState<'_>) -> Result<(), String> {
 
 #[tauri::command]
 fn cmd_open_data_dir(state: HubState<'_>) -> Result<(), String> {
+    let dir = state.data_dir();
+    if !std::path::Path::new(&dir).is_dir() {
+        return Err(format!("数据目录不存在：{dir}"));
+    }
     std::process::Command::new("explorer.exe")
-        .arg(state.data_dir())
+        .arg(dir)
         .spawn()
         .map(|_| ())
         .map_err(|err| format!("无法打开数据目录：{err}"))
@@ -594,18 +634,21 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
             "toggle_auto" => {
-                let service = app.state::<Arc<HubService>>();
-                let mut settings = service.live_state().settings;
-                settings.auto_switch_enabled = !settings.auto_switch_enabled;
-                match service.update_settings(settings) {
-                    Ok(live) => sync_tray_auto_switch(app, live.settings.auto_switch_enabled),
-                    Err(_) => {
-                        sync_tray_auto_switch(app, service.live_state().settings.auto_switch_enabled)
+                let app_handle = app.clone();
+                let service = Arc::clone(app.state::<Arc<HubService>>().inner());
+                tauri::async_runtime::spawn_blocking(move || {
+                    let mut settings = service.live_state().settings;
+                    settings.auto_switch_enabled = !settings.auto_switch_enabled;
+                    match service.update_settings(settings) {
+                        Ok(live) => sync_tray_auto_switch(&app_handle, live.settings.auto_switch_enabled),
+                        Err(err) => {
+                            eprintln!("Super WLHUB tray toggle_auto failed: {err}");
+                            sync_tray_auto_switch(&app_handle, service.live_state().settings.auto_switch_enabled);
+                        }
                     }
-                }
+                });
             }
             "quit" => {
-                app.state::<Arc<HubService>>().shutdown();
                 app.exit(0);
             }
             _ => {}
@@ -641,7 +684,9 @@ pub fn run() {
     // may have persisted the retired demo flag; clear it on startup without
     // exposing any toggle in the release UI.
     if service.live_state().settings.demo_mode {
-        let _ = service.set_demo_mode(false);
+        if let Err(err) = service.set_demo_mode(false) {
+            eprintln!("Super WLHUB failed to clear legacy demo_mode on startup: {err}");
+        }
     }
     let service_for_setup = service.clone();
     let app = tauri::Builder::default()
@@ -733,7 +778,6 @@ pub fn run() {
                         api.prevent_close();
                         let _ = close_window.hide();
                     } else {
-                        service.shutdown();
                         app_handle.exit(0);
                     }
                 }
@@ -746,7 +790,7 @@ pub fn run() {
         .expect("failed to build Super WLHUB application");
 
     app.run(|app_handle, event| {
-        if let RunEvent::ExitRequested { .. } = event {
+        if let RunEvent::Exit = event {
             app_handle.state::<Arc<HubService>>().shutdown();
         }
     });

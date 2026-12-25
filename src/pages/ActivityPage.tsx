@@ -9,7 +9,7 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { formatDateTime, formatFullDateTime, relativeTime, truncate } from "../lib/format";
 import type { ActivityEvent, ProfileMeta } from "../types";
@@ -60,7 +60,19 @@ export function ActivityPage({
     return activity.filter((event) => activityFilterGroup(event) === filter);
   }, [activity, filter]);
 
+  const clearingRef = useRef(false);
+
+  const openDataDir = async () => {
+    try {
+      await api.openDataDir();
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    }
+  };
+
   const clear = async () => {
+    if (clearingRef.current) return;
+    clearingRef.current = true;
     setClearing(true);
     try {
       await api.clearActivity();
@@ -70,6 +82,7 @@ export function ActivityPage({
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      clearingRef.current = false;
       setClearing(false);
     }
   };
@@ -84,7 +97,7 @@ export function ActivityPage({
         subtitle=""
         actions={
           <>
-            <Button variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void api.openDataDir()}>
+            <Button variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void openDataDir()}>
               打开数据目录
             </Button>
             <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => setConfirmClear(true)} disabled={activity.length === 0}>
@@ -140,10 +153,11 @@ export function ActivityPage({
               const visual = activityVisual(event.kind);
               const Icon = visual.icon;
               const meta = event.profile ? profileMeta.find((item) => item.slot === event.profile) : null;
-              const showDateDivider = index === 0 || formatDateTime(filtered[index - 1].timestamp).slice(0, 5) !== formatDateTime(event.timestamp).slice(0, 5);
+              const dayKey = (timestamp: string) => timestamp.slice(0, 10);
+              const showDateDivider = index === 0 || dayKey(filtered[index - 1].timestamp) !== dayKey(event.timestamp);
               return (
                 <div key={event.id} className="timeline-group">
-                  {showDateDivider && <div className="timeline-date">{formatDateTime(event.timestamp).slice(0, 5)}</div>}
+                  {showDateDivider && <div className="timeline-date">{dayKey(event.timestamp)}</div>}
                   <div className={`timeline-row event-tone-${visual.tone}`}>
                     <div className="timeline-rail">
                       <span className={`timeline-icon tone-bg-${visual.tone}`}><Icon size={17} /></span>

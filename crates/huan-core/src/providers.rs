@@ -49,9 +49,8 @@ pub fn is_registered_external_device_id(id: &str) -> bool {
         .any(|provider| provider.kind() != ProviderKind::Huan && provider.owns_device_id(id))
 }
 
-pub fn provider_for_device_id(id: &str) -> &'static dyn DeviceProvider {
+pub fn provider_for_device_id(id: &str) -> Option<&'static dyn DeviceProvider> {
     PROVIDERS.iter().copied().find(|provider| provider.owns_device_id(id))
-        .expect("Huan fallback provider always owns unmatched legacy ids")
 }
 
 pub fn provider_for_model_key(key: &str) -> Option<&'static dyn DeviceProvider> {
@@ -63,9 +62,10 @@ mod tests {
     use super::*;
     #[test]
     fn v6s_and_legacy_devices_resolve_to_distinct_registered_providers() {
-        assert_eq!(provider_for_device_id("scyrox-v6s-wired").kind(), ProviderKind::Scyrox);
-        assert_eq!(provider_for_device_id("scyrox-v6s-receiver").kind(), ProviderKind::Scyrox);
-        assert_eq!(provider_for_device_id("huan-0123").kind(), ProviderKind::Huan);
+        assert_eq!(provider_for_device_id("scyrox-v6s-wired").unwrap().kind(), ProviderKind::Scyrox);
+        assert_eq!(provider_for_device_id("scyrox-v6s-receiver").unwrap().kind(), ProviderKind::Scyrox);
+        assert_eq!(provider_for_device_id("huan-0123").unwrap().kind(), ProviderKind::Huan);
+        assert!(provider_for_device_id("scyrox-v6s-unknown").is_none());
         assert!(is_registered_external_device_id("scyrox-v6s-wired"));
         assert!(is_registered_external_device_id("scyrox-v6s-receiver"));
         assert!(!is_registered_external_device_id("scyrox-v6s-unknown"));

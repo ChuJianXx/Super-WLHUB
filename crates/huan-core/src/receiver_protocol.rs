@@ -125,6 +125,8 @@ pub fn retry_receiver_completion<E>(
                 return Ok(());
             }
             if status == Some(STATUS_NOT_READY) {
+                busy_resends += 1;
+                total_resends += 1;
                 continue;
             }
             busy_resends += 1;

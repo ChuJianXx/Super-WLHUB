@@ -479,18 +479,27 @@ enum DeviceAction {
     Local { profile_id: String },
 }
 
-struct InteractiveHidGuard<'a>(&'a AtomicBool);
+struct InteractiveHidGuard<'a> {
+    count: &'a Mutex<usize>,
+    flag: &'a AtomicBool,
+}
 
 impl<'a> InteractiveHidGuard<'a> {
-    fn new(flag: &'a AtomicBool) -> Self {
+    fn new(count: &'a Mutex<usize>, flag: &'a AtomicBool) -> Self {
+        let mut depth = count.lock().unwrap_or_else(|err| err.into_inner());
+        *depth = depth.saturating_add(1);
         flag.store(true, Ordering::Release);
-        Self(flag)
+        Self { count, flag }
     }
 }
 
 impl Drop for InteractiveHidGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        let mut depth = self.count.lock().unwrap_or_else(|err| err.into_inner());
+        *depth = depth.saturating_sub(1);
+        if *depth == 0 {
+            self.flag.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -562,11 +571,8 @@ impl ScyroxOverviewCache {
             self.commit_authoritative(overview.clone(), now);
             return true;
         }
-        if !outcome.success {
-            self.invalidate();
-            return true;
-        }
-        false
+        self.invalidate();
+        true
     }
 }
 
@@ -586,20 +592,23 @@ impl ScyroxSingleFlightSlot {
     }
 
     fn complete(&self, value: ScyroxReadResult) {
-        let mut guard = self.result.lock().unwrap();
+        let mut guard = self.result.lock().unwrap_or_else(|err| err.into_inner());
         *guard = Some(value);
         self.ready.notify_all();
     }
 
     fn wait(&self) -> ScyroxReadResult {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut guard = self.result.lock().unwrap();
+        let mut guard = self.result.lock().unwrap_or_else(|err| err.into_inner());
         while guard.is_none() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err("赛洛斯 V6S 单飞读取超时，请重试".into());
             }
-            let (next_guard, timeout) = self.ready.wait_timeout(guard, remaining).unwrap();
+            let (next_guard, timeout) = self
+                .ready
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|err| err.into_inner());
             guard = next_guard;
             if timeout.timed_out() && guard.is_none() {
                 return Err("赛洛斯 V6S 单飞读取超时，请重试".into());
@@ -621,7 +630,7 @@ impl<'a> ScyroxInflightGuard<'a> {
     fn finish(mut self, value: ScyroxReadResult) -> ScyroxReadResult {
         self.completed = true;
         {
-            let mut slot_guard = self.inflight.lock().unwrap();
+            let mut slot_guard = self.inflight.lock().unwrap_or_else(|err| err.into_inner());
             if slot_guard
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, &self.slot))
@@ -670,10 +679,14 @@ pub struct HubService {
     scyrox_read_inflight: Mutex<Option<Arc<ScyroxSingleFlightSlot>>>,
     /// Shared coordination between manual V6S profile switches and the auto-switch loop.
     v6s_auto: Mutex<V6sAutoShared>,
+    /// Serializes Scyrox V6S HID reads/writes across IPC commands and background loops.
+    scyrox_io_lock: Mutex<()>,
     hid_lock: Mutex<()>,
     /// Long-lived interactive HID handle avoids ~220 ms enumeration/handshake
     /// on every autosave. Access is serialized by `hid_lock`.
     hid_session: Mutex<Option<HuanHid>>,
+    /// Active interactive HID nesting depth protecting `hid_interactive`.
+    hid_interactive_count: Mutex<usize>,
     /// Interactive writes raise this flag so background snapshot scans yield.
     hid_interactive: Arc<AtomicBool>,
     quit: AtomicBool,
@@ -697,8 +710,10 @@ impl HubService {
             scyrox_overview: Mutex::new(ScyroxOverviewCache::default()),
             scyrox_read_inflight: Mutex::new(None),
             v6s_auto: Mutex::new(V6sAutoShared::default()),
+            scyrox_io_lock: Mutex::new(()),
             hid_lock: Mutex::new(()),
             hid_session: Mutex::new(None),
+            hid_interactive_count: Mutex::new(0),
             hid_interactive: Arc::new(AtomicBool::new(false)),
             quit: AtomicBool::new(false),
             background_started: AtomicBool::new(false),
@@ -731,6 +746,25 @@ impl HubService {
 
     pub fn shutdown(&self) {
         self.quit.store(true, Ordering::SeqCst);
+    }
+
+    fn interactive_hid_guard(&self) -> InteractiveHidGuard<'_> {
+        InteractiveHidGuard::new(&self.hid_interactive_count, &self.hid_interactive)
+    }
+
+    pub fn run_scyrox_write<F, E>(&self, action: F) -> Result<scyrox::V6sWriteOutcome, String>
+    where
+        F: FnOnce() -> Result<scyrox::V6sWriteOutcome, E>,
+        E: std::fmt::Display,
+    {
+        let _interactive = self.interactive_hid_guard();
+        let _io_guard = self
+            .scyrox_io_lock
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let outcome = action().map_err(|error| error.to_string())?;
+        self.record_scyrox_write_outcome(&outcome);
+        Ok(outcome)
     }
 
     pub fn cached_scyrox_overview(
@@ -793,6 +827,10 @@ impl HubService {
 
     pub fn refresh_scyrox_overview(&self) -> ScyroxReadResult {
         self.refresh_scyrox_overview_with(|| {
+            let _io_guard = self
+                .scyrox_io_lock
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
             scyrox::read_v6s_overview(None).map_err(|error| error.to_string())
         })
     }
@@ -837,9 +875,8 @@ impl HubService {
         error: &Option<String>,
         sleeping: bool,
         software_profile: Option<&(String, u8)>,
-    ) -> DeviceInfo {
-        let model = catalog::find_by_key(&record.model_key)
-            .expect("device records are validated against the catalog");
+    ) -> Option<DeviceInfo> {
+        let model = catalog::find_by_key(&record.model_key)?;
         DeviceInfo {
             id: record.id.clone(),
             model_key: record.model_key.clone(),
@@ -871,7 +908,7 @@ impl HubService {
             fallback: record.fallback.clone(),
             error: error.clone(),
             active_local_profile_id: software_profile.map(|(id, _)| id.clone()),
-        }
+        })
     }
 
     pub fn live_state(&self) -> LiveState {
@@ -887,17 +924,19 @@ impl HubService {
                     .software_session
                     .as_ref()
                     .map(|session| (session.profile_id.clone(), session.workspace_slot));
-                devices.push(Self::device_info(
+                if let Some(info) = Self::device_info(
                     &item.record,
                     snapshot.as_ref(),
                     &item.error,
                     item.sleeping,
                     software.as_ref(),
-                ));
+                ) {
+                    devices.push(info);
+                }
                 snapshots.insert(item.record.id.clone(), snapshot);
             }
             let selected_id = selected_pref
-                .filter(|id| backend.find(id).is_some() || id.starts_with("scyrox-v6s-"))
+                .filter(|id| backend.find(id).is_some() || crate::providers::is_registered_external_device_id(id))
                 .or_else(|| backend.devices.first().map(|d| d.record.id.clone()));
             let selected_snapshot = selected_id
                 .as_ref()
@@ -915,8 +954,8 @@ impl HubService {
             (devices, selected_id, selected_snapshot, selected_error)
         };
         let mut runtime = self.runtime.lock().unwrap().clone();
-        if !devices.iter().any(|info| info.id.starts_with("scyrox-v6s-")) {
-            if let Some(view) = runtime.devices.iter().find(|view| view.device_id.starts_with("scyrox-v6s-")) {
+        if !devices.iter().any(|info| crate::providers::is_registered_external_device_id(&info.id)) {
+            if let Some(view) = runtime.devices.iter().find(|view| crate::providers::is_registered_external_device_id(&view.device_id)) {
                 let scyrox_overview = self.cached_scyrox_overview(Some(&view.device_id));
                 devices.push(scyrox::v6s_device_info_from_runtime(view, scyrox_overview.as_ref()));
             }
@@ -925,7 +964,7 @@ impl HubService {
         runtime.demo_mode = settings.demo_mode;
         runtime.devices.retain(|view| {
             devices.iter().any(|d| d.id == view.device_id)
-                || view.device_id == "scyrox-v6s-wired" || view.device_id == "scyrox-v6s-receiver"
+                || crate::providers::is_registered_external_device_id(&view.device_id)
         });
         for info in &devices {
             if !runtime.devices.iter().any(|view| view.device_id == info.id) {
@@ -1023,8 +1062,7 @@ impl HubService {
     }
 
     fn switch_scyrox_profile_on_pid(&self, slot: u8, pid: u16, device_id: &str) -> Result<LiveState, String> {
-        let outcome = scyrox::switch_v6s_profile(pid, slot - 1).map_err(|error| error.to_string())?;
-        self.record_scyrox_write_outcome(&outcome);
+        let outcome = self.run_scyrox_write(|| scyrox::switch_v6s_profile(pid, slot - 1))?;
         if !outcome.success {
             log_event(&self.store, "error", "切换 V6S 配置失败", outcome.message.clone(), Some(slot), None, "manual");
             return Err(outcome.message);
@@ -1603,7 +1641,7 @@ impl HubService {
         // A manual or automatic profile switch must preempt a long-running,
         // read-only receiver preview. Otherwise the preview keeps `hid_lock`
         // while the UI already shows the switch request as pending.
-        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
+        let _interactive = self.interactive_hid_guard();
         let record = self.record_for(device_id)?;
         ensure_real_device_writable(&record)?;
         let model = catalog::find_by_key(&record.model_key)
@@ -2226,7 +2264,7 @@ impl HubService {
         ensure_real_device_writable(&record)?;
         let id = draft.id;
         let started = Instant::now();
-        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
+        let _interactive = self.interactive_hid_guard();
         let _hid_guard = self.hid_lock.lock().unwrap();
         let mut session = self.hid_session.lock().unwrap();
         if session.is_none() {
@@ -2571,8 +2609,10 @@ impl HubService {
     }
 
     pub fn select_device(&self, id: &str) -> Result<LiveState, String> {
-        if crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox {
-            let overview = scyrox::read_v6s_overview(None).map_err(|error| error.to_string())?
+        let provider = crate::providers::provider_for_device_id(id)
+            .ok_or_else(|| format!("不支持的设备标识：{id}"))?;
+        if provider.kind() == crate::providers::ProviderKind::Scyrox {
+            let overview = self.refresh_scyrox_overview()?
                 .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?;
             let wired = matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse);
             let actual = if wired { "scyrox-v6s-wired" } else { "scyrox-v6s-receiver" };
@@ -2779,8 +2819,23 @@ impl HubService {
 
     pub fn import_config_json(&self, json: &str) -> Result<Vec<SceneRule>, String> {
         let config = self.store.import_config_json(json)?;
-        let _ = self.set_demo_mode(config.settings.demo_mode);
-        let _ = sync_autostart(&config.settings);
+        let target_demo = if cfg!(debug_assertions) {
+            config.settings.demo_mode
+        } else {
+            false
+        };
+        self.set_demo_mode(target_demo)?;
+        if let Err(err) = sync_autostart(&config.settings) {
+            log_event(
+                &self.store,
+                "error",
+                "导入配置后同步开机自启失败",
+                err,
+                None,
+                None,
+                "manual",
+            );
+        }
         log_event(
             &self.store,
             "settings",
@@ -2808,7 +2863,9 @@ impl HubService {
             let device = backend.find(&id).ok_or_else(|| "演示设备不存在".to_string())?;
             return Ok(device.macros.clone());
         }
+        let _interactive = self.interactive_hid_guard();
         let _hid_guard = self.hid_lock.lock().unwrap();
+        *self.hid_session.lock().unwrap_or_else(|err| err.into_inner()) = None;
         let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
         let mut slots = Vec::with_capacity(MACRO_SLOT_COUNT as usize);
         for slot in 1..=MACRO_SLOT_COUNT {
@@ -2881,7 +2938,9 @@ impl HubService {
         }
         let display_name = record.display_name.clone();
         let result = (|| -> Result<String, String> {
+            let _interactive = self.interactive_hid_guard();
             let _hid_guard = self.hid_lock.lock().unwrap();
+            *self.hid_session.lock().unwrap_or_else(|err| err.into_inner()) = None;
             let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let (old_name, old_payload) = link
@@ -2982,7 +3041,9 @@ impl HubService {
         }
         let display_name = record.display_name.clone();
         let result = (|| -> Result<String, String> {
+            let _interactive = self.interactive_hid_guard();
             let _hid_guard = self.hid_lock.lock().unwrap();
+            *self.hid_session.lock().unwrap_or_else(|err| err.into_inner()) = None;
             let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let (old_name, old_payload) = link
@@ -3187,7 +3248,7 @@ impl HubService {
             return self.read_receiver_state(Some(&id));
         }
         let result = (|| -> Result<bool, String> {
-            let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
+            let _interactive = self.interactive_hid_guard();
             let _hid_guard = self.hid_lock.lock().unwrap();
             let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let original = match kind {
@@ -3340,7 +3401,7 @@ impl HubService {
         if selections.is_empty() || selections.len() > 8 {
             return Err("请至少保留一张主图，最多可写入 8 张图片".into());
         }
-        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
+        let _interactive = self.interactive_hid_guard();
         let _hid_guard = self.hid_lock.lock().unwrap();
         let mut link = open_wireless_receiver_link()?;
         let metas = link.read_receiver_images().map_err(|err| format!("读取写入前图片清单失败：{err}"))?;
@@ -3509,7 +3570,7 @@ impl HubService {
             return Err("演示模式不执行真实 LCD 图片写入".into());
         }
         let new_raw = png_to_type1_rgb565(&png, 360, 360)?;
-        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
+        let _interactive = self.interactive_hid_guard();
         let _hid_guard = self.hid_lock.lock().unwrap();
         let mut link = open_wireless_receiver_link()?;
         let images = link.read_receiver_images().map_err(|err| format!("读取当前图片清单失败：{err}"))?;
@@ -3740,7 +3801,9 @@ impl HubService {
             return self.restore_demo_backup(&backup, &device_id);
         }
         let result = (|| -> Result<(), String> {
+            let _interactive = self.interactive_hid_guard();
             let _hid_guard = self.hid_lock.lock().unwrap();
+            *self.hid_session.lock().unwrap_or_else(|err| err.into_inner()) = None;
             let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let before = link.read_snapshot().map_err(|err| err.to_string())?;
             let safety = self
@@ -4278,7 +4341,13 @@ fn drive_v6s_auto_switch(
                 return;
             }
             let reason = if is_self { "已切换到 Super WLHUB" } else if !settings.auto_switch_enabled { "自动切换已暂停" } else { "已离开目标应用" };
-            match scyrox::switch_v6s_profile(pid, original) {
+            let switch_result = {
+                let Ok(_io_guard) = service.scyrox_io_lock.try_lock() else {
+                    return;
+                };
+                scyrox::switch_v6s_profile(pid, original)
+            };
+            match switch_result {
                 Ok(outcome) if outcome.success => {
                     service.record_scyrox_write_outcome(&outcome);
                     *origin = None;
@@ -4364,7 +4433,13 @@ fn drive_v6s_auto_switch(
             return;
         }
     }
-    match scyrox::switch_v6s_profile(pid, target_index) {
+    let switch_result = {
+        let Ok(_io_guard) = service.scyrox_io_lock.try_lock() else {
+            return;
+        };
+        scyrox::switch_v6s_profile(pid, target_index)
+    };
+    match switch_result {
         Ok(outcome) if outcome.success => {
             service.record_scyrox_write_outcome(&outcome);
             if origin.is_none() {

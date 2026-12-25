@@ -98,6 +98,7 @@ pub fn png_to_type1_rgb565(png_bytes: &[u8], expected_width: u16, expected_heigh
         png::ColorType::Rgb => 3,
         png::ColorType::Rgba => 4,
         png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
         other => return Err(format!("不支持的 PNG 颜色类型：{other:?}")),
     };
     let count = expected_width as usize * expected_height as usize;
@@ -108,6 +109,11 @@ pub fn png_to_type1_rgb565(png_bytes: &[u8], expected_width: u16, expected_heigh
     for chunk in pixels.chunks_exact(channels).take(count) {
         let (r, g, b) = match channels {
             1 => (chunk[0], chunk[0], chunk[0]),
+            2 => {
+                let a = chunk[1] as u16;
+                let v = ((chunk[0] as u16 * a + 127) / 255) as u8;
+                (v, v, v)
+            }
             4 => {
                 let a = chunk[3] as u16;
                 (

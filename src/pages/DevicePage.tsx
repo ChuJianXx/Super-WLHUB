@@ -18,7 +18,7 @@ import {
   Usb,
   Wifi,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ProfileMetaDialog } from "../components/ProfileMetaDialog";
 import { ReceiverControls } from "../components/ReceiverControls";
 import {
@@ -144,6 +144,8 @@ export function DevicePage({
   const [switching, setSwitching] = useState<number | null>(null);
   const [togglingAuto, setTogglingAuto] = useState(false);
   const [metaDialogSlot, setMetaDialogSlot] = useState<number | null>(null);
+  const switchingRef = useRef(false);
+  const togglingAutoRef = useRef(false);
   const device = live.device;
   const selectedInfo: DeviceInfo | undefined =
     live.devices.find((item) => item.id === live.selectedDeviceId) ?? live.devices[0];
@@ -153,7 +155,12 @@ export function DevicePage({
   const appearanceId = appearanceByModel[appearanceModelKey] ?? readStoredAppearance(appearanceModelKey);
   const activeAppearance = appearanceOptions.find((item) => item.id === appearanceId) ?? appearanceOptions[0];
 
+  useEffect(() => {
+    setMetaDialogSlot(null);
+  }, [selectedInfo?.id]);
+
   const selectAppearance = (nextId: string) => {
+    if (!appearanceModelKey) return;
     setAppearanceByModel((current) => ({ ...current, [appearanceModelKey]: nextId }));
     try {
       window.localStorage.setItem(appearanceStorageKey(appearanceModelKey), nextId);
@@ -170,7 +177,8 @@ export function DevicePage({
   };
 
   const toggleAuto = async (enabled: boolean) => {
-    if (sleeping || togglingAuto) return;
+    if (sleeping || togglingAuto || togglingAutoRef.current) return;
+    togglingAutoRef.current = true;
     setTogglingAuto(true);
     try {
       const next = await api.updateSettings({ ...live.settings, autoSwitchEnabled: enabled });
@@ -179,19 +187,21 @@ export function DevicePage({
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      togglingAutoRef.current = false;
       setTogglingAuto(false);
     }
   };
 
   const switchProfile = async (profile: number) => {
-    if (!device || sleeping || switching !== null) return;
+    if (!device || sleeping || switching !== null || switchingRef.current) return;
     if (profile === device.activeProfile) {
       onNavigate("profiles");
       return;
     }
+    switchingRef.current = true;
     setSwitching(profile);
     try {
-      const next = await api.switchProfile(profile);
+      const next = await api.switchProfile(profile, selectedInfo?.id);
       onLive(next);
       const meta = profileMeta.find((item) => item.slot === profile);
       notify(`已切换到「${meta?.alias ?? `配置 ${profile}`}」`, "success");
@@ -199,6 +209,7 @@ export function DevicePage({
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      switchingRef.current = false;
       setSwitching(null);
     }
   };
@@ -300,7 +311,7 @@ export function DevicePage({
     : activeProfile.activeDpiX === activeProfile.activeDpiY
       ? `${activeProfile.activeDpiX}`
       : `${activeProfile.activeDpiX} × ${activeProfile.activeDpiY}`;
-  const lodLabel = `${activeProfile.lodMm.toFixed(activeProfile.lodMm === 0.7 ? 1 : 0)} mm`;
+  const lodLabel = `${Number(activeProfile.lodMm.toFixed(1))} mm`;
   const debounceLabel = `${activeProfile.debounceMs} ms`;
   const sleepOff = activeProfile.sleepSeconds === 0 || activeProfile.sleepSeconds === SLEEP_DISABLED;
   const sleepMinutes = Math.max(1, Math.min(30, Math.round(activeProfile.sleepSeconds / 60) || 1));

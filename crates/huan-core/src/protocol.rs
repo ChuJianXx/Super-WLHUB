@@ -69,9 +69,9 @@ fn canonical_response_mode(raw: &[u8], accept_v2_ok: bool) -> Result<&[u8], Prot
     let is_status = |byte: u8| (0xA0..=0xA4).contains(&byte) || (accept_v2_ok && byte == 0x02);
     let start = if is_status(raw[0]) {
         0
-    } else if raw.len() >= REPORT_LEN + 1 && is_status(raw[1]) {
+    } else if raw.len() >= REPORT_LEN + 1 && raw[0] == 0 && is_status(raw[1]) {
         1
-    } else if raw.len() >= REPORT_LEN + 2 && is_status(raw[2]) {
+    } else if raw.len() >= REPORT_LEN + 2 && raw[0] == 0 && raw[1] == 0 && is_status(raw[2]) {
         2
     } else {
         return Err(ProtocolError::BadStatus(raw[0]));

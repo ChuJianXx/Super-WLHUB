@@ -106,8 +106,8 @@ function runSourceGuardChecks() {
   assert.ok(v6sSrc.includes("未检测到赛洛斯 V6S"), "manual refresh must surface disconnect instead of silently keeping stale overview");
   assert.ok(libSrc.includes("fn cmd_cached_scyrox_v6s("), "Tauri backend must expose cmd_cached_scyrox_v6s");
 
-  const writeMatches = libSrc.match(/record_scyrox_write_outcome\(&outcome\)/g) ?? [];
-  assert.equal(writeMatches.length, 10, `expected all 10 Tauri V6S write commands to sync cache, found ${writeMatches.length}`);
+  const writeMatches = libSrc.match(/service\.run_scyrox_write\(/g) ?? [];
+  assert.equal(writeMatches.length, 10, `expected all 10 Tauri V6S write commands to serialize and sync cache via service.run_scyrox_write, found ${writeMatches.length}`);
 }
 
 await runBehavioralTests();
@@ -177,5 +177,54 @@ assert.match(curveDialogSource, /wasOpenRef/, "BeastXv2CurveDialog must only hyd
 const autoPageSource = fs.readFileSync(path.resolve("src/pages/AutoPage.tsx"), "utf8");
 assert.match(autoPageSource, /savingLocalRef\.current/, "AutoPage must synchronously guard saveCurrentAsLocal re-entry");
 assert.match(autoPageSource, /const sceneMutating = sceneBusy \|\| reordering \|\| deleting/, "AutoPage must mutually exclude scene mutations");
+
+// Round-5 deep-dive source guards (Wave 1 + Wave 2)
+assert.match(serviceSource, /const RECEIVER_IMAGE_WRITES_ENABLED: bool = false;/, "RECEIVER_IMAGE_WRITES_ENABLED hard redline must remain false");
+assert.match(serviceSource, /hid_interactive_count: Mutex<usize>/, "InteractiveHidGuard must use nested refcount instead of bare AtomicBool");
+assert.match(serviceSource, /scyrox_io_lock: Mutex<\(\)>/, "HubService must serialize Scyrox V6S HID I/O with scyrox_io_lock");
+assert.match(serviceSource, /fn run_scyrox_write/, "HubService must expose serialized run_scyrox_write");
+assert.match(serviceSource, /let Ok\(_io_guard\) = service\.scyrox_io_lock\.try_lock\(\)/, "drive_v6s_auto_switch must acquire scyrox_io_lock via try_lock");
+assert.match(serviceSource, /if cfg!\(debug_assertions\)/, "import_config_json must block demo_mode escalation in release builds");
+
+const providersSource = fs.readFileSync(path.resolve("crates/huan-core/src/providers.rs"), "utf8");
+assert.match(providersSource, /pub fn provider_for_device_id\(id: &str\) -> Option<&'static dyn DeviceProvider>/, "provider_for_device_id must return Option instead of panicking");
+
+const protocolSource = fs.readFileSync(path.resolve("crates/huan-core/src/protocol.rs"), "utf8");
+assert.match(protocolSource, /raw\[0\] == 0 && is_status\(raw\[1\]\)/, "protocol.rs must require leading zero before offset-1 status");
+
+const v2ScreenSource = fs.readFileSync(path.resolve("crates/huan-core/src/beast_x_v2_screen.rs"), "utf8");
+assert.match(v2ScreenSource, /let frame = &raw\[offset\.\.offset \+ REPORT_LEN\];/, "beast_x_v2_screen.rs must bound frame slice to REPORT_LEN");
+
+const receiverProtoSource = fs.readFileSync(path.resolve("crates/huan-core/src/receiver_protocol.rs"), "utf8");
+assert.match(receiverProtoSource, /if status == Some\(STATUS_NOT_READY\) \{\s*busy_resends \+= 1;\s*total_resends \+= 1;/, "receiver_protocol.rs must account for A3 alternation in total_resends");
+
+const receiverImgSource = fs.readFileSync(path.resolve("crates/huan-core/src/receiver_image.rs"), "utf8");
+assert.match(receiverImgSource, /png::ColorType::GrayscaleAlpha => 2/, "receiver_image.rs must decode GrayscaleAlpha PNGs");
+
+const autostartSource = fs.readFileSync(path.resolve("crates/huan-core/src/autostart.rs"), "utf8");
+assert.match(autostartSource, /create_subkey\(RUN_KEY\)/, "autostart.rs must create Run subkey if absent");
+assert.match(autostartSource, /strip_prefix\(r"\\\\\?\\"\)/, "autostart.rs must strip extended-length path prefix");
+
+assert.match(tauriLibSource, /async fn cmd_restore_backup[\s\S]*?spawn_blocking/, "cmd_restore_backup must run in spawn_blocking");
+assert.match(tauriLibSource, /service\.run_scyrox_write/, "Scyrox write commands must serialize through service.run_scyrox_write");
+assert.match(tauriLibSource, /if let RunEvent::Exit = event/, "lib.rs must run single shutdown in RunEvent::Exit");
+
+const devicePageSource = fs.readFileSync(path.resolve("src/pages/DevicePage.tsx"), "utf8");
+assert.doesNotMatch(devicePageSource, /lodMm === 0\.7 \? 1 : 0/, "DevicePage must not round HUAN M LOD values to integer mm");
+assert.match(devicePageSource, /api\.switchProfile\(profile, selectedInfo\?\.id\)/, "DevicePage switchProfile must pass selectedInfo?.id");
+assert.match(devicePageSource, /switchingRef\.current/, "DevicePage must guard switchProfile with synchronous ref lock");
+
+const activityPageSource = fs.readFileSync(path.resolve("src/pages/ActivityPage.tsx"), "utf8");
+assert.match(activityPageSource, /clearingRef\.current/, "ActivityPage must guard clear with synchronous ref lock");
+assert.match(activityPageSource, /timestamp\.slice\(0, 10\)/, "ActivityPage date grouping must include year");
+
+const buttonMapperSource = fs.readFileSync(path.resolve("src/components/ButtonMapper.tsx"), "utf8");
+assert.match(buttonMapperSource, /action\.modifiers < 0 \|\| action\.modifiers > 15/, "ButtonMapper must validate keyboard modifiers 0..=15");
+
+const mockBridgeSource = fs.readFileSync(path.resolve("src/lib/mockBridge.ts"), "utf8");
+assert.match(mockBridgeSource, /case "cmd_quit_app":/, "mockBridge must align cmd_quit_app with api.ts");
+assert.match(mockBridgeSource, /case "cmd_write_scyrox_v6s":/, "mockBridge must handle Scyrox V6S commands");
+assert.match(mockBridgeSource, /dev\.autoOrigin = null;/, "mockBridge cmd_restore_backup must clear dev.autoOrigin");
+assert.match(mockBridgeSource, /URL\.revokeObjectURL/, "mockBridge must revoke replaced receiver blob URLs");
 
 console.log("PASS v6s-persistence-check: all behavioral and source-guard assertions passed.");

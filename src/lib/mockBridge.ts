@@ -544,7 +544,8 @@ function validateForModel(dev: MockDevice, settings: ProfileSettings) {
   if (!caps.lodValues.some((v) => Math.abs(v - settings.lodMm) < 0.005)) {
     throw new Error(`${modelDisplay(dev)} 不支持 ${settings.lodMm} mm 静默高度`);
   }
-  if (!caps.pollingRatesWireless.includes(settings.pollingRate)) {
+  const allowedRates = dev.snapshot.connection === "wired" ? caps.pollingRatesWired : caps.pollingRatesWireless;
+  if (!allowedRates.includes(settings.pollingRate)) {
     throw new Error(`${modelDisplay(dev)} 不支持 ${settings.pollingRate} Hz 回报率`);
   }
     if (settings.lighting.mode !== 0 && !caps.lightEffects.includes(settings.lighting.mode)) throw new Error(`${modelDisplay(dev)} 不支持该灯效模式`);
@@ -591,10 +592,17 @@ function validateButtonAction(action: ButtonAction) {
       }
       return;
     case "keyboard":
-      if (!action.key) throw new Error("键盘按键映射缺少 HID 键码");
+      if (!Number.isInteger(action.key) || action.key < 0x04 || action.key > 0xe7) {
+        throw new Error("键盘按键映射的 HID 键码无效");
+      }
+      if (!Number.isInteger(action.modifiers) || action.modifiers < 0 || action.modifiers > 15) {
+        throw new Error("键盘修饰键掩码必须在 0..=15 之间");
+      }
       return;
     case "consumer":
-      if (!action.usage) throw new Error("多媒体按键映射缺少用途码");
+      if (!Number.isInteger(action.usage) || action.usage <= 0 || action.usage > 0xffff) {
+        throw new Error("多媒体按键映射的用途码无效");
+      }
       return;
     case "dpi":
       if (![1, 2, 5, 6, 7].includes(action.function)) throw new Error(`不支持的 DPI 按键功能：${action.function}`);
@@ -1162,12 +1170,36 @@ function importConfig(json: string): SceneRule[] {
   }
   const known = new Set(state.devices.map((d) => d.id));
   if (!config.devices.some((d: any) => known.has(d.id))) throw new Error("导入配置不包含当前演示设备");
-  // Preview bridge keeps its built-in virtual hardware; it imports scenes/local profiles
-  // for matching device IDs and leaves unsupported hardware records untouched.
-  state.scenes = clone(config.scenes);
-  for (const prof of config.localProfiles as LocalProfile[]) {
-    if (!state.localProfiles.some((p) => p.id === prof.id)) state.localProfiles.push(clone(prof));
+  for (const scene of config.scenes as any[]) {
+    if (!scene || typeof scene.processName !== "string" || !scene.processName.trim()) {
+      throw new Error("导入的场景缺少有效的可执行文件名");
+    }
+    if (!["all", "devices"].includes(scene.scope)) {
+      throw new Error("导入的场景作用域无效");
+    }
+    if (!scene.targets || typeof scene.targets !== "object") {
+      throw new Error("导入的场景缺少目标映射");
+    }
   }
+  if (config.settings) {
+    const debounce = config.settings.debounceMs;
+    if (debounce !== undefined && (!Number.isInteger(debounce) || debounce < 0 || debounce > 2000)) {
+      throw new Error("导入的防抖时间超出有效范围（0..=2000 ms）");
+    }
+    if (
+      config.settings.officialHubPath !== undefined &&
+      config.settings.officialHubPath !== null &&
+      typeof config.settings.officialHubPath !== "string"
+    ) {
+      throw new Error("导入的官方驱动路径格式无效");
+    }
+  }
+  // Preview bridge keeps its built-in virtual hardware; it replaces scenes and
+  // local profiles symmetrically once validation succeeds.
+  const nextScenes = clone(config.scenes) as SceneRule[];
+  const nextLocalProfiles = clone(config.localProfiles) as LocalProfile[];
+  state.scenes = nextScenes;
+  state.localProfiles = nextLocalProfiles;
   if (config.settings) {
     state.settings = { ...clone(config.settings), demoMode: true };
   }
@@ -1382,6 +1414,14 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
         }
         return { index: index + 1, size, width: kind === 4 ? 224 : 360, height: kind === 4 ? 224 : 360, kind, mime: item.mime, dataUrl };
       });
+      if (typeof URL.revokeObjectURL === "function") {
+        const retained = new Set(next.map((entry) => entry.dataUrl));
+        for (const entry of previous) {
+          if (entry.dataUrl.startsWith("blob:") && !retained.has(entry.dataUrl)) {
+            URL.revokeObjectURL(entry.dataUrl);
+          }
+        }
+      }
       mockReceiverApplied = next;
       const totalBytes = images.reduce((sum, item) => sum + item.bytes.length, 0);
       log("settings", `已应用接收器屏幕图片 ${next.length} 张（${dev.displayName} · 演示）`, "逐字节回读一致 · 写入前备份：演示模拟目录");
@@ -1423,9 +1463,13 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
       return "已清除主/随机表情关联（官方逻辑删除）；接收器回显 [02]。原始图片槽未被擦除，仍可导出。";
     }
     case "cmd_upsert_scene": {
-      const scenes = upsertScene(args.scene as SceneRule);
-      const scene = scenes.find((s) => s.id === args.scene.id)!;
-      log("rule", "已保存应用场景", `${scene.processName} · ${describeScene(scene)}`, null, scene.processName);
+      const incoming = { ...(args.scene as SceneRule) };
+      if (!incoming.id) incoming.id = uid("scene");
+      const scenes = upsertScene(incoming);
+      const scene = scenes.find((s) => s.id === incoming.id);
+      if (scene) {
+        log("rule", "已保存应用场景", `${scene.processName} · ${describeScene(scene)}`, null, scene.processName);
+      }
       return scenes;
     }
     case "cmd_delete_scene": {
@@ -1434,8 +1478,20 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
       return clone(state.scenes);
     }
     case "cmd_reorder_scenes": {
-      const ids = args.ids as string[];
-      state.scenes = ids.map((id) => state.scenes.find((s) => s.id === id)).filter(Boolean) as SceneRule[];
+      const ids = Array.isArray(args.ids) ? (args.ids as string[]) : [];
+      const seen = new Set<string>();
+      const ordered: SceneRule[] = [];
+      for (const id of ids) {
+        const hit = state.scenes.find((s) => s.id === id);
+        if (hit && !seen.has(hit.id)) {
+          ordered.push(hit);
+          seen.add(hit.id);
+        }
+      }
+      for (const scene of state.scenes) {
+        if (!seen.has(scene.id)) ordered.push(scene);
+      }
+      state.scenes = ordered;
       log("rule", "已调整场景优先级", `新的匹配顺序已保存（${state.scenes.length} 条）`);
       return clone(state.scenes);
     }
@@ -1513,6 +1569,7 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
       backup(dev, "恢复备份前自动备份");
       dev.snapshot = clone(entry.snapshot);
       dev.software = null;
+      dev.autoOrigin = null;
       dev.view.activeProfile = dev.snapshot.activeProfile;
       dev.view.activeLocalProfileId = null;
       log("settings", "已恢复演示设备备份", `备份 ${entry.id} · 创建于 ${entry.createdAt}`, dev.snapshot.activeProfile);
@@ -1528,12 +1585,27 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
     case "cmd_clear_activity":
       state.activity = [];
       return undefined;
+    case "cmd_open_scyrox_official_config":
     case "cmd_open_data_dir":
     case "cmd_window_minimize":
     case "cmd_window_toggle_maximize":
     case "cmd_window_close":
-    case "cmd_quit":
+    case "cmd_quit_app":
       return undefined;
+    case "cmd_cached_scyrox_v6s":
+    case "cmd_read_scyrox_v6s":
+      return null;
+    case "cmd_write_scyrox_v6s":
+    case "cmd_write_scyrox_v6s_mouse_mapping":
+    case "cmd_create_scyrox_v6s_macro":
+    case "cmd_delete_scyrox_v6s_macro":
+    case "cmd_replace_scyrox_v6s_macro":
+    case "cmd_write_scyrox_v6s_dpi":
+    case "cmd_select_scyrox_v6s_dpi_stage":
+    case "cmd_set_scyrox_v6s_dpi_count":
+    case "cmd_write_scyrox_v6s_button_action":
+    case "cmd_write_scyrox_v6s_macro_binding":
+      return { success: false, changed: false, message: "浏览器离线预览未连接真实赛洛斯 V6S 设备", overview: null };
     // v1 compatibility commands used by older components.
     case "cmd_upsert_rule": {
       const rule = args.rule as AppRule;
