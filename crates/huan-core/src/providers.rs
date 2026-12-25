@@ -36,7 +36,7 @@ impl DeviceProvider for ScyroxProvider {
 
 /// Registration is explicit and ordered; brand-specific providers precede the
 /// legacy Huan fallback. Adding a brand adds one implementation and entry here.
-pub static PROVIDERS: &[&(dyn DeviceProvider)] = &[&ScyroxProvider, &HuanProvider];
+pub static PROVIDERS: &[&dyn DeviceProvider] = &[&ScyroxProvider, &HuanProvider];
 
 /// Runtime-enumerated devices of non-Huan providers are not copied into the
 /// persisted Huan catalog. Scene validation uses this allowlist so rules may

@@ -877,7 +877,7 @@ impl HubService {
         software_profile: Option<&(String, u8)>,
     ) -> Option<DeviceInfo> {
         let model = catalog::find_by_key(&record.model_key)?;
-        DeviceInfo {
+        Some(DeviceInfo {
             id: record.id.clone(),
             model_key: record.model_key.clone(),
             model_name: model.name_zh.clone(),
@@ -5217,10 +5217,16 @@ mod tests {
 
     #[test]
     fn foreground_hid_guard_sets_priority_only_for_its_lifetime() {
+        let count = Mutex::new(0usize);
         let flag = AtomicBool::new(false);
         {
-            let _guard = InteractiveHidGuard::new(&flag);
+            let _outer = InteractiveHidGuard::new(&count, &flag);
             assert!(flag.load(Ordering::Acquire), "foreground operation must interrupt read-only previews");
+            {
+                let _inner = InteractiveHidGuard::new(&count, &flag);
+                assert!(flag.load(Ordering::Acquire));
+            }
+            assert!(flag.load(Ordering::Acquire), "outer guard must keep flag raised after inner drop");
         }
         assert!(!flag.load(Ordering::Acquire), "preview priority must be released when the foreground operation ends");
     }
