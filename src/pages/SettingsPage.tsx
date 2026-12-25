@@ -3,7 +3,7 @@ import {
   HardDriveDownload, Info, Laptop, LogIn, Minimize2, Moon, Palette, RefreshCw,
   RotateCcw, Search, Sun, Upload, X,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, formatFullDateTime } from "../lib/format";
 import type { AppSettings, BackupInfo, BootstrapState, ExportResult, LiveState } from "../types";
@@ -58,6 +58,9 @@ export function SettingsPage({
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [refreshingBackups, setRefreshingBackups] = useState(false);
   const [officialPath, setOfficialPath] = useState(() => live.settings.officialHubPath ?? "");
+  useEffect(() => {
+    setOfficialPath(live.settings.officialHubPath ?? "");
+  }, [live.settings.officialHubPath]);
   const [detectBusy, setDetectBusy] = useState(false);
   const [launchBusy, setLaunchBusy] = useState(false);
 
@@ -75,6 +78,10 @@ export function SettingsPage({
 
   const pickImport = (file: File | undefined) => {
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      notify("配置文件超过 5 MB 上限，无法导入", "error");
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setPendingImport({ name: file.name, text: String(reader.result ?? "") });
     reader.onerror = () => notify("读取配置文件失败", "error");
@@ -161,7 +168,7 @@ export function SettingsPage({
       <PageHeader
         title="设置"
         subtitle=""
-        actions={<Button variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void api.openDataDir()}>数据目录</Button>}
+        actions={<Button variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void api.openDataDir().catch((error) => notify(errorMessage(error), "error"))}>数据目录</Button>}
       />
       <div className="settings-grid">
         <div className="settings-column">
@@ -189,7 +196,7 @@ export function SettingsPage({
             </div>
             <div className="data-action-row">
               <Button variant="primary" icon={<Download size={16} />} onClick={() => void exportConfig()} loading={exporting}>导出配置</Button>
-              <Button variant="secondary" icon={<Upload size={16} />} onClick={() => fileInput.current?.click()}>导入配置</Button>
+              <Button variant="secondary" icon={<Upload size={16} />} onClick={() => fileInput.current?.click()} disabled={importBusy}>导入配置</Button>
               <input ref={fileInput} type="file" accept="application/json,.json" className="visually-hidden" onChange={(event) => { pickImport(event.target.files?.[0]); event.target.value = ""; }} />
               <span className="data-action-hint"><FileJson size={15} /> JSON · 不含设备备份</span>
             </div>

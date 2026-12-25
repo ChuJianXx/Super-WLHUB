@@ -136,4 +136,19 @@ assert.match(storeSource, /ErrorKind::InvalidData/, "Store::open must not wipe h
 const scyroxSource = fs.readFileSync(path.resolve("crates/huan-core/src/scyrox.rs"), "utf8");
 assert.match(scyroxSource, /len >= 36 && frame\[39\] <= 1/, "decode_snapshot_stream must bounds-check len >= 36 for ripple_control");
 
+
+// Round-3 self-audit source guards
+const macroEditorSource = fs.readFileSync(path.resolve("src/components/MacroEditor.tsx"), "utf8");
+assert.match(macroEditorSource, /loadSeqRef\.current/, "MacroEditor must guard async load with loadSeqRef");
+assert.match(macroEditorSource, /appendRecordedStep\(\{ kind: "mouseDown"/, "MacroEditor must only track held mouse button when mouseDown appended");
+
+const tauriLibSource = fs.readFileSync(path.resolve("src-tauri/src/lib.rs"), "utf8");
+assert.match(tauriLibSource, /fn cmd_import_config\([\s\S]*?sync_tray_auto_switch/, "cmd_import_config must sync tray auto_switch state");
+
+const foregroundSource = fs.readFileSync(path.resolve("crates/huan-core/src/foreground.rs"), "utf8");
+assert.match(foregroundSource, /\.min\(buffer\.len\(\)\)/, "foreground.rs must clamp Win32 UTF-16 slice lengths");
+
+const settingsPageSource = fs.readFileSync(path.resolve("src/pages/SettingsPage.tsx"), "utf8");
+assert.match(settingsPageSource, /file\.size > 5 \* 1024 \* 1024/, "SettingsPage must guard oversized import files");
+
 console.log("PASS v6s-persistence-check: all behavioral and source-guard assertions passed.");

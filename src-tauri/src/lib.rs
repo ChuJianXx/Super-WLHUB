@@ -490,8 +490,14 @@ fn cmd_export_config(state: HubState<'_>) -> Result<ExportResult, String> {
 }
 
 #[tauri::command]
-fn cmd_import_config(state: HubState<'_>, json: String) -> Result<Vec<SceneRule>, String> {
-    state.import_config_json(&json)
+fn cmd_import_config(
+    app: AppHandle,
+    state: HubState<'_>,
+    json: String,
+) -> Result<Vec<SceneRule>, String> {
+    let scenes = state.import_config_json(&json)?;
+    sync_tray_auto_switch(&app, state.live_state().settings.auto_switch_enabled);
+    Ok(scenes)
 }
 
 #[tauri::command]

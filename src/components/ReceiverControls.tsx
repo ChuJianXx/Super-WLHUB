@@ -106,6 +106,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
     setPreviews(null);
     setPreviewError(null);
     setPostWritePreviewPending(false);
+    setPreviewReload(0);
     setCurrentIndex(0);
     setPresetFile(null);
     setStaged(null);
