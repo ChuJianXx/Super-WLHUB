@@ -1769,8 +1769,14 @@ mod tests {
         assert_eq!(snapshot.sleep_ms, 60_000);
         assert!(snapshot.motion_sync);
         assert_eq!(snapshot.angle_raw, 0);
-        assert_eq!(snapshot.ripple_control, Some(false));
+        assert_eq!(snapshot.ripple_control, None);
         assert!(!snapshot.dynamic_dpi && !snapshot.sampling_mode && !snapshot.angle_snap);
+        // 36-byte profile frame with explicit ripple_control payload byte at offset 39.
+        let mut extended = reports.clone();
+        extended[0][3] = 36;
+        extended[0][39] = 1;
+        extended[0][63] = report_checksum(&extended[0]);
+        assert_eq!(decode_snapshot_stream(&extended).unwrap().ripple_control, Some(true));
     }
 
     #[test]
