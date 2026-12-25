@@ -151,4 +151,31 @@ assert.match(foregroundSource, /\.min\(buffer\.len\(\)\)/, "foreground.rs must c
 const settingsPageSource = fs.readFileSync(path.resolve("src/pages/SettingsPage.tsx"), "utf8");
 assert.match(settingsPageSource, /file\.size > 5 \* 1024 \* 1024/, "SettingsPage must guard oversized import files");
 
+// Round-4 deep-dive source guards
+const deviceSource = fs.readFileSync(path.resolve("crates/huan-core/src/device.rs"), "utf8");
+assert.match(deviceSource, /optional_read_sized\(1, 0x97, &\[id\], 6\)/, "device.rs must request 6 bytes for special_dpi_active");
+assert.match(deviceSource, /if size > 2040 \{/, "device.rs read_macro_raw must cap firmware-reported size");
+assert.match(deviceSource, /current\.dpi_stages\.len\(\) < active/, "device.rs write_profile_diff_core must bounds-check dpi_stages slice");
+
+const modelsSource = fs.readFileSync(path.resolve("crates/huan-core/src/models.rs"), "utf8");
+assert.match(modelsSource, /LOD_PROTOCOL_VALUES/, "models.rs must accept all protocol LOD steps including HUAN M");
+assert.match(modelsSource, /self\.model_key = model\.key\.clone\(\)/, "DeviceRecord::validate must canonicalize model_key");
+
+const catalogSource = fs.readFileSync(path.resolve("crates/huan-core/src/catalog.rs"), "utf8");
+assert.match(catalogSource, /"receiver" \| "demo" => &self\.capabilities\.polling_rates_wireless/, "catalog.rs polling_rates_for must fail-closed to wired");
+
+const macroRecorderSource = fs.readFileSync(path.resolve("src/lib/macroRecorder.ts"), "utf8");
+assert.match(macroRecorderSource, /0x68 \+ index/, "macroRecorder.ts must map F13..F24 to HID 0x68..0x73");
+
+const profileMetaSource = fs.readFileSync(path.resolve("src/components/ProfileMetaDialog.tsx"), "utf8");
+assert.match(profileMetaSource, /wasOpenRef/, "ProfileMetaDialog must only hydrate on open transition");
+assert.match(profileMetaSource, /closeDisabled=\{saving\}/, "ProfileMetaDialog must prevent close while saving");
+
+const curveDialogSource = fs.readFileSync(path.resolve("src/components/BeastXv2CurveDialog.tsx"), "utf8");
+assert.match(curveDialogSource, /wasOpenRef/, "BeastXv2CurveDialog must only hydrate on open transition");
+
+const autoPageSource = fs.readFileSync(path.resolve("src/pages/AutoPage.tsx"), "utf8");
+assert.match(autoPageSource, /savingLocalRef\.current/, "AutoPage must synchronously guard saveCurrentAsLocal re-entry");
+assert.match(autoPageSource, /const sceneMutating = sceneBusy \|\| reordering \|\| deleting/, "AutoPage must mutually exclude scene mutations");
+
 console.log("PASS v6s-persistence-check: all behavioral and source-guard assertions passed.");

@@ -1053,7 +1053,13 @@ impl HuanHid {
         // takes this recovery path, with a bounded backoff for pending commit.
         if matches!(last, Err(DeviceError::Protocol(ProtocolError::Busy))) {
             for delay_ms in [120u64, 250, 500, 1000, 2000, 3000] {
+                if self.is_cancelled() {
+                    return Err(DeviceError::Interrupted);
+                }
                 sleep(Duration::from_millis(delay_ms));
+                if self.is_cancelled() {
+                    return Err(DeviceError::Interrupted);
+                }
                 if self.reopen_same_transport().is_ok() {
                     last = self.exchange_attempts(group, cmd, data, report_type, attempts, declared_len);
                     if !matches!(last, Err(DeviceError::Protocol(ProtocolError::Busy))) {
@@ -1415,6 +1421,11 @@ impl HuanHid {
     pub fn read_macro_raw(&mut self, slot: u8) -> Result<(String, Vec<u8>), DeviceError> {
         let name = self.read_macro_name(slot)?;
         let size = self.read_macro_size(slot)?;
+        if size > 2040 {
+            return Err(DeviceError::InvalidData(format!(
+                "宏数据长度异常：{size} 字节"
+            )));
+        }
         let mut payload = Vec::with_capacity(size as usize);
         let mut offset = 0u32;
         while offset < size {
@@ -1539,7 +1550,7 @@ impl HuanHid {
         profile.active_dpi_y = profile.dpi_stages[active_index].y;
         // HUAN exposes an optional "audio DPI" override. Preserve awareness of it,
         // but do not overwrite it when editing the regular six stages.
-        if let Ok(Some(data)) = self.optional_read_sized(1, 0x97, &[id], 5) {
+        if let Ok(Some(data)) = self.optional_read_sized(1, 0x97, &[id], 6) {
             if data.len() >= 6 && data[5] != 0 {
                 profile.special_dpi_active = true;
                 profile.active_dpi_x = u16::from_be_bytes([data[1], data[2]]);
@@ -1830,12 +1841,16 @@ impl HuanHid {
         if current.independent_xy != target.independent_xy {
             self.exchange(1, 0x0D, &[id, bool_byte(target.independent_xy)])?;
         }
+        let active = target.dpi_stage_count as usize;
+        if !(1..=MAX_DPI_STAGES).contains(&active)
+            || current.dpi_stages.len() < active
+            || target.dpi_stages.len() < active
+        {
+            return Err(DeviceError::InvalidData("DPI 阶段数量或数组长度异常".into()));
+        }
         let dpi_payload_changed = current.dpi_stage_count != target.dpi_stage_count
             || current.independent_xy != target.independent_xy
-            || {
-                let active = target.dpi_stage_count as usize;
-                current.dpi_stages[..active] != target.dpi_stages[..active]
-            };
+            || current.dpi_stages[..active] != target.dpi_stages[..active];
         if dpi_payload_changed {
             let mut data = Vec::with_capacity(26);
             data.extend_from_slice(&[id, target.dpi_stage_count]);

@@ -519,6 +519,11 @@ pub const DPI_PROTOCOL_MAX: u16 = 50_000;
 pub const SLEEP_DISABLED: u16 = 0xFFFF;
 pub const POLLING_RATES: [u16; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
 pub const LOD_VALUES: [f32; 3] = [0.7, 1.0, 2.0];
+/// Superset of protocol-valid LOD values across all catalog models (including
+/// HUAN M's 0.7..1.7 mm 0.1 mm steps); per-model validation enforces exact support.
+pub const LOD_PROTOCOL_VALUES: [f32; 12] = [
+    0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2.0,
+];
 pub const AUTO_RUNTIME_IDLE_MESSAGE: &str = "正在初始化前台应用监听";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -667,7 +672,10 @@ impl ProfileSettings {
         if !POLLING_RATES.contains(&self.polling_rate) {
             return Err(format!("不支持的回报率：{} Hz", self.polling_rate));
         }
-        if !LOD_VALUES.iter().any(|v| (v - self.lod_mm).abs() < 0.005) {
+        if !LOD_PROTOCOL_VALUES
+            .iter()
+            .any(|v| (v - self.lod_mm).abs() < 0.005)
+        {
             return Err(format!("不支持的静默高度：{} mm", self.lod_mm));
         }
         if self.debounce_ms > 15 {
@@ -881,13 +889,13 @@ impl AppRule {
         self.process_name = self.process_name.trim().to_string();
         self.window_title_contains = self.window_title_contains.trim().to_string();
         self.note = self.note.trim().to_string();
-        if self.process_name.is_empty() || self.process_name.len() > 260 {
+        if self.process_name.is_empty() || self.process_name.chars().count() > 260 {
             return Err("请填写有效的可执行文件名（1–260 个字符）".into());
         }
         if self.process_name.contains(['\\', '/', '\0']) {
             return Err("可执行文件名只填写文件名部分，例如 game.exe".into());
         }
-        if self.window_title_contains.len() > 200 {
+        if self.window_title_contains.chars().count() > 200 {
             return Err("窗口标题关键词不能超过 200 个字符".into());
         }
         if self.id.trim().is_empty() {
@@ -970,9 +978,9 @@ impl DeviceRecord {
         {
             return Err("设备 ID 非法".into());
         }
-        if crate::catalog::find_by_key(&self.model_key).is_none() {
-            return Err(format!("未知万灵型号：{}", self.model_key));
-        }
+        let model = crate::catalog::find_by_key(&self.model_key)
+            .ok_or_else(|| format!("未知万灵型号：{}", self.model_key))?;
+        self.model_key = model.key.clone();
         self.display_name = self.display_name.trim().chars().take(40).collect();
         if self.display_name.is_empty() {
             return Err("设备显示名称不能为空".into());
@@ -1016,16 +1024,16 @@ impl SceneRule {
         self.process_name = self.process_name.trim().to_string();
         self.window_title_contains = self.window_title_contains.trim().to_string();
         self.note = self.note.trim().to_string();
-        if self.process_name.is_empty() || self.process_name.len() > 260 {
+        if self.process_name.is_empty() || self.process_name.chars().count() > 260 {
             return Err("请填写有效的可执行文件名（1–260 个字符）".into());
         }
         if self.process_name.contains(['\\', '/', '\0']) {
             return Err("可执行文件名只填写文件名部分，例如 game.exe".into());
         }
-        if self.window_title_contains.len() > 200 {
+        if self.window_title_contains.chars().count() > 200 {
             return Err("窗口标题关键词不能超过 200 个字符".into());
         }
-        if self.note.len() > 240 {
+        if self.note.chars().count() > 240 {
             return Err("规则备注不能超过 240 个字符".into());
         }
         if self.id.trim().is_empty() {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Plus, Trash2 } from "lucide-react";
 import type { BeastXv2ProfileSettings } from "../types";
 import { Button, Modal } from "./ui";
@@ -18,9 +18,12 @@ export function BeastXv2CurveDialog({
 }) {
   const [rows, setRows] = useState<Array<{ speed: string; ratio: string }>>([]);
   const [error, setError] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    const opening = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!opening) return;
     setRows(curve.points.map((point) => ({ speed: String(point.speed), ratio: (point.ratioHundredths / 100).toFixed(2) })));
     setError(null);
   }, [open, curve]);

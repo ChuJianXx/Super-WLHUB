@@ -67,10 +67,8 @@ impl ModelDescriptor {
 
     pub fn polling_rates_for(&self, channel: &str) -> &[u16] {
         match channel {
-            "wired" => &self.capabilities.polling_rates_wired,
-            // Demo devices emulate a wireless-capable link so the full set of
-            // app profiles can be exercised; real channels are checked below.
-            _ => &self.capabilities.polling_rates_wireless,
+            "receiver" | "demo" => &self.capabilities.polling_rates_wireless,
+            _ => &self.capabilities.polling_rates_wired,
         }
     }
 

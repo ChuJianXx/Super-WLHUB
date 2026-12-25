@@ -1785,6 +1785,8 @@ impl HubService {
         device_id: Option<&str>,
     ) -> Result<LiveState, String> {
         let id = self.resolve_device_id(device_id)?;
+        let record = self.record_for(&id)?;
+        ensure_real_device_writable(&record)?;
         let (model_key, channel, demo, _) = self.model_and_channel(&id)?;
         let model = catalog::find_by_key(&model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
@@ -1811,6 +1813,7 @@ impl HubService {
         let name = name.trim().to_string();
         encode_profile_name_gbk(&name)?;
         let record = self.record_for(&id)?;
+        ensure_real_device_writable(&record)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
         if !(1..=model.capabilities.profile_count).contains(&profile) {
@@ -3727,10 +3730,10 @@ impl HubService {
         ensure_real_device_writable(&record)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "备份所属型号不在官方目录中".to_string())?;
-        let channel = if record.demo { "demo" } else { "wired" };
+        let (_, channel, _, _) = self.model_and_channel(&device_id)?;
         for profile in &backup.snapshot.profiles {
             let mut copy = profile.clone();
-            catalog::validate_profile_for_model(model, &mut copy, channel)
+            catalog::validate_profile_for_model(model, &mut copy, &channel)
                 .map_err(|err| format!("备份中的配置 {} 无效：{err}", profile.id))?;
         }
         if settings.demo_mode {
@@ -3744,7 +3747,7 @@ impl HubService {
                 .store
                 .create_backup_for(Some(&device_id), &before, "恢复备份前自动备份")?;
             for mut target in backup.snapshot.profiles.clone() {
-                catalog::validate_profile_for_model(model, &mut target, "wired")?;
+                catalog::validate_profile_for_model(model, &mut target, &channel)?;
                 let current = before
                     .profiles
                     .iter()
@@ -3802,10 +3805,12 @@ impl HubService {
                     device.real_snapshot = Some(restored);
                     device.error = None;
                     device.software_session = None;
+                    device.auto_origin_profile = None;
                 }
                 backend.last_scan = Some(Instant::now());
             }
-            let _ = self.store.clear_software_session(&device_id);
+            self.store.clear_software_session(&device_id)?;
+            self.store.set_auto_origin(&device_id, None)?;
             log_event(
                 &self.store,
                 "settings",
@@ -3849,6 +3854,7 @@ impl HubService {
                 .ok_or_else(|| "虚拟设备不可用".to_string())?
                 .replace_snapshot(backup.snapshot.clone())?;
             device.software_session = None;
+            device.auto_origin_profile = None;
             if let Some(macro_backup) = &backup.macro_backup {
                 if macro_backup.device_id == device_id && (1..=MACRO_SLOT_COUNT).contains(&macro_backup.slot) {
                     device.macros[(macro_backup.slot - 1) as usize] = macro_slot_from_raw(

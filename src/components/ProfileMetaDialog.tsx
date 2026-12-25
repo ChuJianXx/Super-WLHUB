@@ -1,5 +1,5 @@
 import { Check, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import type { ProfileMeta, ProfileIconKey } from "../types";
 import { PROFILE_COLORS, PROFILE_COUNT, PROFILE_ICONS, clone, normalizeHex, withAlpha } from "../types";
@@ -22,9 +22,12 @@ export function ProfileMetaDialog({
   const [draft, setDraft] = useState<ProfileMeta[]>([]);
   const [slot, setSlot] = useState(1);
   const [saving, setSaving] = useState(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    const opening = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!opening) return;
     setDraft(clone(metas));
     setSlot(initialSlot);
     setSaving(false);
@@ -64,6 +67,7 @@ export function ProfileMetaDialog({
       title="配置展示外观"
       subtitle="这些别名、颜色和图标只保存在本机，便于快速辨认；不会改写鼠标里的配置。"
       onClose={onClose}
+      closeDisabled={saving}
       size="lg"
       footer={
         <>
