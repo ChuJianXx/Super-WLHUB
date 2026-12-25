@@ -112,4 +112,28 @@ function runSourceGuardChecks() {
 
 await runBehavioralTests();
 runSourceGuardChecks();
+
+// Deep-hunt hardening source guards
+const appSource = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+assert.match(appSource, /switchSeq !== deviceSwitchSeqRef\.current/, "App poll must guard against deviceSwitchSeqRef");
+assert.match(appSource, /<ProfilesPage\s+key=\{live\.selectedDeviceId/, "ProfilesPage must key by selectedDeviceId");
+
+const ruleDialogSource = fs.readFileSync(path.resolve("src/components/RuleDialog.tsx"), "utf8");
+assert.match(ruleDialogSource, /\.\.\.\(scene\?\.targets \?\? \{\}\)/, "RuleDialog must preserve offline device & model targets");
+
+const uiSource = fs.readFileSync(path.resolve("src/components/ui.tsx"), "utf8");
+assert.match(uiSource, /closeDisabled\?: boolean/, "Modal must support closeDisabled");
+assert.match(uiSource, /closeDisabled=\{busy\}/, "ConfirmDialog must pass closeDisabled={busy}");
+
+const serviceSource = fs.readFileSync(path.resolve("crates/huan-core/src/service.rs"), "utf8");
+assert.match(serviceSource, /struct V6sAutoShared/, "service.rs must coordinate V6S manual/auto switch via V6sAutoShared");
+assert.match(serviceSource, /wait_timeout\(guard, remaining\)/, "ScyroxSingleFlightSlot::wait must bound wait time");
+
+const storeSource = fs.readFileSync(path.resolve("crates/huan-core/src/store.rs"), "utf8");
+assert.match(storeSource, /file\.sync_all\(\)/, "atomic_write_json must call sync_all");
+assert.match(storeSource, /ErrorKind::InvalidData/, "Store::open must not wipe hub.json on transient IO errors");
+
+const scyroxSource = fs.readFileSync(path.resolve("crates/huan-core/src/scyrox.rs"), "utf8");
+assert.match(scyroxSource, /len >= 36 && frame\[39\] <= 1/, "decode_snapshot_stream must bounds-check len >= 36 for ripple_control");
+
 console.log("PASS v6s-persistence-check: all behavioral and source-guard assertions passed.");

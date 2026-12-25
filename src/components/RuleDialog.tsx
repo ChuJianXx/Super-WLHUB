@@ -55,7 +55,7 @@ export function RuleDialog({
     setScope(scene?.scope === "devices" ? "devices" : "all");
     setSelectedDevices(
       scene?.scope === "devices"
-        ? scene.deviceIds.filter((id) => devices.some((d) => d.id === id))
+        ? [...scene.deviceIds]
         : devices.map((d) => d.id),
     );
     setDefaultTarget(targetValue(scene?.targets.default));
@@ -120,12 +120,17 @@ export function RuleDialog({
       return;
     }
     const targets: Record<string, TargetSpec> = {
+      ...(scene?.targets ?? {}),
       default: parseTargetValue(defaultTarget),
     };
     for (const device of devices) {
+      const key = `device:${device.id}`;
       const value = deviceTargets[device.id] ?? "";
-      if (scope === "devices" && !selectedDevices.includes(device.id)) continue;
-      if (value) targets[`device:${device.id}`] = parseTargetValue(value);
+      if ((scope === "devices" && !selectedDevices.includes(device.id)) || !value) {
+        delete targets[key];
+      } else {
+        targets[key] = parseTargetValue(value);
+      }
     }
     const next: SceneRule = {
       id: scene?.id ?? uid("scene"),

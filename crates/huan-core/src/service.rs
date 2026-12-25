@@ -592,9 +592,18 @@ impl ScyroxSingleFlightSlot {
     }
 
     fn wait(&self) -> ScyroxReadResult {
+        let deadline = Instant::now() + Duration::from_secs(10);
         let mut guard = self.result.lock().unwrap();
         while guard.is_none() {
-            guard = self.ready.wait(guard).unwrap();
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("赛洛斯 V6S 单飞读取超时，请重试".into());
+            }
+            let (next_guard, timeout) = self.ready.wait_timeout(guard, remaining).unwrap();
+            guard = next_guard;
+            if timeout.timed_out() && guard.is_none() {
+                return Err("赛洛斯 V6S 单飞读取超时，请重试".into());
+            }
         }
         guard
             .clone()
@@ -643,6 +652,13 @@ impl Drop for ScyroxInflightGuard<'_> {
     }
 }
 
+#[derive(Default)]
+struct V6sAutoShared {
+    origin: Option<u8>,
+    manual_epoch: u64,
+    manual_view: Option<DeviceRuntimeView>,
+}
+
 pub struct HubService {
     store: Arc<Store>,
     backend: Mutex<BackendState>,
@@ -652,6 +668,8 @@ pub struct HubService {
     scyrox_overview: Mutex<ScyroxOverviewCache>,
     /// Single-flight deduplication slot for concurrent V6S HID overview reads.
     scyrox_read_inflight: Mutex<Option<Arc<ScyroxSingleFlightSlot>>>,
+    /// Shared coordination between manual V6S profile switches and the auto-switch loop.
+    v6s_auto: Mutex<V6sAutoShared>,
     hid_lock: Mutex<()>,
     /// Long-lived interactive HID handle avoids ~220 ms enumeration/handshake
     /// on every autosave. Access is serialized by `hid_lock`.
@@ -678,6 +696,7 @@ impl HubService {
             runtime: Mutex::new(initial_runtime),
             scyrox_overview: Mutex::new(ScyroxOverviewCache::default()),
             scyrox_read_inflight: Mutex::new(None),
+            v6s_auto: Mutex::new(V6sAutoShared::default()),
             hid_lock: Mutex::new(()),
             hid_session: Mutex::new(None),
             hid_interactive: Arc::new(AtomicBool::new(false)),
@@ -1037,6 +1056,12 @@ impl HubService {
                 rule_id: None, source: "manual".into(), success: true,
                 message: outcome.message.clone(),
             });
+            let snapshot_view = view.clone();
+            drop(runtime);
+            let mut v6s_auto = self.v6s_auto.lock().unwrap();
+            v6s_auto.origin = None;
+            v6s_auto.manual_epoch = v6s_auto.manual_epoch.wrapping_add(1);
+            v6s_auto.manual_view = Some(snapshot_view);
         }
         if outcome.changed {
             log_event(&self.store, "manual", format!("已手动将赛洛斯 V6S 切换到配置 {slot}"), outcome.message, Some(slot), None, "manual");
@@ -4077,6 +4102,9 @@ fn changed_fields(old: &ProfileSettings, new: &ProfileSettings) -> Vec<String> {
 }
 
 fn refresh_scyrox_presence(service: &Arc<HubService>) {
+    if service.store.settings().demo_mode {
+        return;
+    }
     // Route presence polling through the single-flight refresh path so cold
     // frontend hydration and background polling collapse into one HID read,
     // while transient read errors preserve the last trusted cache and runtime
@@ -4091,6 +4119,7 @@ fn refresh_scyrox_presence(service: &Arc<HubService>) {
             let active = overview.snapshot.active_profile_index + 1;
             if let Some(view) = runtime.devices.iter_mut().find(|view| view.device_id == id) {
                 view.connected = true;
+                view.error = None;
                 // Presence polling must not overwrite a slot committed by a
                 // concurrent manual/auto transaction with an older read.
                 if view.state == "offline" {
@@ -4107,11 +4136,16 @@ fn refresh_scyrox_presence(service: &Arc<HubService>) {
                 });
             }
         }
-        _ => {
+        Ok(None) => {
             for view in runtime.devices.iter_mut().filter(|view| view.device_id.starts_with("scyrox-v6s-")) {
                 view.connected = false;
                 view.state = "offline".into();
                 view.message = "赛洛斯 V6S 未连接".into();
+            }
+        }
+        Err(err) => {
+            for view in runtime.devices.iter_mut().filter(|view| view.device_id.starts_with("scyrox-v6s-")) {
+                view.error = Some(err.clone());
             }
         }
     }
@@ -4121,8 +4155,13 @@ fn monitor_loop(weak: Weak<HubService>) {
     let Some(service) = weak.upgrade() else {
         return;
     };
+    if service.quit.load(Ordering::SeqCst) {
+        return;
+    }
     service.scan_real(false).ok();
-    refresh_scyrox_presence(&service);
+    if !service.store.settings().demo_mode {
+        refresh_scyrox_presence(&service);
+    }
     drop(service);
     loop {
         sleep(Duration::from_millis(900));
@@ -4133,7 +4172,9 @@ fn monitor_loop(weak: Weak<HubService>) {
             return;
         }
         service.scan_real(false).ok();
-        refresh_scyrox_presence(&service);
+        if !service.store.settings().demo_mode {
+            refresh_scyrox_presence(&service);
+        }
     }
 }
 
@@ -4176,14 +4217,9 @@ fn drive_v6s_auto_switch(
         v6s_reset_candidate(state);
         return;
     }
-    let started_gen = service.begin_scyrox_read();
-    let overview = match scyrox::read_v6s_overview(None) {
-        Ok(Some(overview)) => {
-            service.commit_scyrox_read(started_gen, Some(overview.clone()));
-            overview
-        }
+    let overview = match service.refresh_scyrox_overview() {
+        Ok(Some(overview)) => overview,
         Ok(None) => {
-            service.commit_scyrox_read(started_gen, None);
             v6s_reset_candidate(state);
             return;
         }
@@ -4381,7 +4417,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
         .unwrap_or_default();
     let mut states: HashMap<String, DeviceLoopState> = HashMap::new();
     let mut v6s_state = DeviceLoopState::default();
-    let mut v6s_origin: Option<u8> = None;
+    let mut v6s_seen_epoch: u64 = 0;
     let mut v6s_last_key = String::from("__init__");
 
     loop {
@@ -4867,7 +4903,26 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             }
         }
 
-        if !settings.demo_mode {
+        if settings.demo_mode {
+            v6s_state = DeviceLoopState::default();
+            v6s_last_key = String::from("__init__");
+            let mut v6s_auto = service.v6s_auto.lock().unwrap();
+            v6s_auto.origin = None;
+            v6s_auto.manual_view = None;
+            v6s_seen_epoch = v6s_auto.manual_epoch;
+        } else {
+            let (mut v6s_origin, epoch_before) = {
+                let v6s_auto = service.v6s_auto.lock().unwrap();
+                if v6s_auto.manual_epoch != v6s_seen_epoch {
+                    v6s_seen_epoch = v6s_auto.manual_epoch;
+                    v6s_reset_candidate(&mut v6s_state);
+                    v6s_state.last_failure = None;
+                    if let Some(view) = v6s_auto.manual_view.clone() {
+                        v6s_state.view = view;
+                    }
+                }
+                (v6s_auto.origin, v6s_seen_epoch)
+            };
             let app_key = format!(
                 "{}|{}|{}|{}",
                 process_key,
@@ -4885,18 +4940,42 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                     &mut v6s_state,
                     &mut v6s_origin,
                 );
+                let mut v6s_auto = service.v6s_auto.lock().unwrap();
+                if v6s_auto.manual_epoch == epoch_before {
+                    v6s_auto.origin = v6s_origin;
+                } else {
+                    v6s_seen_epoch = v6s_auto.manual_epoch;
+                    v6s_reset_candidate(&mut v6s_state);
+                    v6s_state.last_failure = None;
+                    if let Some(view) = v6s_auto.manual_view.clone() {
+                        v6s_state.view = view;
+                    }
+                }
                 v6s_last_key = app_key;
             }
         }
 
         let selected_id = service.store.selected_device_id();
         let mut runtime = service.runtime.lock().unwrap();
+        let existing_v6s = if settings.demo_mode {
+            None
+        } else {
+            runtime
+                .devices
+                .iter()
+                .find(|view| view.device_id.starts_with("scyrox-v6s-"))
+                .cloned()
+        };
         runtime.devices = inputs
             .iter()
             .filter_map(|input| states.get(&input.record.id).map(|state| state.view.clone()))
             .collect();
-        if !v6s_state.view.device_id.is_empty() {
-            runtime.devices.push(v6s_state.view.clone());
+        if !settings.demo_mode {
+            if !v6s_state.view.device_id.is_empty() {
+                runtime.devices.push(v6s_state.view.clone());
+            } else if let Some(view) = existing_v6s {
+                runtime.devices.push(view);
+            }
         }
         runtime.current_app = app;
         runtime.demo_mode = settings.demo_mode;
