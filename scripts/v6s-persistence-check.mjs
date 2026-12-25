@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createV6sHydrationController, v6sOverviewMatchesDevice } from "../src/lib/v6sPersistence.ts";
+
+const repoRoot = path.resolve(import.meta.dirname, "..");
+
+function makeOverview(role, activeProfileIndex = 0) {
+  return {
+    role,
+    snapshot: { activeProfileIndex },
+  };
+}
+
+async function runBehavioralTests() {
+  // 1. Cache-first hydration triggers 0 HID reads when trusted cache matches deviceId.
+  let cachedOverview = makeOverview("wiredMouse", 0);
+  let hardwareCalls = 0;
+  let cacheCalls = 0;
+  const controller = createV6sHydrationController({
+    readCached: async (deviceId) => {
+      cacheCalls += 1;
+      return v6sOverviewMatchesDevice(cachedOverview, deviceId) ? cachedOverview : null;
+    },
+    readHardware: async () => {
+      hardwareCalls += 1;
+      await new Promise((r) => setTimeout(r, 20));
+      return cachedOverview;
+    },
+  });
+
+  const first = await controller.hydrate("scyrox-v6s-wired");
+  assert.equal(first.source, "cache");
+  assert.equal(hardwareCalls, 0, "cache hit must perform 0 HID reads");
+  assert.equal(cacheCalls, 1);
+
+  // 2. Role mismatch rejects wired cache when receiver channel is active, triggering 1 read.
+  const mismatch = await controller.hydrate("scyrox-v6s-receiver");
+  assert.equal(mismatch.source, "hardware");
+  assert.equal(hardwareCalls, 1, "role mismatch must force 1 HID read");
+
+  // 3. Single-flight deduplication collapses concurrent forceRefresh / cold hydrations into 1 HID read.
+  cachedOverview = null;
+  let concurrentHardwareCalls = 0;
+  const coldController = createV6sHydrationController({
+    readCached: async () => null,
+    readHardware: async () => {
+      concurrentHardwareCalls += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return makeOverview("wiredMouse", 2);
+    },
+  });
+  const [a, b, c] = await Promise.all([
+    coldController.hydrate("scyrox-v6s-wired"),
+    coldController.hydrate("scyrox-v6s-wired"),
+    coldController.forceRefresh(),
+  ]);
+  assert.equal(concurrentHardwareCalls, 1, "concurrent cold reads must single-flight to 1 HID read");
+  assert.equal(a.overview?.snapshot.activeProfileIndex, 2);
+  assert.equal(b.overview?.snapshot.activeProfileIndex, 2);
+  assert.equal(c?.snapshot.activeProfileIndex, 2);
+
+  // 4. Profile switch reuses updated backend cache with 0 extra HID reads.
+  let postSwitchHardwareCalls = 0;
+  const switchController = createV6sHydrationController({
+    readCached: async () => makeOverview("wiredMouse", 3),
+    readHardware: async () => {
+      postSwitchHardwareCalls += 1;
+      return makeOverview("wiredMouse", 3);
+    },
+  });
+  const synced = await switchController.syncAfterProfileSwitch("scyrox-v6s-wired", 4);
+  assert.equal(synced?.snapshot.activeProfileIndex, 3);
+  assert.equal(postSwitchHardwareCalls, 0, "profile switch must reuse updated cache without extra HID read");
+
+  // 5. Failed write with restoredOnFailure=true and no overview requests refresh instead of caching bogus target.
+  assert.equal(
+    switchController.shouldRefreshAfterWriteOutcome({
+      success: false,
+      restoredOnFailure: true,
+      overview: null,
+    }),
+    true,
+  );
+  assert.equal(
+    switchController.shouldRefreshAfterWriteOutcome({
+      success: false,
+      restoredOnFailure: false,
+      overview: null,
+    }),
+    false,
+  );
+}
+
+function runSourceGuardChecks() {
+  const appSrc = fs.readFileSync(path.join(repoRoot, "src/App.tsx"), "utf8");
+  const v6sSrc = fs.readFileSync(path.join(repoRoot, "src/components/V6sProviderPage.tsx"), "utf8");
+  const libSrc = fs.readFileSync(path.join(repoRoot, "src-tauri/src/lib.rs"), "utf8");
+
+  assert.ok(appSrc.includes("const RetainedV6sProviderPage = memo("), "App.tsx must retain V6sProviderPage");
+  assert.ok(appSrc.includes("aria-hidden={!active}"), "RetainedV6sProviderPage must toggle aria-hidden");
+  assert.ok(!v6sSrc.includes("void refresh(); }, [mode]"), "V6sProviderPage must NOT refresh on mode switch");
+  assert.ok(v6sSrc.includes("cmd_cached_scyrox_v6s"), "V6sProviderPage must hydrate from cmd_cached_scyrox_v6s");
+  assert.match(v6sSrc, /if\s*\(!active\)\s*\{\s*stopRecording\(\);/, "V6sProviderPage must stop recording when hidden");
+  assert.match(appSrc, /\(previous,\s*next\)\s*=>\s*previous\.active\s*===\s*next\.active\s*&&\s*!next\.active/, "RetainedV6sProviderPage memo comparator must allow active true->false transition");
+  assert.ok(v6sSrc.includes("未检测到赛洛斯 V6S"), "manual refresh must surface disconnect instead of silently keeping stale overview");
+  assert.ok(libSrc.includes("fn cmd_cached_scyrox_v6s("), "Tauri backend must expose cmd_cached_scyrox_v6s");
+
+  const writeMatches = libSrc.match(/record_scyrox_write_outcome\(&outcome\)/g) ?? [];
+  assert.equal(writeMatches.length, 10, `expected all 10 Tauri V6S write commands to sync cache, found ${writeMatches.length}`);
+}
+
+await runBehavioralTests();
+runSourceGuardChecks();
+console.log("PASS v6s-persistence-check: all behavioral and source-guard assertions passed.");

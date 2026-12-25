@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowRight, BatteryCharging, Cable, ExternalLink, Radio, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { createV6sHydrationController, v6sOverviewMatchesDevice } from "../lib/v6sPersistence";
 
 type Version = { major: number; minor: number };
 type MacroEvent = { code: number; state: number; delay: number };
@@ -88,7 +89,21 @@ function keyInfo(code: string): { kind: "key" | "modifier"; code: number } | nul
   return named[code] ? { kind: "key", code: named[code] } : null;
 }
 
-export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" | "config"; onNavigate: (page: "auto" | "profiles") => void; onLive: (next: unknown) => void }) {
+export function V6sProviderPage({
+  active = true,
+  mode,
+  deviceId = null,
+  liveActiveProfile = null,
+  onNavigate,
+  onLive,
+}: {
+  active?: boolean;
+  mode: "device" | "config";
+  deviceId?: string | null;
+  liveActiveProfile?: number | null;
+  onNavigate: (page: "auto" | "profiles") => void;
+  onLive: (next: unknown) => void;
+}) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -107,33 +122,145 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
   const macroEventsRef = useRef(macroEvents);
   const recordingRef = useRef(false);
   const previousEventAt = useRef(0);
+  const overviewRef = useRef<Overview | null>(overview);
+  overviewRef.current = overview;
+
+  const hydrationRef = useRef<ReturnType<typeof createV6sHydrationController<Overview>> | null>(null);
+  if (!hydrationRef.current) {
+    hydrationRef.current = createV6sHydrationController<Overview>({
+      readCached: (targetDeviceId) =>
+        invoke<Overview | null>("cmd_cached_scyrox_v6s", { deviceId: targetDeviceId }),
+      readHardware: () => invoke<Overview | null>("cmd_read_scyrox_v6s"),
+    });
+  }
 
   const showMacroEvents = (next: DraftEvent[]) => {
     macroEventsRef.current = next;
     setMacroEvents(next);
   };
-  const stopRecording = () => {
+  const stopRecording = useCallback(() => {
     if (!recordingRef.current) return;
     recordingRef.current = false;
     previousEventAt.current = 0;
     setRecording(false);
-  };
+  }, []);
   const renameProfile = (slot: number, value: string) => {
     const next = profileNames.map((name, index) => index === slot ? value.slice(0, 24) : name);
     setProfileNames(next);
     try { localStorage.setItem(PROFILE_NAMES_KEY, JSON.stringify(next)); } catch { setError("配置名称未能保存到本地"); }
   };
   const profileName = (slot: number) => profileNames[slot]?.trim() || `配置 ${slot + 1}`;
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     stopRecording();
     setBusy(true);
-    try { const next = await invoke<Overview | null>("cmd_read_scyrox_v6s"); setOverview(next); setError(null); }
-    catch (cause) { setError(String(cause)); }
-    finally { setBusy(false); }
-  };
-  useEffect(() => { void refresh(); }, [mode]);
+    try {
+      const next = await hydrationRef.current!.forceRefresh();
+      if (next === null) {
+        setOverview(null);
+        setError("未检测到赛洛斯 V6S，请检查连接后重试");
+      } else if (!v6sOverviewMatchesDevice(next, deviceId)) {
+        setOverview(null);
+        setError("赛洛斯 V6S 连接通道已变化，请稍后重试");
+      } else {
+        setOverview(next);
+        setError(null);
+      }
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }, [deviceId, stopRecording]);
+
+  const applyOutcome = useCallback(async (outcome: Outcome, successMessage: string) => {
+    if (outcome.overview) {
+      setOverview(outcome.overview);
+    }
+    if (outcome.success) {
+      setNotice(successMessage);
+      return;
+    }
+    setError(outcome.message);
+    if (outcome.restoredOnFailure === false) {
+      setLocked(true);
+    } else if (hydrationRef.current!.shouldRefreshAfterWriteOutcome(outcome)) {
+      try {
+        const refreshed = await hydrationRef.current!.forceRefresh();
+        if (refreshed) setOverview(refreshed);
+      } catch {
+        /* keep primary write error message visible */
+      }
+    }
+  }, []);
+
   useEffect(() => {
-    if (!recording) return;
+    if (!active) {
+      stopRecording();
+      return;
+    }
+    const current = overviewRef.current;
+    if (current && v6sOverviewMatchesDevice(current, deviceId)) {
+      return;
+    }
+    if (current && !v6sOverviewMatchesDevice(current, deviceId)) {
+      stopRecording();
+      setOverview(null);
+      setLocked(false);
+      setError(null);
+      setNotice(null);
+    }
+    let cancelled = false;
+    setBusy(true);
+    void hydrationRef.current!
+      .hydrate(deviceId)
+      .then(({ overview: next }) => {
+        if (cancelled) return;
+        if (next && !v6sOverviewMatchesDevice(next, deviceId)) {
+          setOverview(null);
+          setError("赛洛斯 V6S 连接通道已变化，请重新读取");
+          return;
+        }
+        setOverview(next);
+        setError(null);
+      })
+      .catch((cause) => {
+        if (cancelled) return;
+        if (overviewRef.current && !v6sOverviewMatchesDevice(overviewRef.current, deviceId)) {
+          setOverview(null);
+        }
+        setError(String(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, deviceId, stopRecording]);
+
+  useEffect(() => {
+    if (!active || liveActiveProfile === null) return;
+    const current = overviewRef.current;
+    if (!current || !v6sOverviewMatchesDevice(current, deviceId)) return;
+    if (current.snapshot.activeProfileIndex + 1 === liveActiveProfile) return;
+    let cancelled = false;
+    void hydrationRef.current!
+      .syncCached(deviceId)
+      .then((cached) => {
+        if (!cancelled && cached) {
+          setOverview(cached);
+        }
+      })
+      .catch(() => {
+        /* ignore cache sync errors */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, deviceId, liveActiveProfile]);
+
+  useEffect(() => {
+    if (!recording || !active) return;
     const onKey = (event: KeyboardEvent, down: boolean) => {
       if (event.code === "F8") {
         event.preventDefault();
@@ -172,7 +299,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
       window.removeEventListener("keyup", keyUp, true);
       window.removeEventListener("blur", blur);
     };
-  }, [recording]);
+  }, [recording, active, stopRecording]);
 
   if (!overview) return <section className="v6s-provider-page"><div className="panel v6s-provider-loading">{error ?? "正在读取赛洛斯 V6S 真机状态…"}<button onClick={() => void refresh()}>重新读取</button></div></section>;
   const s = overview.snapshot;
@@ -190,9 +317,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     setSaving(String(setting.field)); setError(null); setNotice(null);
     try {
       const outcome = await invoke<Outcome>("cmd_write_scyrox_v6s", { pid, setting });
-      if (outcome.overview) setOverview(outcome.overview);
-      if (outcome.success) setNotice(outcome.changed ? "已写入，并由设备独立回读确认" : "当前值与设备一致，无需写入");
-      else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      await applyOutcome(outcome, outcome.changed ? "已写入，并由设备独立回读确认" : "当前值与设备一致，无需写入");
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(null); }
   };
@@ -200,10 +325,12 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     stopRecording();
     setBusy(true); setError(null); setNotice(null);
     try {
-      const deviceId = wired ? "scyrox-v6s-wired" : "scyrox-v6s-receiver";
-      const next = await invoke("cmd_switch_profile", { profile: slot, deviceId });
+      const targetDeviceId = wired ? "scyrox-v6s-wired" : "scyrox-v6s-receiver";
+      const next = await invoke("cmd_switch_profile", { profile: slot, deviceId: targetDeviceId });
       onLive(next);
-      await refresh(); setNotice(`已切换到配置 ${slot}，由设备独立回读确认`);
+      const synced = await hydrationRef.current!.syncAfterProfileSwitch(targetDeviceId, slot);
+      if (synced) setOverview(synced);
+      setNotice(`已切换到配置 ${slot}，由设备独立回读确认`);
     } catch (cause) { setError(String(cause)); }
     finally { setBusy(false); }
   };
@@ -220,8 +347,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
       setSaving(`map-${key}`); setError(null); setNotice(null);
       try {
         const outcome = await invoke<Outcome>("cmd_write_scyrox_v6s_macro_binding", { pid, key, slot: a, mode: b, count: c });
-        if (outcome.overview) setOverview(outcome.overview);
-        if (outcome.success) setNotice(`${PHYSICAL_KEYS[key] ?? `按键 ${key}`}已绑定宏并回读确认`); else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+        await applyOutcome(outcome, `${PHYSICAL_KEYS[key] ?? `按键 ${key}`}已绑定宏并回读确认`);
       } catch (cause) { setError(String(cause)); }
       finally { setSaving(null); }
       return;
@@ -232,8 +358,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     setSaving(`map-${key}`); setError(null); setNotice(null);
     try {
       const outcome = await invoke<Outcome>("cmd_write_scyrox_v6s_button_action", { pid, key, action });
-      if (outcome.overview) setOverview(outcome.overview);
-      if (outcome.success) setNotice("改键已写入并回读确认"); else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      await applyOutcome(outcome, "改键已写入并回读确认");
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(null); }
   };
@@ -267,11 +392,10 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
       const name = macroName.trim();
       const command = replacing ? "cmd_replace_scyrox_v6s_macro" : "cmd_create_scyrox_v6s_macro";
       const outcome = await invoke<Outcome>(command, { pid, slot, name, events });
-      if (outcome.overview) setOverview(outcome.overview);
+      await applyOutcome(outcome, !outcome.changed ? "宏内容与设备一致" : replacing ? "宏已覆盖，原按键绑定保留并回读确认" : "新宏已写入并回读确认");
       if (outcome.success) {
-        setNotice(!outcome.changed ? "宏内容与设备一致" : replacing ? "宏已覆盖，原按键绑定保留并回读确认" : "新宏已写入并回读确认");
         if (replacing) { setMacroSlot(slot); setMacroName(name); } else { setMacroName(""); setMacroSlot(null); showMacroEvents(defaultDraft()); }
-      } else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      }
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(null); }
   };
@@ -280,9 +404,10 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     setSaving(`delete-macro-${slot}`); setError(null); setNotice(null);
     try {
       const outcome = await invoke<Outcome>("cmd_delete_scyrox_v6s_macro", { pid, slot });
-      if (outcome.overview) setOverview(outcome.overview);
-      if (outcome.success) { setNotice("宏已删除，引用按键已恢复并回读确认"); if (targetMacroSlot === slot) { setMacroSlot(null); setMacroName(""); showMacroEvents(defaultDraft()); } }
-      else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      await applyOutcome(outcome, "宏已删除，引用按键已恢复并回读确认");
+      if (outcome.success && targetMacroSlot === slot) {
+        setMacroSlot(null); setMacroName(""); showMacroEvents(defaultDraft());
+      }
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(null); }
   };
@@ -341,8 +466,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
       const outcome = await invoke<Outcome>("cmd_write_scyrox_v6s_macro_binding", {
         pid, key: Number(bindKey), slot: targetMacroSlot, mode: Number(bindMode), count,
       });
-      if (outcome.overview) setOverview(outcome.overview);
-      if (outcome.success) setNotice("宏已绑定并回读确认"); else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      await applyOutcome(outcome, "宏已绑定并回读确认");
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(null); }
   };
@@ -354,8 +478,8 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     setSaving(`dpi-${index}`); setError(null); setNotice(null);
     try {
       const outcome = await invoke<Outcome>("cmd_write_scyrox_v6s_dpi", { pid, index, value });
-      if (outcome.overview) setOverview(outcome.overview); else input.value = String(s.dpi[index]);
-      if (outcome.success) setNotice(`DPI 第 ${index + 1} 档已写入并回读确认`); else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      if (!outcome.overview) input.value = String(s.dpi[index]);
+      await applyOutcome(outcome, `DPI 第 ${index + 1} 档已写入并回读确认`);
     } catch (cause) { input.value = String(s.dpi[index]); setError(String(cause)); }
     finally { setSaving(null); }
   };
@@ -364,8 +488,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     setSaving(`dpi-level-${level}`); setError(null); setNotice(null);
     try {
       const outcome = await invoke<Outcome>("cmd_select_scyrox_v6s_dpi_stage", { pid, level });
-      if (outcome.overview) setOverview(outcome.overview);
-      if (outcome.success) setNotice(`已切换到 DPI 第 ${level + 1} 档并回读确认`); else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      await applyOutcome(outcome, `已切换到 DPI 第 ${level + 1} 档并回读确认`);
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(null); }
   };
@@ -375,8 +498,7 @@ export function V6sProviderPage({ mode, onNavigate, onLive }: { mode: "device" |
     setSaving("dpi-count"); setError(null); setNotice(null);
     try {
       const outcome = await invoke<Outcome>("cmd_set_scyrox_v6s_dpi_count", { pid, count });
-      if (outcome.overview) setOverview(outcome.overview);
-      if (outcome.success) setNotice(`已启用 ${count} 个 DPI 档位并回读确认`); else { setError(outcome.message); if (outcome.restoredOnFailure === false) setLocked(true); }
+      await applyOutcome(outcome, `已启用 ${count} 个 DPI 档位并回读确认`);
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(null); }
   };

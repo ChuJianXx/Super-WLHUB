@@ -44,6 +44,20 @@ const RetainedDevicePage = memo(
   (previous, next) => previous.active === next.active && !next.active,
 );
 
+const RetainedV6sProviderPage = memo(
+  function RetainedV6sProviderPage({
+    active,
+    ...props
+  }: ComponentProps<typeof V6sProviderPage>) {
+    return (
+      <div className="retained-v6s-page" style={{ display: active ? "block" : "none" }} aria-hidden={!active}>
+        <V6sProviderPage active={active} {...props} />
+      </div>
+    );
+  },
+  (previous, next) => previous.active === next.active && !next.active,
+);
+
 function HubApp() {
   const { notify } = useToast();
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -62,6 +76,7 @@ function HubApp() {
   const liveSignatureRef = useRef("");
   const profileSaveFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const deviceSwitchSeqRef = useRef(0);
+  const lastV6sModeRef = useRef<"device" | "config">("device");
   liveRef.current = live;
 
   const registerProfileSaveFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -354,6 +369,16 @@ function HubApp() {
   const statusTone = demo || sleeping ? "amber" : live.connected ? "mint" : "red";
   const changeScenes = (next: SceneRule[]) => setScenes(next);
   const selectedProviderIsScyrox = Boolean(live.selectedDeviceId?.startsWith("scyrox-v6s-"));
+  const hasScyroxDevice = live.devices.some((item) => item.id.startsWith("scyrox-v6s-"));
+  const retainV6sPage = hasScyroxDevice || selectedProviderIsScyrox;
+  if (page === "device") {
+    lastV6sModeRef.current = "device";
+  } else if (page === "profiles") {
+    lastV6sModeRef.current = "config";
+  }
+  const v6sActive = selectedProviderIsScyrox && (page === "device" || page === "profiles");
+  const v6sMode: "device" | "config" =
+    page === "device" ? "device" : page === "profiles" ? "config" : lastV6sModeRef.current;
 
   return (
     <div className="root-frame">
@@ -403,8 +428,15 @@ function HubApp() {
               onRefreshAll={refreshDevice}
               refreshing={refreshing}
           />
-          {selectedProviderIsScyrox && (page === "device" || page === "profiles") && (
-            <V6sProviderPage mode={page === "device" ? "device" : "config"} onNavigate={(next) => void navigate(next)} onLive={(next) => applyLive(next as LiveState)} />
+          {retainV6sPage && (
+            <RetainedV6sProviderPage
+              active={v6sActive}
+              mode={v6sMode}
+              deviceId={selectedProviderIsScyrox ? live.selectedDeviceId : null}
+              liveActiveProfile={selectedProviderIsScyrox ? (selectedInfo?.activeProfile ?? null) : null}
+              onNavigate={(next) => void navigate(next)}
+              onLive={(next) => applyLive(next as LiveState)}
+            />
           )}
           {page === "auto" && (
             <AutoPage

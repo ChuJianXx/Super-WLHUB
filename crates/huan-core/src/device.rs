@@ -524,7 +524,7 @@ impl HuanHid {
         if self.connection() != "receiver" {
             return Ok(None);
         }
-        match self.exchange_with_type_len(5, 0x86, &[], 0, 3, Some(1)) {
+        match self.exchange_receiver_with_a3_retry(5, 0x86, &[], 3, Some(1)) {
             Ok(data) => Ok(data.first().map(|value| *value != 0)),
             Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
             Err(err) => Err(err),
@@ -532,7 +532,7 @@ impl HuanHid {
     }
 
     pub fn set_dongle_lcd_state(&mut self, enabled: bool) -> Result<(), DeviceError> {
-        self.exchange_with_type_len(5, 0x06, &[bool_byte(enabled)], 0, 3, Some(1))
+        self.exchange_receiver_with_a3_retry(5, 0x06, &[bool_byte(enabled)], 3, Some(1))
             .map_err(|err| annotate_write_error("接收器 LCD 状态", err))?;
         sleep(Duration::from_millis(260));
         Ok(())
@@ -544,7 +544,7 @@ impl HuanHid {
         if self.connection() != "receiver" {
             return Ok(None);
         }
-        match self.exchange_with_type_len(5, 0x8A, &[], 0, 3, Some(1)) {
+        match self.exchange_receiver_with_a3_retry(5, 0x8A, &[], 3, Some(1)) {
             Ok(data) => Ok(data.first().map(|value| *value != 0)),
             Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
             Err(err) => Err(err),
@@ -552,7 +552,7 @@ impl HuanHid {
     }
 
     pub fn set_lcd_parameter_state(&mut self, enabled: bool) -> Result<(), DeviceError> {
-        self.exchange_with_type_len(5, 0x0A, &[bool_byte(enabled)], 0, 3, Some(1))
+        self.exchange_receiver_with_a3_retry(5, 0x0A, &[bool_byte(enabled)], 3, Some(1))
             .map_err(|err| annotate_write_error("接收器参数显示状态", err))?;
         sleep(Duration::from_millis(260));
         Ok(())
@@ -563,7 +563,7 @@ impl HuanHid {
         if self.connection() != "receiver" {
             return Ok(None);
         }
-        match self.exchange_with_type_len(6, 0x80, &[], 0, 3, Some(1)) {
+        match self.exchange_receiver_with_a3_retry(6, 0x80, &[], 3, Some(1)) {
             Ok(data) => Ok(data.first().map(|value| *value != 0)),
             Err(DeviceError::Protocol(ProtocolError::Unavailable)) => Ok(None),
             Err(err) => Err(err),
@@ -571,7 +571,7 @@ impl HuanHid {
     }
 
     pub fn set_audio_mic_state(&mut self, enabled: bool) -> Result<(), DeviceError> {
-        self.exchange_with_type_len(6, 0x00, &[bool_byte(enabled)], 0, 3, Some(1))
+        self.exchange_receiver_with_a3_retry(6, 0x00, &[bool_byte(enabled)], 3, Some(1))
             .map_err(|err| annotate_write_error("接收器麦克风状态", err))?;
         sleep(Duration::from_millis(320));
         Ok(())
@@ -709,7 +709,7 @@ impl HuanHid {
         if self.connection() != "receiver" {
             return Ok(Vec::new());
         }
-        let count_data = match self.raw_read_with_type(0, 5, 0x07, &[2], Some(1)) {
+        let count_data = match self.exchange_receiver_with_a3_retry(5, 0x07, &[2], 3, Some(1)) {
             Ok(data) => data,
             Err(DeviceError::Protocol(ProtocolError::Unavailable)) => return Ok(Vec::new()),
             Err(err) => return Err(err),
@@ -720,7 +720,7 @@ impl HuanHid {
         }
         let mut images = Vec::new();
         for index in 1..=count.min(8) {
-            let info = self.raw_read_with_type(0, 5, 0x88, &[0, index], Some(11))?;
+            let info = self.exchange_receiver_with_a3_retry(5, 0x88, &[0, index], 3, Some(11))?;
             if info.len() < 11 {
                 return Err(DeviceError::InvalidData(format!("接收器图片 {index} 元数据过短")));
             }
@@ -738,7 +738,7 @@ impl HuanHid {
     /// Read one stored receiver LCD image's raw bytes in official 51-byte chunks.
     pub fn read_receiver_image(&mut self, index: u8) -> Result<(ReceiverImageInfo, Vec<u8>), DeviceError> {
         if self.connection() != "receiver" { return Err(DeviceError::InvalidData("仅接收器通道可读取已存图片".into())); }
-        let info = self.raw_read_with_type(0, 5, 0x88, &[0, index], Some(11))?;
+        let info = self.exchange_receiver_with_a3_retry(5, 0x88, &[0, index], 3, Some(11))?;
         if info.len() < 11 { return Err(DeviceError::InvalidData("接收器图片元数据过短".into())); }
         let meta = ReceiverImageInfo {
             index: info[1],
@@ -751,6 +751,7 @@ impl HuanHid {
         let chunk_size = 51usize;
         let mut payload = Vec::with_capacity(meta.size as usize);
         let mut offset = 0usize;
+        let mut consecutive_a3 = 0u8;
         while offset < meta.size as usize {
             if self.is_cancelled() {
                 return Err(DeviceError::Interrupted);
@@ -759,9 +760,22 @@ impl HuanHid {
             let mut data = vec![1u8, index];
             data.extend_from_slice(&(offset as u32).to_be_bytes());
             let response = match self.receiver_chunk_fast(index, offset as u32, len as u8) {
-                Ok(chunk) => chunk,
+                Ok(chunk) => {
+                    consecutive_a3 = 0;
+                    chunk
+                }
                 Err(DeviceError::Interrupted) => return Err(DeviceError::Interrupted),
-                Err(_) => self.raw_read_with_type(0, 5, 0x88, &data, Some((len + 6) as u8))?,
+                Err(DeviceError::Protocol(ProtocolError::Unavailable)) => {
+                    consecutive_a3 = consecutive_a3.saturating_add(1);
+                    if consecutive_a3 > 3 {
+                        return Err(ProtocolError::Unavailable.into());
+                    }
+                    self.exchange_receiver_chunk_with_short_a3_retry(5, 0x88, &data, (len + 6) as u8)?
+                }
+                Err(_) => {
+                    consecutive_a3 = 0;
+                    self.exchange_with_type_len(5, 0x88, &data, 0, 3, Some((len + 6) as u8))?
+                }
             };
             if response.len() < 6 + len {
                 return Err(DeviceError::InvalidData(format!("图片 {index} 偏移 {offset} 数据块过短：{}", response.len())));
@@ -809,15 +823,21 @@ impl HuanHid {
             }
             let mut rx = [0u8; HID_BUFFER_LEN];
             let read = self.device.get_feature_report(&mut rx)?;
-            if let Ok(response) = parse_response(&rx[..read], 5, 0x88) {
-                let chunk = response.data;
-                if chunk.len() >= 6 + len as usize
-                    && chunk[0] == 1
-                    && chunk[1] == index
-                    && chunk[2..6] == offset.to_be_bytes()
-                {
-                    return Ok(chunk);
+            match parse_response(&rx[..read], 5, 0x88) {
+                Ok(response) => {
+                    let chunk = response.data;
+                    if chunk.len() >= 6 + len as usize
+                        && chunk[0] == 1
+                        && chunk[1] == index
+                        && chunk[2..6] == offset.to_be_bytes()
+                    {
+                        return Ok(chunk);
+                    }
                 }
+                Err(ProtocolError::Unavailable) => {
+                    return Err(ProtocolError::Unavailable.into());
+                }
+                Err(_) => {}
             }
         }
         Err(ProtocolError::Busy.into())
@@ -831,9 +851,8 @@ impl HuanHid {
         tx[1..].copy_from_slice(&packet);
         self.device.send_feature_report(&tx)?;
         sleep(Duration::from_millis(wait_ms));
-        let mut rx = [0u8; HID_BUFFER_LEN];
-        let _ = self.device.get_feature_report(&mut rx)?;
-        Ok(())
+        let first = self.receive_receiver_status()?;
+        self.await_receiver_reply(&packet, first, wait_ms)
     }
 
     fn receive_receiver_status(&mut self) -> Result<Option<u8>, DeviceError> {
@@ -934,8 +953,8 @@ impl HuanHid {
         if self.connection() != "receiver" {
             return Err(DeviceError::InvalidData("仅接收器通道可清除主/随机表情关联".into()));
         }
-        // Official uses retrySetGetWithDelay(..., 30) with declared length 1.
-        let echo = self.exchange_with_type_len(5, 0x09, &[2], 0, 30, Some(1))?;
+        // Bounded retries: outer 0xA3 backoff already covers transient not-ready windows.
+        let echo = self.exchange_receiver_with_a3_retry(5, 0x09, &[2], 3, Some(1))?;
         match echo.as_slice() {
             [0x02] => Ok(0x02),
             other => Err(DeviceError::InvalidData(format!(
@@ -966,6 +985,56 @@ impl HuanHid {
         attempts: usize,
     ) -> Result<Vec<u8>, DeviceError> {
         self.exchange_with_type_len(group, cmd, data, report_type, attempts, None)
+    }
+
+    /// Receiver commands (report type 0) can transiently reply 0xA3 while the
+    /// dongle LCD or Flash state machine is switching. Retry with bounded
+    /// backoff instead of aborting on the first `ProtocolError::Unavailable`.
+    /// Short bounded 0xA3 retry for per-chunk image reads so a persistent 0xA3
+    /// never multiplies into a multi-minute stall across thousands of chunks.
+    fn exchange_receiver_chunk_with_short_a3_retry(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        declared_len: u8,
+    ) -> Result<Vec<u8>, DeviceError> {
+        let mut last = Err(ProtocolError::Unavailable.into());
+        for delay_ms in [40u64, 80, 150] {
+            if self.is_cancelled() {
+                return Err(DeviceError::Interrupted);
+            }
+            sleep(Duration::from_millis(delay_ms));
+            last = self.exchange_with_type_len(group, cmd, data, 0, 2, Some(declared_len));
+            if !matches!(last, Err(DeviceError::Protocol(ProtocolError::Unavailable))) {
+                break;
+            }
+        }
+        last
+    }
+
+    fn exchange_receiver_with_a3_retry(
+        &mut self,
+        group: u8,
+        cmd: u8,
+        data: &[u8],
+        attempts: usize,
+        declared_len: Option<u8>,
+    ) -> Result<Vec<u8>, DeviceError> {
+        let mut last = self.exchange_with_type_len(group, cmd, data, 0, attempts, declared_len);
+        if matches!(last, Err(DeviceError::Protocol(ProtocolError::Unavailable))) {
+            for delay_ms in [50u64, 100, 200, 350, 500, 800] {
+                if self.is_cancelled() {
+                    return Err(DeviceError::Interrupted);
+                }
+                sleep(Duration::from_millis(delay_ms));
+                last = self.exchange_with_type_len(group, cmd, data, 0, attempts, declared_len);
+                if !matches!(last, Err(DeviceError::Protocol(ProtocolError::Unavailable))) {
+                    break;
+                }
+            }
+        }
+        last
     }
 
     fn exchange_with_type_len(
@@ -1043,6 +1112,9 @@ impl HuanHid {
                 return Err(DeviceError::Interrupted);
             }
             for _ in 0..4 {
+                if self.is_cancelled() {
+                    return Err(DeviceError::Interrupted);
+                }
                 let mut rx = [0u8; HID_BUFFER_LEN];
                 let read = self.device.get_feature_report(&mut rx)?;
                 self.record_wire("rx", group, cmd, &rx[..read]);

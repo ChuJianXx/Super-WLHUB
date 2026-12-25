@@ -45,13 +45,15 @@ pub fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+pub const MAX_RECEIVER_IMAGE_BYTES: usize = 650 * 1024;
+
 /// Official `getImageDataTo2DArray(0,width,height,type,data)` packet layout.
 /// Each packet is the 64-byte feature payload (without the leading report ID).
 pub fn build_type1_program_packets(width: u16, height: u16, kind: u8, data: &[u8]) -> Result<Vec<[u8; 64]>, String> {
     if data.is_empty() || width == 0 || height == 0 {
         return Err("接收器图片数据或尺寸为空".into());
     }
-    if data.len() > 650 * 1024 {
+    if data.len() > MAX_RECEIVER_IMAGE_BYTES {
         return Err(format!("接收器图片数据 {} 字节超过官方 650 KiB 限制", data.len()));
     }
     let chunks = data.len().div_ceil(32);
@@ -106,6 +108,14 @@ pub fn png_to_type1_rgb565(png_bytes: &[u8], expected_width: u16, expected_heigh
     for chunk in pixels.chunks_exact(channels).take(count) {
         let (r, g, b) = match channels {
             1 => (chunk[0], chunk[0], chunk[0]),
+            4 => {
+                let a = chunk[3] as u16;
+                (
+                    ((chunk[0] as u16 * a + 127) / 255) as u8,
+                    ((chunk[1] as u16 * a + 127) / 255) as u8,
+                    ((chunk[2] as u16 * a + 127) / 255) as u8,
+                )
+            }
             _ => (chunk[0], chunk[1], chunk[2]),
         };
         let r5 = (r as u16 * 31 + 127) / 255;

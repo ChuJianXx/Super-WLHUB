@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
@@ -30,13 +30,31 @@ const AUTO_FAILURE_RETRY: Duration = Duration::from_secs(3);
 const RECEIVER_IMAGE_WIRELESS_ONLY: &str =
     "接收器图片仅支持无线模式：请断开鼠标数据线，并通过已配对的 2.4GHz 接收器连接后再操作";
 const RECEIVER_IMAGE_WRITES_ENABLED: bool = false;
+const RECEIVER_IMAGE_WRITES_ENV: &str = "WLHUB_ENABLE_RECEIVER_IMAGE_WRITE";
 
-fn ensure_receiver_image_writes_enabled() -> Result<(), String> {
+fn receiver_image_writes_enabled_with(override_value: Option<&str>) -> bool {
     if RECEIVER_IMAGE_WRITES_ENABLED {
+        return true;
+    }
+    matches!(
+        override_value.map(str::trim),
+        Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("YES") | Some("on") | Some("ON")
+    )
+}
+
+fn ensure_receiver_image_writes_enabled_with(override_value: Option<&str>) -> Result<(), String> {
+    if receiver_image_writes_enabled_with(override_value) {
         Ok(())
     } else {
-        Err("接收器图片写入已暂停：实机仍出现写入后异常，当前仅开放只读预览。本次操作未访问或修改接收器。".into())
+        Err(format!(
+            "接收器图片写入已暂停：实机仍出现写入后异常，当前仅开放只读预览。本次操作未访问或修改接收器（真机验证可设置环境变量 {RECEIVER_IMAGE_WRITES_ENV}=1 显式解锁）。"
+        ))
     }
+}
+
+fn ensure_receiver_image_writes_enabled() -> Result<(), String> {
+    let override_value = std::env::var(RECEIVER_IMAGE_WRITES_ENV).ok();
+    ensure_receiver_image_writes_enabled_with(override_value.as_deref())
 }
 
 /// Receiver images belong to the dongle and are available only when the HID
@@ -476,13 +494,164 @@ impl Drop for InteractiveHidGuard<'_> {
     }
 }
 
+fn scyrox_device_id_for_role(role: scyrox::V6sConnectionRole) -> &'static str {
+    match role {
+        scyrox::V6sConnectionRole::WiredMouse => "scyrox-v6s-wired",
+        scyrox::V6sConnectionRole::Receiver => "scyrox-v6s-receiver",
+    }
+}
+
+#[derive(Debug, Default)]
+struct ScyroxOverviewCache {
+    overview: Option<scyrox::V6sReadOnlyOverview>,
+    generation: u64,
+    updated_at: Option<String>,
+}
+
+impl ScyroxOverviewCache {
+    fn begin_read(&self) -> u64 {
+        self.generation
+    }
+
+    #[cfg(test)]
+    fn updated_at(&self) -> Option<&str> {
+        self.updated_at.as_deref()
+    }
+
+    fn get_matching(&self, expected_device_id: Option<&str>) -> Option<scyrox::V6sReadOnlyOverview> {
+        let overview = self.overview.as_ref()?;
+        if let Some(expected) = expected_device_id {
+            if scyrox_device_id_for_role(overview.role) != expected {
+                return None;
+            }
+        }
+        Some(overview.clone())
+    }
+
+    fn commit_read(
+        &mut self,
+        started_gen: u64,
+        overview: Option<scyrox::V6sReadOnlyOverview>,
+        now: String,
+    ) -> bool {
+        if self.generation != started_gen {
+            return false;
+        }
+        self.overview = overview;
+        self.generation = self.generation.saturating_add(1);
+        self.updated_at = Some(now);
+        true
+    }
+
+    fn commit_authoritative(&mut self, overview: scyrox::V6sReadOnlyOverview, now: String) -> u64 {
+        self.overview = Some(overview);
+        self.generation = self.generation.saturating_add(1);
+        self.updated_at = Some(now);
+        self.generation
+    }
+
+    fn invalidate(&mut self) -> u64 {
+        self.overview = None;
+        self.generation = self.generation.saturating_add(1);
+        self.updated_at = None;
+        self.generation
+    }
+
+    fn record_write_outcome(&mut self, outcome: &scyrox::V6sWriteOutcome, now: String) -> bool {
+        if let Some(overview) = outcome.overview.as_ref() {
+            self.commit_authoritative(overview.clone(), now);
+            return true;
+        }
+        if !outcome.success {
+            self.invalidate();
+            return true;
+        }
+        false
+    }
+}
+
+type ScyroxReadResult = Result<Option<scyrox::V6sReadOnlyOverview>, String>;
+
+struct ScyroxSingleFlightSlot {
+    result: Mutex<Option<ScyroxReadResult>>,
+    ready: Condvar,
+}
+
+impl ScyroxSingleFlightSlot {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            result: Mutex::new(None),
+            ready: Condvar::new(),
+        })
+    }
+
+    fn complete(&self, value: ScyroxReadResult) {
+        let mut guard = self.result.lock().unwrap();
+        *guard = Some(value);
+        self.ready.notify_all();
+    }
+
+    fn wait(&self) -> ScyroxReadResult {
+        let mut guard = self.result.lock().unwrap();
+        while guard.is_none() {
+            guard = self.ready.wait(guard).unwrap();
+        }
+        guard
+            .clone()
+            .unwrap_or_else(|| Err("赛洛斯 V6S 单飞读取异常中止".into()))
+    }
+}
+
+struct ScyroxInflightGuard<'a> {
+    inflight: &'a Mutex<Option<Arc<ScyroxSingleFlightSlot>>>,
+    slot: Arc<ScyroxSingleFlightSlot>,
+    completed: bool,
+}
+
+impl<'a> ScyroxInflightGuard<'a> {
+    fn finish(mut self, value: ScyroxReadResult) -> ScyroxReadResult {
+        self.completed = true;
+        {
+            let mut slot_guard = self.inflight.lock().unwrap();
+            if slot_guard
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &self.slot))
+            {
+                *slot_guard = None;
+            }
+        }
+        self.slot.complete(value.clone());
+        value
+    }
+}
+
+impl Drop for ScyroxInflightGuard<'_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        if let Ok(mut slot_guard) = self.inflight.lock() {
+            if slot_guard
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &self.slot))
+            {
+                *slot_guard = None;
+            }
+        }
+        self.slot
+            .complete(Err("赛洛斯 V6S 读取任务意外中断".into()));
+    }
+}
+
 pub struct HubService {
     store: Arc<Store>,
     backend: Mutex<BackendState>,
     runtime: Mutex<AutoRuntime>,
     /// Latest trusted external-provider overview used to enrich the lightweight
-    /// runtime list with firmware/battery without another HID round-trip.
-    scyrox_overview: Mutex<Option<scyrox::V6sReadOnlyOverview>>,
+    /// runtime list and hydrate the V6S page without duplicate HID round-trips.
+    scyrox_overview: Mutex<ScyroxOverviewCache>,
+    /// Single-flight deduplication slot for concurrent V6S HID overview reads.
+    scyrox_read_inflight: Mutex<Option<Arc<ScyroxSingleFlightSlot>>>,
     hid_lock: Mutex<()>,
     /// Long-lived interactive HID handle avoids ~220 ms enumeration/handshake
     /// on every autosave. Access is serialized by `hid_lock`.
@@ -507,7 +676,8 @@ impl HubService {
             store,
             backend: Mutex::new(backend),
             runtime: Mutex::new(initial_runtime),
-            scyrox_overview: Mutex::new(None),
+            scyrox_overview: Mutex::new(ScyroxOverviewCache::default()),
+            scyrox_read_inflight: Mutex::new(None),
             hid_lock: Mutex::new(()),
             hid_session: Mutex::new(None),
             hid_interactive: Arc::new(AtomicBool::new(false)),
@@ -544,8 +714,98 @@ impl HubService {
         self.quit.store(true, Ordering::SeqCst);
     }
 
+    pub fn cached_scyrox_overview(
+        &self,
+        expected_device_id: Option<&str>,
+    ) -> Option<scyrox::V6sReadOnlyOverview> {
+        self.scyrox_overview
+            .lock()
+            .unwrap()
+            .get_matching(expected_device_id)
+    }
+
+    pub fn begin_scyrox_read(&self) -> u64 {
+        self.scyrox_overview.lock().unwrap().begin_read()
+    }
+
+    pub fn commit_scyrox_read(
+        &self,
+        started_gen: u64,
+        overview: Option<scyrox::V6sReadOnlyOverview>,
+    ) -> bool {
+        self.scyrox_overview
+            .lock()
+            .unwrap()
+            .commit_read(started_gen, overview, now_iso())
+    }
+
     pub fn remember_scyrox_overview(&self, overview: Option<&scyrox::V6sReadOnlyOverview>) {
-        *self.scyrox_overview.lock().unwrap() = overview.cloned();
+        let mut cache = self.scyrox_overview.lock().unwrap();
+        match overview {
+            Some(value) => {
+                cache.commit_authoritative(value.clone(), now_iso());
+            }
+            None => {
+                cache.invalidate();
+            }
+        }
+    }
+
+    pub fn record_scyrox_write_outcome(&self, outcome: &scyrox::V6sWriteOutcome) {
+        {
+            let mut cache = self.scyrox_overview.lock().unwrap();
+            cache.record_write_outcome(outcome, now_iso());
+        }
+        if let Some(overview) = outcome.overview.as_ref() {
+            let device_id = scyrox_device_id_for_role(overview.role);
+            let active_profile = overview.snapshot.active_profile_index + 1;
+            let mut runtime = self.runtime.lock().unwrap();
+            if let Some(view) = runtime
+                .devices
+                .iter_mut()
+                .find(|view| view.device_id == device_id)
+            {
+                view.connected = true;
+                view.active_profile = active_profile;
+                view.error = None;
+            }
+        }
+    }
+
+    pub fn refresh_scyrox_overview(&self) -> ScyroxReadResult {
+        self.refresh_scyrox_overview_with(|| {
+            scyrox::read_v6s_overview(None).map_err(|error| error.to_string())
+        })
+    }
+
+    fn refresh_scyrox_overview_with<F>(&self, reader: F) -> ScyroxReadResult
+    where
+        F: FnOnce() -> ScyroxReadResult,
+    {
+        let existing = {
+            let mut inflight = self.scyrox_read_inflight.lock().unwrap();
+            if let Some(slot) = inflight.as_ref() {
+                Err(Arc::clone(slot))
+            } else {
+                let slot = ScyroxSingleFlightSlot::new();
+                *inflight = Some(Arc::clone(&slot));
+                Ok(ScyroxInflightGuard {
+                    inflight: &self.scyrox_read_inflight,
+                    slot,
+                    completed: false,
+                })
+            }
+        };
+        let guard = match existing {
+            Ok(guard) => guard,
+            Err(slot) => return slot.wait(),
+        };
+        let started_gen = self.begin_scyrox_read();
+        let result = reader();
+        if let Ok(ref overview) = result {
+            self.commit_scyrox_read(started_gen, overview.clone());
+        }
+        guard.finish(result)
     }
 
     pub fn data_dir(&self) -> String {
@@ -636,18 +896,10 @@ impl HubService {
             (devices, selected_id, selected_snapshot, selected_error)
         };
         let mut runtime = self.runtime.lock().unwrap().clone();
-        let scyrox_overview = self.scyrox_overview.lock().unwrap().clone();
         if !devices.iter().any(|info| info.id.starts_with("scyrox-v6s-")) {
             if let Some(view) = runtime.devices.iter().find(|view| view.device_id.starts_with("scyrox-v6s-")) {
-                let overview = scyrox_overview.as_ref().filter(|overview| {
-                    let observed_id = if matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse) {
-                        "scyrox-v6s-wired"
-                    } else {
-                        "scyrox-v6s-receiver"
-                    };
-                    observed_id == view.device_id
-                });
-                devices.push(scyrox::v6s_device_info_from_runtime(view, overview));
+                let scyrox_overview = self.cached_scyrox_overview(Some(&view.device_id));
+                devices.push(scyrox::v6s_device_info_from_runtime(view, scyrox_overview.as_ref()));
             }
         }
         let connected = devices.iter().any(|d| d.connected);
@@ -714,29 +966,46 @@ impl HubService {
     /// Manual V6S profile selection through the same service/runtime/activity
     /// boundary as WLMouse profile switching. `slot` is the user-facing 1..=4.
     pub fn switch_scyrox_profile_manual_checked(&self, slot: u8, device_id: &str) -> Result<LiveState, String> {
-        let overview = scyrox::read_v6s_overview(None).map_err(|error| error.to_string())?
-            .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?;
-        let expected = match overview.role {
-            scyrox::V6sConnectionRole::WiredMouse => "scyrox-v6s-wired",
-            scyrox::V6sConnectionRole::Receiver => "scyrox-v6s-receiver",
+        if !(1..=4).contains(&slot) {
+            return Err("V6S 配置槽位必须是 1–4".into());
+        }
+        let overview = match self.cached_scyrox_overview(Some(device_id)) {
+            Some(cached) => cached,
+            None => self
+                .refresh_scyrox_overview()?
+                .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?,
         };
+        let expected = scyrox_device_id_for_role(overview.role);
         if device_id != expected {
             return Err(format!("请求的 V6S 设备通道 {device_id} 当前未连接；当前为 {expected}"));
         }
-        self.switch_device_profile_manual(slot)
+        let pid = match overview.role {
+            scyrox::V6sConnectionRole::WiredMouse => scyrox::V6S_WIRED_PID,
+            scyrox::V6sConnectionRole::Receiver => scyrox::V6S_RECEIVER_PID,
+        };
+        self.switch_scyrox_profile_on_pid(slot, pid, expected)
     }
 
     pub fn switch_device_profile_manual(&self, slot: u8) -> Result<LiveState, String> {
         if !(1..=4).contains(&slot) {
             return Err("V6S 配置槽位必须是 1–4".into());
         }
-        let overview = scyrox::read_v6s_overview(None).map_err(|error| error.to_string())?
-            .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?;
+        let overview = match self.cached_scyrox_overview(None) {
+            Some(cached) => cached,
+            None => self
+                .refresh_scyrox_overview()?
+                .ok_or_else(|| "未检测到赛洛斯 V6S".to_string())?,
+        };
         let (pid, device_id) = match overview.role {
             scyrox::V6sConnectionRole::WiredMouse => (scyrox::V6S_WIRED_PID, "scyrox-v6s-wired"),
             scyrox::V6sConnectionRole::Receiver => (scyrox::V6S_RECEIVER_PID, "scyrox-v6s-receiver"),
         };
+        self.switch_scyrox_profile_on_pid(slot, pid, device_id)
+    }
+
+    fn switch_scyrox_profile_on_pid(&self, slot: u8, pid: u16, device_id: &str) -> Result<LiveState, String> {
         let outcome = scyrox::switch_v6s_profile(pid, slot - 1).map_err(|error| error.to_string())?;
+        self.record_scyrox_write_outcome(&outcome);
         if !outcome.success {
             log_event(&self.store, "error", "切换 V6S 配置失败", outcome.message.clone(), Some(slot), None, "manual");
             return Err(outcome.message);
@@ -2908,7 +3177,7 @@ impl HubService {
             if let Err(err) = write_result {
                 return Err(format!("写入{label}失败：{err}；原值 {} 未改变", if original { "开启" } else { "关闭" }));
             }
-            sleep(Duration::from_millis(300));
+            // Device setters already wait 260-320ms and reads retry transient 0xA3.
             let actual = match kind {
                 "lcd" => link.read_dongle_lcd_state(),
                 "parameter" => link.read_lcd_parameter_state(),
@@ -3088,12 +3357,27 @@ impl HubService {
         if next[0].2 != 1 {
             return Err("主图须为静态 PNG/JPG（类型 1）；GIF 动图请加入随机图槽".into());
         }
-        if total_bytes >= 650 * 1024 {
-            return Err("图片总体积须小于 650 KiB".into());
+        if total_bytes > crate::receiver_image::MAX_RECEIVER_IMAGE_BYTES {
+            return Err("图片总体积须不超过 650 KiB".into());
         }
-        let restore_previous = |link: &mut HuanHid| -> bool {
-            if previous.is_empty() { return true; }
-            link.program_receiver_images_raw(&previous).is_ok()
+        let restore_previous = |link: &mut HuanHid| -> Result<(), String> {
+            if previous.is_empty() { return Ok(()); }
+            link.program_receiver_images_raw(&previous)
+                .map_err(|err| format!("回滚写入失败：{err}"))?;
+            sleep(Duration::from_millis(600));
+            let after = link.read_receiver_images()
+                .map_err(|err| format!("回滚后读取图片清单失败：{err}"))?;
+            if after.len() != previous.len() {
+                return Err(format!("回滚后图片数量不一致：期望 {}，实际 {}", previous.len(), after.len()));
+            }
+            for (slot, expected) in previous.iter().enumerate() {
+                let (actual, raw) = link.read_receiver_image((slot + 1) as u8)
+                    .map_err(|err| format!("回滚回读图片 {} 失败：{err}", slot + 1))?;
+                if actual.width != expected.0 || actual.height != expected.1 || actual.kind != expected.2 || raw != expected.3 {
+                    return Err(format!("回滚图片 {} 字节校验不一致", slot + 1));
+                }
+            }
+            Ok(())
         };
         let write_result = (|| -> Result<(), String> {
             link.program_receiver_images_raw(&next).map_err(|err| format!("写入接收器图片失败：{err}"))?;
@@ -3111,8 +3395,14 @@ impl HubService {
             Ok(())
         })();
         if let Err(err) = write_result {
-            let restored = !previous.is_empty() && restore_previous(&mut link);
-            let suffix = if previous.is_empty() { String::new() } else if restored { "；已自动恢复写入前的全部图片".into() } else { format!("；自动恢复未确认，原始字节备份位于 {}", backup_dir.display()) };
+            let suffix = if previous.is_empty() {
+                String::new()
+            } else {
+                match restore_previous(&mut link) {
+                    Ok(()) => "；已自动恢复写入前的全部图片并逐字节回读一致".into(),
+                    Err(restore_err) => format!("；自动恢复未确认（{restore_err}），原始字节备份位于 {}", backup_dir.display()),
+                }
+            };
             log_event(&self.store, "error", format!("接收器屏幕图片写入未完成（{}）", record.display_name), format!("{err}{suffix}"), None, None, "manual");
             return Err(format!("{err}{suffix}"));
         }
@@ -3191,6 +3481,7 @@ impl HubService {
             return Err("演示模式不执行真实 LCD 图片写入".into());
         }
         let new_raw = png_to_type1_rgb565(&png, 360, 360)?;
+        let _interactive = InteractiveHidGuard::new(&self.hid_interactive);
         let _hid_guard = self.hid_lock.lock().unwrap();
         let mut link = open_wireless_receiver_link()?;
         let images = link.read_receiver_images().map_err(|err| format!("读取当前图片清单失败：{err}"))?;
@@ -3314,8 +3605,8 @@ impl HubService {
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key)
             .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
-        if !model.capabilities.receiver_state || record.model_key != "huan" {
-            return Err("主/随机表情逻辑清除当前只对幻 HUAN 8K 开放".into());
+        if !model.capabilities.receiver_state {
+            return Err("主/随机表情逻辑清除当前只对支持接收器屏幕的型号开放".into());
         }
         if record.demo {
             return Err("演示模式不执行真实接收器清除命令".into());
@@ -3344,7 +3635,7 @@ impl HubService {
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
-        if !model.capabilities.receiver_state || record.model_key != "huan" { return Err("全图备份恢复当前只对真实 HUAN 8K 开放".into()); }
+        if !model.capabilities.receiver_state { return Err("全图备份恢复当前只对支持接收器屏幕的型号开放".into()); }
         if record.demo { return Err("演示模式不执行真实 LCD 写入".into()); }
         let root = PathBuf::from(self.data_dir()).join("receiver-images");
         let latest = std::fs::read_dir(&root).map_err(|err| format!("读取导出目录失败：{err}"))?
@@ -3786,17 +4077,13 @@ fn changed_fields(old: &ProfileSettings, new: &ProfileSettings) -> Vec<String> {
 }
 
 fn refresh_scyrox_presence(service: &Arc<HubService>) {
-    let observed = scyrox::read_v6s_overview(None);
-    match &observed {
-        Ok(Some(overview)) => service.remember_scyrox_overview(Some(overview)),
-        Ok(None) => service.remember_scyrox_overview(None),
-        // A transient read timeout is not evidence of disconnection or of a
-        // different firmware; keep the last trusted metadata until the next
-        // successful full overview replaces it.
-        Err(_) => {}
-    }
+    // Route presence polling through the single-flight refresh path so cold
+    // frontend hydration and background polling collapse into one HID read,
+    // while transient read errors preserve the last trusted cache and runtime
+    // device entry instead of unmounting the retained V6S page.
+    let observed = service.refresh_scyrox_overview();
     let mut runtime = service.runtime.lock().unwrap();
-    runtime.devices.retain(|view| !view.device_id.starts_with("scyrox-v6s-") || matches!(&observed, Ok(Some(_))));
+    runtime.devices.retain(|view| !view.device_id.starts_with("scyrox-v6s-") || !matches!(&observed, Ok(None)));
     match observed {
         Ok(Some(overview)) => {
             let wired = matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse);
@@ -3889,9 +4176,17 @@ fn drive_v6s_auto_switch(
         v6s_reset_candidate(state);
         return;
     }
+    let started_gen = service.begin_scyrox_read();
     let overview = match scyrox::read_v6s_overview(None) {
-        Ok(Some(overview)) => overview,
-        Ok(None) => { v6s_reset_candidate(state); return; }
+        Ok(Some(overview)) => {
+            service.commit_scyrox_read(started_gen, Some(overview.clone()));
+            overview
+        }
+        Ok(None) => {
+            service.commit_scyrox_read(started_gen, None);
+            v6s_reset_candidate(state);
+            return;
+        }
         Err(error) => {
             v6s_reset_candidate(state);
             let key = "v6s-auto-state-read".to_string();
@@ -3943,6 +4238,7 @@ fn drive_v6s_auto_switch(
             let reason = if is_self { "已切换到 Super WLHUB" } else if !settings.auto_switch_enabled { "自动切换已暂停" } else { "已离开目标应用" };
             match scyrox::switch_v6s_profile(pid, original) {
                 Ok(outcome) if outcome.success => {
+                    service.record_scyrox_write_outcome(&outcome);
                     *origin = None;
                     state.last_failure = None;
                     state.view.state = "restored".into();
@@ -3951,6 +4247,7 @@ fn drive_v6s_auto_switch(
                     log_event(&service.store, "auto", format!("已恢复 {product_label} 配置"), format!("{reason}，恢复配置 {}", original + 1), Some(original + 1), app.map(|a| a.process_name.clone()), "auto");
                 }
                 Ok(outcome) => {
+                    service.record_scyrox_write_outcome(&outcome);
                     let message = format!("{product_label} 恢复失败：{}", outcome.message);
                     state.last_failure = Some((format!("restore:{original}"), Instant::now()));
                     state.view.state = "error".into();
@@ -4027,6 +4324,7 @@ fn drive_v6s_auto_switch(
     }
     match scyrox::switch_v6s_profile(pid, target_index) {
         Ok(outcome) if outcome.success => {
+            service.record_scyrox_write_outcome(&outcome);
             if origin.is_none() {
                 *origin = Some(active);
             }
@@ -4040,6 +4338,7 @@ fn drive_v6s_auto_switch(
             log_event(&service.store, "auto", format!("已为 {} 将 {product_label} 切换到配置 {slot}", process.clone().unwrap_or_default()), format!("{product_label} · 配置 {} · 由共用自动切换规则应用", slot), Some(slot), process, "auto");
         }
         Ok(outcome) => {
+            service.record_scyrox_write_outcome(&outcome);
             state.last_failure = Some((key, Instant::now()));
             let message = format!("自动切换失败：{}，将自动重试", outcome.message);
             state.view.state = "error".into();
@@ -4768,7 +5067,12 @@ mod tests {
 
     #[test]
     fn receiver_image_writes_remain_disabled_until_real_device_issue_is_resolved() {
-        let error = ensure_receiver_image_writes_enabled().unwrap_err();
+        assert!(!receiver_image_writes_enabled_with(None));
+        assert!(!receiver_image_writes_enabled_with(Some("0")));
+        assert!(receiver_image_writes_enabled_with(Some("1")));
+        assert!(receiver_image_writes_enabled_with(Some("true")));
+        assert!(ensure_receiver_image_writes_enabled_with(Some("1")).is_ok());
+        let error = ensure_receiver_image_writes_enabled_with(None).unwrap_err();
         assert!(error.contains("仅开放只读预览") && error.contains("未访问或修改接收器"), "{error}");
     }
 
@@ -5784,6 +6088,193 @@ mod tests {
             std::time::Instant::now() - super::AUTO_FAILURE_RETRY - std::time::Duration::from_millis(1),
         ));
         assert!(super::v6s_auto_evaluation_due("game|title", "game|title", &state));
+    }
+
+    #[test]
+    fn scyrox_cache_matches_role_and_rejects_channel_mismatch() {
+        let mut cache = super::ScyroxOverviewCache::default();
+        let wired = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 0, 3);
+        cache.commit_authoritative(wired.clone(), "2026-12-25T00:00:00Z".into());
+
+        assert_eq!(cache.updated_at(), Some("2026-12-25T00:00:00Z"));
+        assert_eq!(cache.get_matching(None), Some(wired.clone()));
+        assert_eq!(cache.get_matching(Some("scyrox-v6s-wired")), Some(wired));
+        assert_eq!(cache.get_matching(Some("scyrox-v6s-receiver")), None);
+    }
+
+    #[test]
+    fn scyrox_cache_generation_blocks_stale_background_read_after_write() {
+        let mut cache = super::ScyroxOverviewCache::default();
+        let initial = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 0, 3);
+        cache.commit_authoritative(initial.clone(), "t0".into());
+
+        let started_gen = cache.begin_read();
+        let newer = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 0, 6);
+        let outcome = crate::scyrox::V6sWriteOutcome {
+            success: true,
+            changed: true,
+            target_verified: true,
+            restored_on_failure: None,
+            message: "ok".into(),
+            overview: Some(newer),
+        };
+        assert!(cache.record_write_outcome(&outcome, "t1".into()));
+
+        let committed = cache.commit_read(started_gen, Some(initial), "t2".into());
+        assert!(!committed);
+        assert_eq!(
+            cache.get_matching(Some("scyrox-v6s-wired")).unwrap().snapshot.polling_rate_index,
+            6
+        );
+    }
+
+    #[test]
+    fn scyrox_cache_invalidates_on_failed_write_without_overview() {
+        let mut cache = super::ScyroxOverviewCache::default();
+        let initial = sample_v6s_overview(crate::scyrox::V6sConnectionRole::Receiver, 1, 3);
+        cache.commit_authoritative(initial, "t0".into());
+
+        let failed_restored_without_overview = crate::scyrox::V6sWriteOutcome {
+            success: false,
+            changed: false,
+            target_verified: false,
+            restored_on_failure: Some(true),
+            message: "verification failed; restored".into(),
+            overview: None,
+        };
+        assert!(cache.record_write_outcome(&failed_restored_without_overview, "t1".into()));
+        assert_eq!(cache.get_matching(None), None);
+    }
+
+    #[test]
+    fn scyrox_cache_keeps_restored_overview_when_failed_write_returns_it() {
+        let mut cache = super::ScyroxOverviewCache::default();
+        let restored = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 2, 4);
+        let failed_with_overview = crate::scyrox::V6sWriteOutcome {
+            success: false,
+            changed: false,
+            target_verified: false,
+            restored_on_failure: Some(true),
+            message: "restored".into(),
+            overview: Some(restored.clone()),
+        };
+        assert!(cache.record_write_outcome(&failed_with_overview, "t1".into()));
+        assert_eq!(cache.get_matching(Some("scyrox-v6s-wired")), Some(restored));
+    }
+
+    #[test]
+    fn scyrox_refresh_preserves_cache_on_transient_error_and_deduplicates_concurrent_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = HubService::open(temp.path(), false).unwrap();
+        let initial = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 0, 5);
+        service.remember_scyrox_overview(Some(&initial));
+
+        let err = service.refresh_scyrox_overview_with(|| Err("timeout".into()));
+        assert!(err.is_err());
+        assert_eq!(
+            service.cached_scyrox_overview(Some("scyrox-v6s-wired")),
+            Some(initial)
+        );
+
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let updated = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 1, 6);
+
+        let svc1 = Arc::clone(&service);
+        let calls1 = Arc::clone(&calls);
+        let barrier1 = Arc::clone(&barrier);
+        let updated1 = updated.clone();
+        let t1 = std::thread::spawn(move || {
+            svc1.refresh_scyrox_overview_with(|| {
+                calls1.fetch_add(1, Ordering::SeqCst);
+                barrier1.wait();
+                std::thread::sleep(Duration::from_millis(60));
+                Ok(Some(updated1))
+            })
+        });
+
+        let svc2 = Arc::clone(&service);
+        let calls2 = Arc::clone(&calls);
+        let barrier2 = Arc::clone(&barrier);
+        let t2 = std::thread::spawn(move || {
+            barrier2.wait();
+            svc2.refresh_scyrox_overview_with(|| {
+                calls2.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            })
+        });
+
+        let r1 = t1.join().unwrap().unwrap();
+        let r2 = t2.join().unwrap().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(r1, Some(updated.clone()));
+        assert_eq!(r2, Some(updated.clone()));
+        assert_eq!(
+            service.cached_scyrox_overview(Some("scyrox-v6s-wired")),
+            Some(updated)
+        );
+        service.shutdown();
+    }
+
+    fn sample_v6s_overview(
+        role: crate::scyrox::V6sConnectionRole,
+        active_profile_index: u8,
+        polling_rate_index: u8,
+    ) -> crate::scyrox::V6sReadOnlyOverview {
+        let product_id = match role {
+            crate::scyrox::V6sConnectionRole::WiredMouse => "395A:000B",
+            crate::scyrox::V6sConnectionRole::Receiver => "395A:000C",
+        };
+        crate::scyrox::V6sReadOnlyOverview {
+            role,
+            product_id: product_id.into(),
+            interface_number: 1,
+            firmware_version: Some(crate::scyrox::V6sReceiverVersion { major: 1, minor: 2 }),
+            receiver_version: None,
+            mouse_version: Some(crate::scyrox::V6sReceiverVersion { major: 1, minor: 2 }),
+            mouse_card: crate::scyrox::V6sMouseCard {
+                mouse_connected: true,
+                battery_percent: Some(88),
+                charging: Some(false),
+                body_color_index: 3,
+                mouse_vid: Some(0x395a),
+                mouse_pid: Some(0x000b),
+                mouse_version: Some(crate::scyrox::V6sReceiverVersion { major: 1, minor: 2 }),
+            },
+            snapshot: crate::scyrox::V6sSnapshot {
+                active_profile_index,
+                active_dpi_level: 1,
+                dpi_stage_count: 4,
+                dpi_slots: 5,
+                dpi: vec![400, 800, 1600, 3200, 6400],
+                x: vec![400, 800, 1600, 3200, 6400],
+                y: vec![400, 800, 1600, 3200, 6400],
+                independent_xy: vec![false; 5],
+                polling_rate_index,
+                lod_index: 1,
+                performance_mode: 1,
+                debounce_raw: 2,
+                sleep_ms: 60000,
+                motion_sync: true,
+                angle_raw: 0,
+                wheel_flag: false,
+                wheel_direction: 0,
+                wheel_forward: 0,
+                wheel_back: 0,
+                ripple_control: None,
+                dynamic_dpi: false,
+                sampling_mode: false,
+                angle_snap: false,
+                macros: std::array::from_fn(|i| crate::scyrox::V6sMacro {
+                    name: format!("宏 {}", i + 1),
+                    created: false,
+                    events: Vec::new(),
+                }),
+                button_mappings: Vec::new(),
+                report_types: Vec::new(),
+            },
+            editable_fields: vec!["pollingRateIndex"],
+        }
     }
 
     trait SanityExt {
