@@ -90,8 +90,19 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
   const recordBackupRef = useRef<{ steps: MacroStep[]; name: string; dirty: boolean } | null>(null);
   const recordDelayModeRef = useRef<RecordDelayMode>("actual");
   const fixedRecordDelayRef = useRef(200);
+  const mountedRef = useRef(true);
+  const deviceIdRef = useRef(deviceId);
+  const loadSeqRef = useRef(0);
+  deviceIdRef.current = deviceId;
+  stepsRef.current = steps;
   recordDelayModeRef.current = recordDelayMode;
   fixedRecordDelayRef.current = Math.min(60_000, Math.max(1, Math.round(Number.isFinite(fixedRecordDelay) ? fixedRecordDelay : 200)));
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const applySlot = (slot: MacroSlot | undefined) => {
     const nextSteps = slot?.steps ?? [];
@@ -103,6 +114,8 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
   };
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const reqDeviceId = deviceId;
     if (recordingRef.current) {
       recordingRef.current = false;
       setRecording(false);
@@ -111,7 +124,8 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
     }
     setLoading(true);
     try {
-      const result = await api.readMacros(deviceId);
+      const result = await api.readMacros(reqDeviceId);
+      if (!mountedRef.current || seq !== loadSeqRef.current || deviceIdRef.current !== reqDeviceId) return;
       setSlots(result);
       setError(null);
       const slot = result.find((entry) => entry.slot === selected) ?? result[0];
@@ -122,9 +136,12 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
       stepsRef.current = nextSteps;
       setDirty(false);
     } catch (failure) {
+      if (!mountedRef.current || seq !== loadSeqRef.current || deviceIdRef.current !== reqDeviceId) return;
       setError(errorMessage(failure));
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [deviceId]);
 
@@ -142,8 +159,8 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
     applySlot(slot);
   };
 
-  const appendRecordedStep = (step: MacroStep, at: number) => {
-    if (!recordingRef.current) return;
+  const appendRecordedStep = (step: MacroStep, at: number): boolean => {
+    if (!recordingRef.current) return false;
     let next = stepsRef.current.slice();
     if (next.length > 0) {
       const delay = recordingDelay(recordDelayModeRef.current, at - (lastRecordedAtRef.current ?? at), fixedRecordDelayRef.current);
@@ -155,11 +172,12 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
     const withEvent = [...next, step];
     if (withEvent.length > 128 || estimateSize(withEvent) > 1024) {
       setRecordWarning("录制内容已达到 128 个事件或 1024 字节上限；后续事件未写入，请停止录制并保存或删除部分步骤。");
-      return;
+      return false;
     }
     stepsRef.current = withEvent;
     lastRecordedAtRef.current = at;
     setSteps(withEvent);
+    return true;
   };
 
   const finishRecording = () => {
@@ -167,11 +185,16 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
     recordingRef.current = false;
     const finalSteps = stepsRef.current.slice();
     // If a key/button is released after Stop or outside the window, synthesize
-    // its up event so the saved macro always ends with all inputs released.
+    // its up event while respecting the 128-event / 1024-byte hardware limits.
+    const tryPushRelease = (step: MacroStep) => {
+      if (finalSteps.length < 128 && estimateSize([...finalSteps, step]) <= 1024) {
+        finalSteps.push(step);
+      }
+    };
     for (const held of Array.from(heldKeysRef.current.values()).reverse()) {
-      finalSteps.push(held.kind === "modifier" ? { kind: "modifierUp", modifier: held.value } : { kind: "keyUp", key: held.value });
+      tryPushRelease(held.kind === "modifier" ? { kind: "modifierUp", modifier: held.value } : { kind: "keyUp", key: held.value });
     }
-    for (const button of [...heldMouseRef.current].reverse()) finalSteps.push({ kind: "mouseUp", button });
+    for (const button of [...heldMouseRef.current].reverse()) tryPushRelease({ kind: "mouseUp", button });
     heldKeysRef.current.clear();
     heldMouseRef.current = [];
     stepsRef.current = finalSteps;
@@ -225,9 +248,12 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat || heldKeysRef.current.has(event.code)) return;
-      heldKeysRef.current.set(event.code, mapped.kind === "modifier" ? { kind: "modifier", value: mapped.modifier } : { kind: "key", value: mapped.key });
-      if (mapped.kind === "modifier") appendRecordedStep({ kind: "modifierDown", modifier: mapped.modifier }, performance.now());
-      else appendRecordedStep({ kind: "keyDown", key: mapped.key }, performance.now());
+      const appended = mapped.kind === "modifier"
+        ? appendRecordedStep({ kind: "modifierDown", modifier: mapped.modifier }, performance.now())
+        : appendRecordedStep({ kind: "keyDown", key: mapped.key }, performance.now());
+      if (appended) {
+        heldKeysRef.current.set(event.code, mapped.kind === "modifier" ? { kind: "modifier", value: mapped.modifier } : { kind: "key", value: mapped.key });
+      }
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (insideControl(event.target)) return;
@@ -246,8 +272,9 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
       event.preventDefault();
       event.stopPropagation();
       if (heldMouseRef.current.includes(button)) return;
-      heldMouseRef.current.push(button);
-      appendRecordedStep({ kind: "mouseDown", button }, performance.now());
+      if (appendRecordedStep({ kind: "mouseDown", button }, performance.now())) {
+        heldMouseRef.current.push(button);
+      }
     };
     const onMouseUp = (event: MouseEvent) => {
       if (insideControl(event.target)) return;
@@ -329,35 +356,41 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
     const invalid = validateSteps(steps);
     if (invalid) { notify(invalid, "error"); return; }
     if (!name.trim()) { notify("宏名称不能为空", "error"); return; }
+    const reqDeviceId = deviceIdRef.current;
     setSaving(true);
     try {
-      const result = await api.writeMacro(selected, name.trim(), steps, deviceId);
+      const result = await api.writeMacro(selected, name.trim(), steps, reqDeviceId);
+      if (!mountedRef.current || deviceIdRef.current !== reqDeviceId) return;
       setSlots(result);
       applySlot(result.find((entry) => entry.slot === selected));
       notify(`宏 ${selected}「${name.trim()}」已保存并通过回读校验`);
       onChanged?.();
     } catch (failure) {
+      if (!mountedRef.current || deviceIdRef.current !== reqDeviceId) return;
       notify(errorMessage(failure), "error");
       await load();
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
   const remove = async () => {
+    const reqDeviceId = deviceIdRef.current;
     setSaving(true);
     try {
-      const result = await api.deleteMacro(selected, deviceId);
+      const result = await api.deleteMacro(selected, reqDeviceId);
+      if (!mountedRef.current || deviceIdRef.current !== reqDeviceId) return;
       setSlots(result);
       applySlot(result.find((entry) => entry.slot === selected));
       setDeleteOpen(false);
       notify(`宏 ${selected} 已删除，槽位回读为空`);
       onChanged?.();
     } catch (failure) {
+      if (!mountedRef.current || deviceIdRef.current !== reqDeviceId) return;
       notify(errorMessage(failure), "error");
       await load();
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 

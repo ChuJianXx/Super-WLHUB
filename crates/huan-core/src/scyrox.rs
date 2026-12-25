@@ -376,8 +376,9 @@ pub fn decode_snapshot_stream(reports: &[Report]) -> Result<V6sSnapshot, V6sErro
                 snapshot.wheel_forward = le_u16(&frame, 35);
                 snapshot.wheel_back = le_u16(&frame, 37);
                 // Five-slot V6S profiles may append the ripple flag at byte
-                // 39. The legacy 35-byte layout leaves it zero (unsupported).
-                snapshot.ripple_control = if frame[39] <= 1 {
+                // 39 (payload offset 35, requiring len >= 36). Legacy 35-byte
+                // packets end at byte 38 so byte 39 is outside the payload.
+                snapshot.ripple_control = if len >= 36 && frame[39] <= 1 {
                     Some(frame[39] == 1)
                 } else {
                     None
@@ -1662,7 +1663,13 @@ pub fn delete_v6s_macro(pid: u16, slot: usize) -> Result<V6sWriteOutcome, V6sErr
     }
     if let Some(snapshot) = verified { return Ok(V6sWriteOutcome { success: true, changed: true, target_verified: true, restored_on_failure: None, message: format!("macro {slot} deleted and verified"), overview: Some(outcome_overview(&link, &baseline, snapshot)) }); }
     std::thread::sleep(Duration::from_millis(150));
-    let restore = link.write_macro_definition(slot, &original.name, &original.events).and_then(|_| {
+    let (orig_gbk, _, orig_gbk_err) = encoding_rs::GBK.encode(&original.name);
+    let rollback_name = if orig_gbk_err || orig_gbk.len() > 56 {
+        format!("宏 {}", slot + 1)
+    } else {
+        original.name.clone()
+    };
+    let restore = link.write_macro_definition(slot, &rollback_name, &original.events).and_then(|_| {
         for binding in &affected_bindings {
             link.write_button_action(binding.key, &binding.action)?;
             std::thread::sleep(Duration::from_millis(120));
@@ -1693,7 +1700,9 @@ pub fn replace_v6s_macro(pid: u16, slot: usize, name: &str, events: &[V6sMacroEv
             return Ok(V6sWriteOutcome{success:true,changed:true,target_verified:true,restored_on_failure:None,message:format!("macro {slot} replaced and bindings preserved"),overview:Some(outcome_overview(&link,&baseline,snapshot))});
         }
     }
-    let recovery=(||->Result<bool,V6sError>{ let _=link.delete_macro_definition(slot); std::thread::sleep(Duration::from_millis(350)); link.write_macro_definition(slot,&original.name,&original.events)?; rebind()?; std::thread::sleep(Duration::from_millis(350)); Ok(normalized_snapshot(&link.sync()?.0)==normalized_snapshot(&baseline.snapshot)) })();
+    let (orig_gbk, _, orig_gbk_err) = encoding_rs::GBK.encode(&original.name);
+    let rollback_name = if orig_gbk_err || orig_gbk.len() > 56 { format!("宏 {}", slot + 1) } else { original.name.clone() };
+    let recovery=(||->Result<bool,V6sError>{ let _=link.delete_macro_definition(slot); std::thread::sleep(Duration::from_millis(350)); link.write_macro_definition(slot,&rollback_name,&original.events)?; rebind()?; std::thread::sleep(Duration::from_millis(350)); Ok(normalized_snapshot(&link.sync()?.0)==normalized_snapshot(&baseline.snapshot)) })();
     Ok(V6sWriteOutcome{success:false,changed:false,target_verified:false,restored_on_failure:Some(recovery.unwrap_or(false)),message:format!("macro replace failed: {}",replace_result.err().map(|e|e.to_string()).unwrap_or_else(||"readback differs".into())),overview:None})
 }
 
@@ -1760,8 +1769,14 @@ mod tests {
         assert_eq!(snapshot.sleep_ms, 60_000);
         assert!(snapshot.motion_sync);
         assert_eq!(snapshot.angle_raw, 0);
-        assert_eq!(snapshot.ripple_control, Some(false));
+        assert_eq!(snapshot.ripple_control, None);
         assert!(!snapshot.dynamic_dpi && !snapshot.sampling_mode && !snapshot.angle_snap);
+        // 36-byte profile frame with explicit ripple_control payload byte at offset 39.
+        let mut extended = reports.clone();
+        extended[0][3] = 36;
+        extended[0][39] = 1;
+        extended[0][63] = report_checksum(&extended[0]);
+        assert_eq!(decode_snapshot_stream(&extended).unwrap().ripple_control, Some(true));
     }
 
     #[test]

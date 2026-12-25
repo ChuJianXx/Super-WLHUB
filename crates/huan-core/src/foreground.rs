@@ -135,7 +135,8 @@ unsafe fn window_title(hwnd: Hwnd) -> String {
     if written <= 0 {
         return String::new();
     }
-    String::from_utf16_lossy(&buffer[..written as usize])
+    let count = (written as usize).min(buffer.len());
+    String::from_utf16_lossy(&buffer[..count])
 }
 
 unsafe fn process_path(pid: u32) -> Option<String> {
@@ -150,7 +151,8 @@ unsafe fn process_path(pid: u32) -> Option<String> {
     if !ok {
         return None;
     }
-    Some(String::from_utf16_lossy(&buffer[..length as usize]))
+    let count = (length as usize).min(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..count]))
 }
 
 #[cfg(test)]

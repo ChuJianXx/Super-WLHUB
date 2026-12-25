@@ -8,6 +8,8 @@
 use std::fmt::Debug;
 
 pub const STATUS_COMPLETE: u8 = 0xA1;
+/// Receiver returns 0xA3 transiently while LCD/Flash transitions settle.
+pub const STATUS_NOT_READY: u8 = 0xA3;
 /// Official `retrySetGetWithDelay` returns early on 0x02, but callers which
 /// require a result still test for A1. It is therefore not terminal success.
 pub const STATUS_EARLY_RETURN: u8 = 0x02;
@@ -17,6 +19,9 @@ pub const FLUSH_READ_REPLY_DELAY_MS: u64 = 30;
 pub const COMMAND_GAP_MS: u64 = 50;
 pub const BUSY_RESEND_ATTEMPTS: u8 = 5;
 pub const BUSY_POLL_ATTEMPTS: u8 = 30;
+pub const A3_RETRY_DELAY_MS: u64 = 60;
+pub const A3_RESEND_ATTEMPTS: u8 = 8;
+pub const MAX_TOTAL_RESENDS: u8 = 10;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReceiverCompletionError<E> {
@@ -67,8 +72,40 @@ pub fn retry_receiver_completion<E>(
     if is_complete(status) {
         return Ok(());
     }
-    for _ in 0..BUSY_RESEND_ATTEMPTS {
+    let mut a3_resends = 0u8;
+    let mut busy_resends = 0u8;
+    let mut total_resends = 0u8;
+    loop {
+        if status == Some(STATUS_NOT_READY) {
+            if a3_resends >= A3_RESEND_ATTEMPTS || total_resends >= MAX_TOTAL_RESENDS {
+                break;
+            }
+            a3_resends += 1;
+            let base_delay = delay_ms.max(A3_RETRY_DELAY_MS);
+            wait(base_delay.saturating_mul(u64::from(a3_resends)));
+            // Poll once after backoff before resending to avoid double-executing non-idempotent commands.
+            status = receive().map_err(ReceiverCompletionError::Transport)?;
+            if is_complete(status) {
+                return Ok(());
+            }
+            if status != Some(STATUS_NOT_READY) {
+                continue;
+            }
+            total_resends += 1;
+            send(request).map_err(ReceiverCompletionError::Transport)?;
+            wait(base_delay);
+            status = receive().map_err(ReceiverCompletionError::Transport)?;
+            if is_complete(status) {
+                return Ok(());
+            }
+            continue;
+        }
+        if busy_resends >= BUSY_RESEND_ATTEMPTS || total_resends >= MAX_TOTAL_RESENDS {
+            break;
+        }
         if status.is_some_and(|value| value > STATUS_COMPLETE) {
+            busy_resends += 1;
+            total_resends += 1;
             wait(delay_ms);
             send(request).map_err(ReceiverCompletionError::Transport)?;
             wait(delay_ms);
@@ -80,13 +117,20 @@ pub fn retry_receiver_completion<E>(
             for _ in 0..BUSY_POLL_ATTEMPTS {
                 wait(delay_ms);
                 status = receive().map_err(ReceiverCompletionError::Transport)?;
-                if is_complete(status) {
+                if is_complete(status) || status == Some(STATUS_NOT_READY) {
                     break;
                 }
             }
             if is_complete(status) {
                 return Ok(());
             }
+            if status == Some(STATUS_NOT_READY) {
+                busy_resends += 1;
+                total_resends += 1;
+                continue;
+            }
+            busy_resends += 1;
+            total_resends += 1;
             wait(delay_ms);
             send(request).map_err(ReceiverCompletionError::Transport)?;
             wait(delay_ms);
@@ -277,5 +321,67 @@ mod tests {
             30,
         );
         assert_eq!(result, Err(ReceiverCompletionError::Transport("recv-unplugged")));
+    }
+
+    #[test]
+    fn a3_recovers_on_poll_without_resending() {
+        let mut sends = 0;
+        let mut waits = vec![];
+        let result = retry_receiver_completion(
+            &[0u8; 64],
+            Some(STATUS_NOT_READY),
+            |_| -> Result<(), ()> { sends += 1; Ok(()) },
+            || -> Result<Option<u8>, ()> { Ok(Some(STATUS_COMPLETE)) },
+            |ms| waits.push(ms),
+            PROGRAM_REPLY_DELAY_MS,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(sends, 0);
+        assert_eq!(waits, vec![60]);
+    }
+
+    #[test]
+    fn a3_not_ready_uses_extended_backoff_and_recovers() {
+        let script = [
+            Some(STATUS_NOT_READY),
+            Some(STATUS_NOT_READY),
+            Some(STATUS_NOT_READY),
+            Some(STATUS_COMPLETE),
+        ];
+        let mut index = 0;
+        let mut sends = 0;
+        let mut waits = vec![];
+        let result = retry_receiver_completion(
+            &[0u8; 64],
+            Some(STATUS_NOT_READY),
+            |_| -> Result<(), ()> { sends += 1; Ok(()) },
+            || -> Result<Option<u8>, ()> { let value = script[index]; index += 1; Ok(value) },
+            |ms| waits.push(ms),
+            PROGRAM_REPLY_DELAY_MS,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(sends, 2);
+        assert_eq!(waits, vec![60, 60, 120, 60]);
+    }
+
+    #[test]
+    fn exhausted_a3_returns_not_acknowledged_after_bounded_resends() {
+        let mut sends = 0;
+        let result = retry_receiver_completion(
+            &[0u8; 64],
+            Some(STATUS_NOT_READY),
+            |_| -> Result<(), ()> { sends += 1; Ok(()) },
+            || -> Result<Option<u8>, ()> { Ok(Some(STATUS_NOT_READY)) },
+            |_| {},
+            PROGRAM_REPLY_DELAY_MS,
+        );
+        assert_eq!(sends, usize::from(A3_RESEND_ATTEMPTS));
+        assert_eq!(
+            result,
+            Err(ReceiverCompletionError::NotAcknowledged {
+                last_status: Some(STATUS_NOT_READY),
+                delay_ms: PROGRAM_REPLY_DELAY_MS,
+            })
+        );
     }
 }

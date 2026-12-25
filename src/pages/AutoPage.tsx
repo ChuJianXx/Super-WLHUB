@@ -282,8 +282,11 @@ export function AutoPage({
     }
   };
 
+  const savingLocalRef = useRef(false);
+  const sceneMutating = sceneBusy || reordering || deleting;
+
   const toggleScene = async (scene: SceneRule, enabled: boolean) => {
-    if (sceneBusy) return;
+    if (sceneMutating) return;
     setSceneBusy(true);
     try {
       const next = await api.upsertScene({ ...scene, enabled });
@@ -299,7 +302,7 @@ export function AutoPage({
   const moveScene = async (scene: SceneRule, direction: -1 | 1) => {
     const index = scenes.findIndex((item) => item.id === scene.id);
     const swap = index + direction;
-    if (index < 0 || swap < 0 || swap >= scenes.length || reordering) return;
+    if (index < 0 || swap < 0 || swap >= scenes.length || sceneMutating) return;
     const ids = scenes.map((item) => item.id);
     [ids[index], ids[swap]] = [ids[swap]!, ids[index]!];
     setReordering(true);
@@ -314,7 +317,7 @@ export function AutoPage({
   };
 
   const deleteScene = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || sceneMutating) return;
     setDeleting(true);
     try {
       const next = await api.deleteScene(deleteTarget.id);
@@ -342,7 +345,7 @@ export function AutoPage({
   };
 
   const saveCurrentAsLocal = async () => {
-    if (!selectedDevice || !live.device) return;
+    if (!selectedDevice || !live.device || savingLocalRef.current) return;
     const name = newLocalName.trim();
     if (!name) {
       notify("请先填写本地配置名称，例如“修图 1600”", "error");
@@ -352,6 +355,7 @@ export function AutoPage({
       live.device.profiles.find((profile) => profile.id === live.device!.activeProfile) ??
       live.device.profiles[0];
     if (!base) return;
+    savingLocalRef.current = true;
     setSavingLocal(true);
     try {
       if (selectedLocals.some((profile) => profile.name === name)) {
@@ -368,12 +372,13 @@ export function AutoPage({
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      savingLocalRef.current = false;
       setSavingLocal(false);
     }
   };
 
   const removeLocal = async () => {
-    if (!deleteLocal) return;
+    if (!deleteLocal || deleting) return;
     setDeleting(true);
     try {
       await api.deleteLocalProfile(deleteLocal.deviceId, deleteLocal.id);
@@ -664,10 +669,10 @@ export function AutoPage({
                         label={`启用场景 ${scene.processName}`}
                       />
                       <div className="rule-icon-buttons">
-                        <button type="button" className="icon-mini" disabled={index === 0 || reordering} onClick={() => void moveScene(scene, -1)} aria-label="上移场景"><ChevronUp size={15} /></button>
-                        <button type="button" className="icon-mini" disabled={index === scenes.length - 1 || reordering} onClick={() => void moveScene(scene, 1)} aria-label="下移场景"><ChevronDown size={15} /></button>
-                        <button type="button" className="icon-mini" onClick={() => { setQuickOpen(false); setEditingScene(scene); setDialogOpen(true); }} aria-label="编辑场景"><Pencil size={14} /></button>
-                        <button type="button" className="icon-mini danger" onClick={() => setDeleteTarget(scene)} aria-label="删除场景"><Trash2 size={14} /></button>
+                        <button type="button" className="icon-mini" disabled={index === 0 || sceneMutating} onClick={() => void moveScene(scene, -1)} aria-label="上移场景"><ChevronUp size={15} /></button>
+                        <button type="button" className="icon-mini" disabled={index === scenes.length - 1 || sceneMutating} onClick={() => void moveScene(scene, 1)} aria-label="下移场景"><ChevronDown size={15} /></button>
+                        <button type="button" className="icon-mini" disabled={sceneMutating} onClick={() => { setQuickOpen(false); setEditingScene(scene); setDialogOpen(true); }} aria-label="编辑场景"><Pencil size={14} /></button>
+                        <button type="button" className="icon-mini danger" disabled={sceneMutating} onClick={() => setDeleteTarget(scene)} aria-label="删除场景"><Trash2 size={14} /></button>
                       </div>
                     </div>
                   </article>
@@ -693,7 +698,7 @@ export function AutoPage({
                 placeholder="例如：修图 1600 DPI"
                 maxLength={32}
                 aria-label="本地配置名称"
-                onKeyDown={(event) => { if (event.key === "Enter") void saveCurrentAsLocal(); }}
+                onKeyDown={(event) => { if (event.key === "Enter" && !savingLocal) void saveCurrentAsLocal(); }}
               />
               <Button variant="primary" icon={<Plus size={15} />} loading={savingLocal} onClick={() => void saveCurrentAsLocal()} disabled={!selectedDevice}>
                 存当前配置

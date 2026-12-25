@@ -22,7 +22,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let (baseline, baseline_reports) = match link.sync() {
+    let (baseline, _baseline_reports) = match link.sync() {
         Ok(value) => value,
         Err(error) => {
             eprintln!("baseline sync failed: {error}");
@@ -58,7 +58,7 @@ fn main() {
     });
     let only_macro_changed = after_write.as_ref().is_some_and(|(snapshot, _)| {
         let mut left = normalized(baseline.clone());
-        let mut right = normalized(snapshot.clone());
+        let right = normalized(snapshot.clone());
         left.macros[slot] = right.macros[slot].clone();
         left == right
     });

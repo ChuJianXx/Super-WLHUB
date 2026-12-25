@@ -7,6 +7,7 @@ use crate::models::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use thiserror::Error;
@@ -151,7 +152,10 @@ impl Store {
                         Self::preserve_corrupt(&root, &state_path).unwrap_or_default()
                     }
                 }
-                Err(_) => PersistedState::default(),
+                Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                    Self::preserve_corrupt(&root, &state_path).unwrap_or_default()
+                }
+                Err(err) => return Err(StoreError::Io(err)),
             }
         } else {
             PersistedState::default()
@@ -947,10 +951,19 @@ impl Store {
             }
         }
         let mut seen_profiles = HashSet::new();
+        let mut profiles_per_device: BTreeMap<String, usize> = BTreeMap::new();
         for profile in &mut config.local_profiles {
             profile.validate()?;
             if !seen_profiles.insert((profile.device_id.clone(), profile.id.clone())) {
                 return Err(format!("配置中存在重复的本地配置 ID：{}", profile.id));
+            }
+            let count = profiles_per_device.entry(profile.device_id.clone()).or_insert(0);
+            *count += 1;
+            if *count > LOCAL_PROFILE_LIMIT_PER_DEVICE {
+                return Err(format!(
+                    "设备 {} 的本地配置数量超过上限 {LOCAL_PROFILE_LIMIT_PER_DEVICE}",
+                    profile.device_id
+                ));
             }
             let device = config
                 .devices
@@ -965,6 +978,16 @@ impl Store {
                 device.preferred_channel.as_deref().unwrap_or("wired")
             };
             catalog::validate_profile_for_model(model, &mut profile.settings, channel)?;
+        }
+        for device in &config.devices {
+            if let TargetSpec::Local { profile_id } = &device.fallback {
+                if !seen_profiles.contains(&(device.id.clone(), profile_id.clone())) {
+                    return Err(format!(
+                        "设备 {} 的默认回退目标引用了不存在或跨设备的本地配置 {}",
+                        device.id, profile_id
+                    ));
+                }
+            }
         }
         if let Some(selected) = &config.selected_device_id {
             if !seen_devices.contains(selected) {
@@ -1012,7 +1035,7 @@ impl Store {
             .map(|device| device.id.clone())
             .collect::<HashSet<_>>();
         let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
-            crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox
+            crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() == crate::providers::ProviderKind::Scyrox)
         });
         if !external_real_selected && !state
             .selected_device_id
@@ -1162,7 +1185,7 @@ fn ensure_mode_seed(state: &mut PersistedState, demo_mode: bool) {
         .and_then(|id| state.devices.iter().find(|device| &device.id == id))
         .is_some_and(|device| device.demo == demo_mode);
     let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
-        crate::providers::provider_for_device_id(id).kind() == crate::providers::ProviderKind::Scyrox
+        crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() == crate::providers::ProviderKind::Scyrox)
     });
     if !mode_has_selected && !external_real_selected {
         state.selected_device_id = state
@@ -1407,13 +1430,38 @@ fn normalize_meta(metas: &mut Vec<ProfileMeta>) {
 
 fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
     let text = serde_json::to_string_pretty(value)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text.as_bytes())?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    let pid = std::process::id();
+    let tmp = path.with_extension(format!("json.tmp.{pid}"));
+    {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
     }
-    fs::rename(&tmp, path)?;
-    Ok(())
+    if path.exists() {
+        let bak = path.with_extension(format!("json.bak.{pid}"));
+        let _ = fs::remove_file(&bak);
+        if let Err(err) = fs::rename(path, &bak) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+        match fs::rename(&tmp, path) {
+            Ok(()) => {
+                let _ = fs::remove_file(&bak);
+                Ok(())
+            }
+            Err(err) => {
+                let _ = fs::rename(&bak, path);
+                let _ = fs::remove_file(&tmp);
+                Err(err.into())
+            }
+        }
+    } else {
+        if let Err(err) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

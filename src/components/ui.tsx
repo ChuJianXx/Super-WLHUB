@@ -243,6 +243,7 @@ export function Modal({
   children,
   footer,
   size = "md",
+  closeDisabled = false,
 }: {
   open: boolean;
   title: string;
@@ -251,11 +252,12 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
+  closeDisabled?: boolean;
 }) {
   useEffect(() => {
     if (!open) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !closeDisabled) onClose();
     };
     window.addEventListener("keydown", handler);
     const previous = document.body.style.overflow;
@@ -264,13 +266,13 @@ export function Modal({
       window.removeEventListener("keydown", handler);
       document.body.style.overflow = previous;
     };
-  }, [open, onClose]);
+  }, [open, onClose, closeDisabled]);
   if (!open) return null;
   return createPortal(
     <div
       className="modal-overlay"
       onMouseDown={(event) => {
-        if (event.button === 0 && event.target === event.currentTarget) onClose();
+        if (!closeDisabled && event.button === 0 && event.target === event.currentTarget) onClose();
       }}
     >
       <div className={`modal-card modal-${size}`} role="dialog" aria-modal="true" aria-label={title}>
@@ -279,7 +281,7 @@ export function Modal({
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <IconButton title="关闭" onClick={onClose}>
+          <IconButton title="关闭" onClick={onClose} disabled={closeDisabled}>
             <X size={18} />
           </IconButton>
         </header>
@@ -317,6 +319,7 @@ export function ConfirmDialog({
       open={open}
       title={title}
       onClose={onClose}
+      closeDisabled={busy}
       size="sm"
       footer={
         <>

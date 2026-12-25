@@ -44,6 +44,20 @@ const RetainedDevicePage = memo(
   (previous, next) => previous.active === next.active && !next.active,
 );
 
+const RetainedV6sProviderPage = memo(
+  function RetainedV6sProviderPage({
+    active,
+    ...props
+  }: ComponentProps<typeof V6sProviderPage>) {
+    return (
+      <div className="retained-v6s-page" style={{ display: active ? "block" : "none" }} aria-hidden={!active}>
+        <V6sProviderPage active={active} {...props} />
+      </div>
+    );
+  },
+  (previous, next) => previous.active === next.active && !next.active,
+);
+
 function HubApp() {
   const { notify } = useToast();
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -62,6 +76,7 @@ function HubApp() {
   const liveSignatureRef = useRef("");
   const profileSaveFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const deviceSwitchSeqRef = useRef(0);
+  const lastV6sModeRef = useRef<"device" | "config">("device");
   liveRef.current = live;
 
   const registerProfileSaveFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -224,8 +239,9 @@ function HubApp() {
       let timeoutId: number | undefined;
       try {
         const refresh = async () => {
+          const switchSeq = deviceSwitchSeqRef.current;
           const next = await api.liveState();
-          if (!active || cancelled || token !== generation) return;
+          if (!active || cancelled || token !== generation || switchSeq !== deviceSwitchSeqRef.current) return;
           const signature = JSON.stringify(next);
           if (signature !== liveSignatureRef.current) {
             liveSignatureRef.current = signature;
@@ -236,7 +252,9 @@ function HubApp() {
           if (latestId !== lastActivityId.current) {
             lastActivityId.current = latestId;
             const full = await api.bootstrap();
-            if (active && !cancelled && token === generation) applyBootstrap(full);
+            if (active && !cancelled && token === generation && switchSeq === deviceSwitchSeqRef.current) {
+              applyBootstrap(full);
+            }
           }
         };
         const timeout = new Promise<never>((_, reject) => {
@@ -296,16 +314,23 @@ function HubApp() {
   const toggleTheme = useCallback(async () => {
     const current = liveRef.current;
     if (!current) return;
-    const nextTheme = current.settings.theme === "dark" ? "light" : "dark";
-    setLive({ ...current, settings: { ...current.settings, theme: nextTheme } });
+    const switchSeq = deviceSwitchSeqRef.current;
+    const prevTheme = current.settings.theme;
+    const nextTheme = prevTheme === "dark" ? "light" : "dark";
+    setLive((prev) => (prev ? { ...prev, settings: { ...prev.settings, theme: nextTheme } } : prev));
     applyTheme(nextTheme);
     try {
       const next = await api.updateSettings({ ...current.settings, theme: nextTheme });
-      applyLive(next);
+      if (switchSeq === deviceSwitchSeqRef.current) {
+        applyLive(next);
+      } else {
+        setLive((prev) => (prev ? { ...prev, settings: { ...prev.settings, theme: next.settings.theme } } : prev));
+        applyTheme(next.settings.theme);
+      }
       notify(nextTheme === "dark" ? "已切换到深色主题" : "已切换到浅色主题", "info");
     } catch (error) {
-      setLive(current);
-      applyTheme(current.settings.theme);
+      setLive((prev) => (prev ? { ...prev, settings: { ...prev.settings, theme: prevTheme } } : prev));
+      applyTheme(prevTheme);
       notify(errorMessage(error), "error");
     }
   }, [applyLive, notify]);
@@ -354,6 +379,16 @@ function HubApp() {
   const statusTone = demo || sleeping ? "amber" : live.connected ? "mint" : "red";
   const changeScenes = (next: SceneRule[]) => setScenes(next);
   const selectedProviderIsScyrox = Boolean(live.selectedDeviceId?.startsWith("scyrox-v6s-"));
+  const hasScyroxDevice = live.devices.some((item) => item.id.startsWith("scyrox-v6s-"));
+  const retainV6sPage = hasScyroxDevice || selectedProviderIsScyrox;
+  if (page === "device") {
+    lastV6sModeRef.current = "device";
+  } else if (page === "profiles") {
+    lastV6sModeRef.current = "config";
+  }
+  const v6sActive = selectedProviderIsScyrox && (page === "device" || page === "profiles");
+  const v6sMode: "device" | "config" =
+    page === "device" ? "device" : page === "profiles" ? "config" : lastV6sModeRef.current;
 
   return (
     <div className="root-frame">
@@ -403,8 +438,15 @@ function HubApp() {
               onRefreshAll={refreshDevice}
               refreshing={refreshing}
           />
-          {selectedProviderIsScyrox && (page === "device" || page === "profiles") && (
-            <V6sProviderPage mode={page === "device" ? "device" : "config"} onNavigate={(next) => void navigate(next)} onLive={(next) => applyLive(next as LiveState)} />
+          {retainV6sPage && (
+            <RetainedV6sProviderPage
+              active={v6sActive}
+              mode={v6sMode}
+              deviceId={selectedProviderIsScyrox ? live.selectedDeviceId : null}
+              liveActiveProfile={selectedProviderIsScyrox ? (selectedInfo?.activeProfile ?? null) : null}
+              onNavigate={(next) => void navigate(next)}
+              onLive={(next) => applyLive(next as LiveState)}
+            />
           )}
           {page === "auto" && (
             <AutoPage
@@ -419,6 +461,7 @@ function HubApp() {
           )}
           {page === "profiles" && !selectedProviderIsScyrox && (
             <ProfilesPage
+              key={live.selectedDeviceId ?? "none"}
               live={live}
               profileMeta={profileMeta}
               onLive={applyLive}

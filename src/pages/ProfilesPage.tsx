@@ -208,6 +208,15 @@ export function ProfilesPage({
   const inflightRef = useRef<Promise<boolean> | null>(null);
   const flushRef = useRef<() => Promise<boolean>>(async () => true);
   const performSaveRef = useRef<() => Promise<boolean>>(async () => true);
+  const mountedRef = useRef(true);
+  const activeDeviceIdRef = useRef(live.selectedDeviceId);
+  activeDeviceIdRef.current = live.selectedDeviceId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const switchingProfileSlot =
     pendingProfileSwitch && pendingProfileSwitch.deviceId === live.selectedDeviceId
       ? pendingProfileSwitch.slot
@@ -505,9 +514,11 @@ export function ProfilesPage({
     try {
       if (desiredName !== (sourceProfile.deviceName ?? "")) {
         const renamed = await api.renameProfile(next.id, desiredName, deviceId);
+        if (!mountedRef.current || activeDeviceIdRef.current !== deviceId) return true;
         onLive(renamed);
       }
       const nextLive = await api.applyProfile(next, deviceId);
+      if (!mountedRef.current || activeDeviceIdRef.current !== deviceId) return true;
       onLive(nextLive);
       if (revisionRef.current === revision) {
         const updated = nextLive.device?.profiles.find((profile) => profile.id === next.id);

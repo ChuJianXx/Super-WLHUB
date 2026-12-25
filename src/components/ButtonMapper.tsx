@@ -113,7 +113,10 @@ export function validateButtonMappings(buttons: ButtonMapping[]): string | null 
   for (const mapping of buttons) {
     const action = mapping.action;
     if (action.kind === "mouseButton" && !MOUSE_CODES.some(([code]) => code === action.code)) return `按键 ${mapping.buttonCode} 的鼠标功能代码无效`;
-    if (action.kind === "keyboard" && !action.key) return `按键 ${mapping.buttonCode} 缺少键盘键码`;
+    if (action.kind === "keyboard") {
+      if (!Number.isInteger(action.key) || !KEY_OPTIONS.some(([code]) => code === action.key)) return `按键 ${mapping.buttonCode} 的键盘键码无效`;
+      if (!Number.isInteger(action.modifiers) || action.modifiers < 0 || action.modifiers > 15) return `按键 ${mapping.buttonCode} 的修饰键掩码无效`;
+    }
     if (action.kind === "consumer" && !CONSUMER_OPTIONS.some(([usage]) => usage === action.usage)) return `按键 ${mapping.buttonCode} 的多媒体用途码无效`;
     if (action.kind === "dpi") {
       if (!DPI_FUNCTIONS.some(([fn]) => fn === action.function)) return `按键 ${mapping.buttonCode} 的 DPI 功能无效`;

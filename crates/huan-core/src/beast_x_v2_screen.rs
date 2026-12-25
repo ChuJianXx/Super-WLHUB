@@ -80,7 +80,10 @@ pub fn parse_screen_response(raw: &[u8], expected_command: u8) -> Result<ScreenR
         if raw.len() < offset + REPORT_LEN {
             break;
         }
-        let frame = &raw[offset..];
+        if raw[..offset].iter().any(|&b| b != 0) {
+            break;
+        }
+        let frame = &raw[offset..offset + REPORT_LEN];
         let status = frame[0];
         if !matches!(status, 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0x02) {
             continue;
@@ -119,7 +122,11 @@ pub fn parse_screen_response(raw: &[u8], expected_command: u8) -> Result<ScreenR
     if let Some(status) = not_ready {
         return Err(ScreenFrameError::NotReady(status));
     }
-    if raw.first() == Some(&0xA3) {
+    if (0..=2usize).any(|offset| {
+        raw.len() >= offset + REPORT_LEN
+            && raw[..offset].iter().all(|&b| b == 0)
+            && raw[offset] == 0xA3
+    }) {
         return Err(ScreenFrameError::NotReady(0xA3));
     }
     Err(ScreenFrameError::NoMatchingResponse)
