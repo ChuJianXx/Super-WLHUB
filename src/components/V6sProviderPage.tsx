@@ -37,7 +37,8 @@ const MACRO_MODES = [
   { value: 1, label: "宏执行直至按键释放" },
   { value: 3, label: "宏执行直至按键再次被按下" },
 ];
-const LOD = [{ value: 0, label: "0.7 mm" }, { value: 1, label: "1.0 mm" }, { value: 2, label: "2.0 mm" }];
+const LOD = Array.from({ length: 11 }, (_, value) => ({ value, label: `${(0.7 + value / 10).toFixed(1)} mm` }));
+const PERFORMANCE_MODES = [{ value: 0, label: "关闭赛场模式" }, { value: 1, label: "赛场模式" }];
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 const PROFILE_NAMES_KEY = "wlhub.scyrox-v6s.profileNames.v1";
 
@@ -610,7 +611,7 @@ export function V6sProviderPage({
       <div className="panel v6s-settings"><div className="v6s-setting-grid">
         {select("回报率", "pollingRateIndex", s.pollingRateIndex, RATES.map((label, value) => ({ value, label })))}
         {select("LOD 高度", "lodIndex", s.lodIndex, LOD)}
-        {select("性能模式", "performanceMode", s.performanceMode, [0, 1, 2].map((value) => ({ value, label: `档位 ${value}` })))}
+        {select("性能模式", "performanceMode", s.performanceMode === 0 ? 0 : 1, PERFORMANCE_MODES)}
         {select("按键消抖", "debounceRaw", s.debounceRaw, range(0, 30).map((value) => ({ value, label: `${value}` })))}
         {select("休眠时间", "sleepMs", s.sleepMs, [15000, 30000, 60000, 120000, 300000, 600000].map((value) => ({ value, label: `${value / 1000} 秒` })))}
         {select("传感器角度", "angleDegrees", s.angleRaw, range(-30, 30).map((value) => ({ value, label: `${value}°` })))}

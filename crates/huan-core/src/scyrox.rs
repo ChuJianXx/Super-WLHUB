@@ -23,9 +23,9 @@ pub fn v6s_model_capabilities() -> crate::catalog::ModelCapabilities {
         profile_count: 4,
         dpi_max: 6400,
         dpi_stages: 5,
-        lod_values: vec![0.7, 1.0, 2.0],
+        lod_values: vec![0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7],
         polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
-        // Receiver scalar writes: only polling rate was qualified on hardware.
+        // Both wired and receiver scalar writes are hardware-qualified.
         polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
         light_device_id: 0,
         light_effects: Vec::new(),
@@ -641,9 +641,11 @@ impl V6sScalarSetting {
     pub fn encode(self) -> Result<Report, V6sError> {
         match self {
             Self::PollingRateIndex(value) if value <= 6 => encode_report(12, 0, &[value]),
-            // V6S exposes three physical LOD choices, encoded as indices
-            // 0/1/2: 0.7 mm, 1.0 mm and 2.0 mm.
-            Self::LodIndex(value) if value <= 2 => encode_report(17, 0, &[value]),
+            // V6S encodes LOD as raw index 0..=10 for 0.7..=1.7 mm in
+            // 0.1 mm steps (official S-center: 0.7 + lod / 10).
+            Self::LodIndex(value) if value <= 10 => encode_report(17, 0, &[value]),
+            // Raw firmware states 0/1/2. Official S-center treats any
+            // nonzero value as competitive mode enabled and writes 0 or 1.
             Self::PerformanceMode(value) if value <= 2 => encode_report(18, 0, &[value]),
             Self::Debounce(value) if value <= 30 => encode_report(19, 0, &[value, 0]),
             Self::SleepMs(value) if (1_000..=86_400_000).contains(&value) => {
@@ -1865,7 +1867,15 @@ mod tests {
         assert!(V6sScalarSetting::PollingRateIndex(7).encode().is_err());
         assert!(V6sScalarSetting::AngleDegrees(31).encode().is_err());
         assert!(V6sScalarSetting::SleepMs(500).encode().is_err());
-        assert!(V6sScalarSetting::LodIndex(3).encode().is_err());
+        for index in 0..=10u8 {
+            let lod = V6sScalarSetting::LodIndex(index).encode().unwrap();
+            assert_eq!(&lod[0..5], &[0x08, 17, 0, 1, index]);
+        }
+        assert!(V6sScalarSetting::LodIndex(11).encode().is_err());
+        assert_eq!(
+            v6s_model_capabilities().lod_values,
+            vec![0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7]
+        );
     }
 
     #[test]
