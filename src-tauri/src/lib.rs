@@ -151,7 +151,7 @@ fn cmd_launch_official_hub(
 
 #[tauri::command]
 fn cmd_open_scyrox_official_config() -> Result<(), String> {
-    const URL: &str = "https://xn--dfv18nw92a.click/";
+    const URL: &str = "https://gaming.scyrox.net/";
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("rundll32.exe")
