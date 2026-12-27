@@ -93,6 +93,7 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
   const mountedRef = useRef(true);
   const deviceIdRef = useRef(deviceId);
   const loadSeqRef = useRef(0);
+  const blurTimerRef = useRef<number | null>(null);
   deviceIdRef.current = deviceId;
   stepsRef.current = steps;
   recordDelayModeRef.current = recordDelayMode;
@@ -101,6 +102,10 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -216,7 +221,9 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
     if (!name.trim()) setName(`录制宏${selected}`);
     recordingRef.current = true;
     setRecording(true);
-    window.setTimeout(() => {
+    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = window.setTimeout(() => {
+      blurTimerRef.current = null;
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     }, 0);
   };
@@ -546,8 +553,8 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
             <Button variant="secondary" size="sm" icon={<Keyboard size={14} />} onClick={() => addModifier(false)} disabled={saving || recording}>松开修饰键</Button>
           </div>
           <div className="macro-actions">
-            <Button variant="ghost" size="sm" icon={<RotateCcw size={14} />} onClick={() => applySlot(current)} disabled={!dirty || saving}>还原修改</Button>
-            <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} onClick={() => setDeleteOpen(true)} disabled={!current?.size || saving}>删除宏</Button>
+            <Button variant="ghost" size="sm" icon={<RotateCcw size={14} />} onClick={() => applySlot(current)} disabled={!dirty || saving || recording}>还原修改</Button>
+            <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} onClick={() => setDeleteOpen(true)} disabled={!current?.size || saving || recording}>删除宏</Button>
             <Button variant="primary" size="sm" icon={<Save size={14} />} onClick={() => void save()} loading={saving} disabled={!canSave}>保存宏</Button>
           </div>
         </div>

@@ -742,6 +742,7 @@ export function ProfilesPage({
                           key={`${live.selectedDeviceId}:${selected}:${working.independentXy}:${index}:x`}
                           disabled={!enabled || Boolean(selectedInfo?.sleeping)}
                           value={stage.x}
+                          maxDpi={selectedInfo?.capabilities.dpiMax ?? 30000}
                           label={`第 ${index + 1} 阶段 DPI`}
                           onCommit={(value) => updateStage(index, { x: value }, 0)}
                         />
@@ -753,6 +754,7 @@ export function ProfilesPage({
                             key={`${live.selectedDeviceId}:${selected}:true:${index}:y`}
                             disabled={!enabled || Boolean(selectedInfo?.sleeping)}
                             value={stage.y}
+                            maxDpi={selectedInfo?.capabilities.dpiMax ?? 30000}
                             label={`第 ${index + 1} 阶段 Y 轴 DPI`}
                             onCommit={(value) => updateStage(index, { y: value }, 0)}
                           />
@@ -787,6 +789,7 @@ export function ProfilesPage({
                       key={`${live.selectedDeviceId}:${selected}:${working.independentXy}:5:x`}
                       disabled={stageCount < 6 || Boolean(selectedInfo?.sleeping)}
                       value={working.dpiStages[5]?.x ?? 24000}
+                      maxDpi={selectedInfo?.capabilities.dpiMax ?? 30000}
                       label="第 6 阶段 DPI"
                       onCommit={(value) => updateStage(5, { x: value }, 0)}
                     />
@@ -798,6 +801,7 @@ export function ProfilesPage({
                         key={`${live.selectedDeviceId}:${selected}:true:5:y`}
                         disabled={stageCount < 6 || Boolean(selectedInfo?.sleeping)}
                         value={working.dpiStages[5]?.y ?? 24000}
+                        maxDpi={selectedInfo?.capabilities.dpiMax ?? 30000}
                         label="第 6 阶段 Y 轴 DPI"
                         onCommit={(value) => updateStage(5, { y: value }, 0)}
                       />

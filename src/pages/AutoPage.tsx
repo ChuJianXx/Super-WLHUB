@@ -283,6 +283,10 @@ export function AutoPage({
   };
 
   const savingLocalRef = useRef(false);
+  const simTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (simTimerRef.current !== null) window.clearTimeout(simTimerRef.current);
+  }, []);
   const sceneMutating = sceneBusy || reordering || deleting;
 
   const toggleScene = async (scene: SceneRule, enabled: boolean) => {
@@ -337,7 +341,8 @@ export function AutoPage({
       const next = await api.setDemoForeground(processName, processName ? `${processName.replace(/\.exe$/i, "")} · 模拟窗口` : undefined);
       onLive(next);
       notify(processName ? `已模拟 ${processName} 来到前台，各设备将分别解析目标` : "已释放前台模拟", "info");
-      window.setTimeout(() => setSimulating(null), 750);
+      if (simTimerRef.current !== null) window.clearTimeout(simTimerRef.current);
+      simTimerRef.current = window.setTimeout(() => { simTimerRef.current = null; setSimulating(null); }, 750);
     } catch (error) {
       setSimulating(null);
       notify(errorMessage(error), "error");
@@ -378,7 +383,7 @@ export function AutoPage({
   };
 
   const removeLocal = async () => {
-    if (!deleteLocal || deleting) return;
+    if (!deleteLocal || sceneMutating) return;
     setDeleting(true);
     try {
       await api.deleteLocalProfile(deleteLocal.deviceId, deleteLocal.id);

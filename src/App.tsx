@@ -76,6 +76,8 @@ function HubApp() {
   const liveSignatureRef = useRef("");
   const profileSaveFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const deviceSwitchSeqRef = useRef(0);
+  const refreshingRef = useRef(false);
+  const themeSeqRef = useRef(0);
   const lastV6sModeRef = useRef<"device" | "config">("device");
   liveRef.current = live;
 
@@ -134,7 +136,8 @@ function HubApp() {
   }, [applyBootstrap, notify]);
 
   const refreshDevice = useCallback(async () => {
-    if (refreshing) return;
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     setRefreshing(true);
     try {
       await api.refreshDevice();
@@ -144,9 +147,10 @@ function HubApp() {
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      refreshingRef.current = false;
       setRefreshing(false);
     }
-  }, [applyBootstrap, notify, refreshing]);
+  }, [applyBootstrap, notify]);
 
   const applyLive = useCallback((next: LiveState) => {
     liveSignatureRef.current = JSON.stringify(next);
@@ -250,7 +254,6 @@ function HubApp() {
           }
           const latestId = next.activity[0]?.id ?? "";
           if (latestId !== lastActivityId.current) {
-            lastActivityId.current = latestId;
             const full = await api.bootstrap();
             if (active && !cancelled && token === generation && switchSeq === deviceSwitchSeqRef.current) {
               applyBootstrap(full);
@@ -314,6 +317,7 @@ function HubApp() {
   const toggleTheme = useCallback(async () => {
     const current = liveRef.current;
     if (!current) return;
+    const themeSeq = ++themeSeqRef.current;
     const switchSeq = deviceSwitchSeqRef.current;
     const prevTheme = current.settings.theme;
     const nextTheme = prevTheme === "dark" ? "light" : "dark";
@@ -321,6 +325,7 @@ function HubApp() {
     applyTheme(nextTheme);
     try {
       const next = await api.updateSettings({ ...current.settings, theme: nextTheme });
+      if (themeSeq !== themeSeqRef.current) return;
       if (switchSeq === deviceSwitchSeqRef.current) {
         applyLive(next);
       } else {
@@ -329,6 +334,7 @@ function HubApp() {
       }
       notify(nextTheme === "dark" ? "已切换到深色主题" : "已切换到浅色主题", "info");
     } catch (error) {
+      if (themeSeq !== themeSeqRef.current) return;
       setLive((prev) => (prev ? { ...prev, settings: { ...prev.settings, theme: prevTheme } } : prev));
       applyTheme(prevTheme);
       notify(errorMessage(error), "error");

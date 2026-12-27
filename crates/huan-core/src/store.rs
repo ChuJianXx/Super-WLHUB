@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use thiserror::Error;
 use time::format_description::FormatItem;
@@ -26,6 +27,8 @@ pub const DEFAULT_REAL_DEVICE_ID: &str = "huan-8k";
 pub const DEMO_HUAN_ID: &str = "demo-huan";
 pub const DEMO_YING_ID: &str = "demo-ying";
 pub const DEMO_BEASTX_ID: &str = "demo-beastx";
+static BACKUP_ID_SEQ: AtomicU64 = AtomicU64::new(0);
+static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 const BACKUP_TIME_FORMAT: &[FormatItem<'static>] =
     format_description!("[year][month][day]-[hour][minute][second]");
 
@@ -35,6 +38,8 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("本地配置 JSON 解析失败：{0}")]
     Json(#[from] serde_json::Error),
+    #[error("不支持的本地配置版本：{found}（当前最高支持 {supported}）")]
+    UnsupportedVersion { found: u32, supported: u32 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -123,7 +128,12 @@ impl Store {
                     let version = serde_json::from_str::<VersionProbe>(clean)
                         .map(|probe| probe.version)
                         .unwrap_or(0);
-                    if version == LEGACY_CONFIG_VERSION {
+                    if version > CONFIG_VERSION {
+                        return Err(StoreError::UnsupportedVersion {
+                            found: version,
+                            supported: CONFIG_VERSION,
+                        });
+                    } else if version == LEGACY_CONFIG_VERSION {
                         match serde_json::from_str::<PersistedStateV1>(clean) {
                             Ok(old) => {
                                 // Keep the exact v1 file before writing schema v2.
@@ -131,12 +141,11 @@ impl Store {
                                     "hub.v1-backup-{}.json",
                                     OffsetDateTime::now_utc().unix_timestamp()
                                 );
-                                let _ = fs::write(root.join(&backup_name), clean.as_bytes());
+                                fs::write(root.join(&backup_name), clean.as_bytes())?;
                                 migrated = true;
                                 migrate_v1(old)
                             }
-                            Err(_) => Self::preserve_corrupt(&root, &state_path)
-                                .unwrap_or_default(),
+                            Err(_) => Self::preserve_corrupt(&root, &state_path)?,
                         }
                     } else if version == CONFIG_VERSION || version == 0 {
                         match serde_json::from_str::<PersistedState>(clean) {
@@ -145,15 +154,14 @@ impl Store {
                                 migrated = parsed.migrated_from_v1;
                                 parsed
                             }
-                            Err(_) => Self::preserve_corrupt(&root, &state_path)
-                                .unwrap_or_default(),
+                            Err(_) => Self::preserve_corrupt(&root, &state_path)?,
                         }
                     } else {
-                        Self::preserve_corrupt(&root, &state_path).unwrap_or_default()
+                        Self::preserve_corrupt(&root, &state_path)?
                     }
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
-                    Self::preserve_corrupt(&root, &state_path).unwrap_or_default()
+                    Self::preserve_corrupt(&root, &state_path)?
                 }
                 Err(err) => return Err(StoreError::Io(err)),
             }
@@ -173,13 +181,14 @@ impl Store {
         Ok(store)
     }
 
-    fn preserve_corrupt(root: &Path, state_path: &Path) -> Option<PersistedState> {
+    fn preserve_corrupt(root: &Path, state_path: &Path) -> Result<PersistedState, StoreError> {
+        let seq = BACKUP_ID_SEQ.fetch_add(1, Ordering::Relaxed);
         let backup_name = format!(
-            "hub.corrupt-{}.json",
+            "hub.corrupt-{}-{seq}.json",
             OffsetDateTime::now_utc().unix_timestamp()
         );
-        let _ = fs::rename(state_path, root.join(backup_name));
-        Some(PersistedState::default())
+        rename_with_windows_retry(state_path, &root.join(backup_name))?;
+        Ok(PersistedState::default())
     }
 
     pub fn root(&self) -> &Path {
@@ -483,6 +492,20 @@ impl Store {
             if referenced {
                 return Err("该本地配置仍被场景规则引用，请先调整规则目标".into());
             }
+            let referenced_by_fallback = state.devices.iter().any(|device| {
+                device.id == device_id
+                    && matches!(&device.fallback, TargetSpec::Local { profile_id } if profile_id == id)
+            });
+            if referenced_by_fallback {
+                return Err("该本地配置仍被设备默认回退目标引用，请先调整回退目标".into());
+            }
+            let referenced_by_session = state
+                .software_sessions
+                .values()
+                .any(|session| session.device_id == device_id && session.profile_id == id);
+            if referenced_by_session {
+                return Err("该本地配置正在当前软件会话中使用，请先退出或恢复设备".into());
+            }
             let before = state.local_profiles.len();
             state
                 .local_profiles
@@ -526,8 +549,8 @@ impl Store {
     pub fn set_auto_origin(&self, device_id: &str, origin: Option<u8>) -> Result<(), String> {
         self.mutate(|state| {
             if let Some(slot) = origin {
-                if !(1..=3).contains(&slot) {
-                    return Err("自动恢复原配置槽位必须在 1..=3 之间".into());
+                if !(1..=crate::models::GENERIC_ONBOARD_TARGET_LIMIT).contains(&slot) {
+                    return Err(format!("自动恢复原配置槽位必须在 1..={} 之间", crate::models::GENERIC_ONBOARD_TARGET_LIMIT));
                 }
                 state.auto_origins.insert(device_id.to_string(), slot);
             } else {
@@ -688,8 +711,7 @@ impl Store {
         snapshot: &DeviceSnapshot,
         reason: &str,
     ) -> Result<BackupInfo, String> {
-        let now = OffsetDateTime::now_utc();
-        let id = format!("backup-{}", now.unix_timestamp_nanos());
+        let id = next_backup_id();
         let file = BackupFile {
             version: CONFIG_VERSION,
             id: id.clone(),
@@ -726,8 +748,7 @@ impl Store {
         old_name: &str,
         old_payload: &[u8],
     ) -> Result<BackupInfo, String> {
-        let now = OffsetDateTime::now_utc();
-        let id = format!("backup-{}", now.unix_timestamp_nanos());
+        let id = next_backup_id();
         let file = BackupFile {
             version: CONFIG_VERSION,
             id: id.clone(),
@@ -832,6 +853,10 @@ impl Store {
             .flatten()
             .filter_map(|entry| {
                 let path = entry.path();
+                let name = path.file_name().and_then(|name| name.to_str())?;
+                if !(name.starts_with("backup-") && name.ends_with(".json")) {
+                    return None;
+                }
                 let text = fs::read_to_string(&path).ok()?;
                 let file: BackupFile = serde_json::from_str(&text).ok()?;
                 let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -1074,13 +1099,6 @@ fn migrate_v1(old: PersistedStateV1) -> PersistedState {
     let mut metas = old.profile_meta;
     normalize_meta(&mut metas);
     state.device_meta.insert(primary.to_string(), metas);
-    if let Some(real) = state.devices.first_mut() {
-        real.fallback = old
-            .settings
-            .fallback_profile
-            .map(|slot| TargetSpec::Onboard { slot })
-            .unwrap_or(TargetSpec::Keep);
-    }
     for old_rule in old.rules {
         let scene = SceneRule {
             id: old_rule.id.clone(),
@@ -1106,7 +1124,20 @@ fn migrate_v1(old: PersistedStateV1) -> PersistedState {
     }
     let demo_mode = state.settings.demo_mode;
     ensure_mode_seed(&mut state, demo_mode);
+    if let Some(target_device) = state.devices.iter_mut().find(|device| device.id == primary) {
+        target_device.fallback = old
+            .settings
+            .fallback_profile
+            .map(|slot| TargetSpec::Onboard { slot })
+            .unwrap_or(TargetSpec::Keep);
+    }
     state
+}
+
+fn next_backup_id() -> String {
+    let nanos = OffsetDateTime::now_utc().unix_timestamp_nanos();
+    let seq = BACKUP_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("backup-{nanos}-{seq}")
 }
 
 fn default_real_device() -> DeviceRecord {
@@ -1431,37 +1462,49 @@ fn normalize_meta(metas: &mut Vec<ProfileMeta>) {
 fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
     let text = serde_json::to_string_pretty(value)?;
     let pid = std::process::id();
-    let tmp = path.with_extension(format!("json.tmp.{pid}"));
+    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("state.json");
+    let tmp = parent.join(format!("{file_name}.tmp.{pid}.{seq}"));
     {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-    }
-    if path.exists() {
-        let bak = path.with_extension(format!("json.bak.{pid}"));
-        let _ = fs::remove_file(&bak);
-        if let Err(err) = fs::rename(path, &bak) {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        if let Err(err) = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            drop(file);
             let _ = fs::remove_file(&tmp);
             return Err(err.into());
         }
-        match fs::rename(&tmp, path) {
-            Ok(()) => {
-                let _ = fs::remove_file(&bak);
-                Ok(())
-            }
-            Err(err) => {
-                let _ = fs::rename(&bak, path);
-                let _ = fs::remove_file(&tmp);
-                Err(err.into())
-            }
-        }
-    } else {
-        if let Err(err) = fs::rename(&tmp, path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(err.into());
-        }
-        Ok(())
     }
+    if let Err(err) = rename_with_windows_retry(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+fn rename_with_windows_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    for attempt in 0..8u64 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if cfg!(windows)
+                    && matches!(err.raw_os_error(), Some(5) | Some(32) | Some(33) | Some(183) | Some(1224))
+                    && attempt < 7 =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!()
 }
 
 #[cfg(test)]
@@ -1521,6 +1564,112 @@ mod tests {
             read_at: now_iso(),
             warnings: vec![],
         }
+    }
+
+    #[test]
+    fn rejects_future_config_version_without_wiping_hub_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub_path = dir.path().join("hub.json");
+        let future_json = r#"{"version": 99, "settings": {}}"#;
+        fs::write(&hub_path, future_json).unwrap();
+        assert!(matches!(
+            Store::open(dir.path()),
+            Err(StoreError::UnsupportedVersion {
+                found: 99,
+                supported: CONFIG_VERSION
+            })
+        ));
+        assert_eq!(fs::read_to_string(&hub_path).unwrap(), future_json);
+        assert!(!fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains("corrupt")));
+    }
+
+    #[test]
+    fn protects_local_profile_referenced_by_fallback_and_software_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.ensure_mode_seed(true).unwrap();
+
+        let mut profile = store
+            .get_local_profile(DEMO_BEASTX_ID, "local-demo-beastx-aim")
+            .unwrap();
+        profile.id = "local-fb-sess".into();
+        profile.name = "回退与会话保护".into();
+        store.upsert_local_profile(profile).unwrap();
+
+        store
+            .update_device_fallback(
+                DEMO_BEASTX_ID,
+                TargetSpec::Local {
+                    profile_id: "local-fb-sess".into(),
+                },
+            )
+            .unwrap();
+        assert!(store
+            .delete_local_profile(DEMO_BEASTX_ID, "local-fb-sess")
+            .is_err());
+
+        store
+            .update_device_fallback(DEMO_BEASTX_ID, TargetSpec::Keep)
+            .unwrap();
+        store
+            .set_software_session(SoftwareSession {
+                device_id: DEMO_BEASTX_ID.into(),
+                profile_id: "local-fb-sess".into(),
+                workspace_slot: 1,
+                baseline: sample_snapshot(),
+                started_at: now_iso(),
+            })
+            .unwrap();
+        assert!(store
+            .delete_local_profile(DEMO_BEASTX_ID, "local-fb-sess")
+            .is_err());
+
+        store.clear_software_session(DEMO_BEASTX_ID).unwrap();
+        store
+            .delete_local_profile(DEMO_BEASTX_ID, "local-fb-sess")
+            .unwrap();
+    }
+
+    #[test]
+    fn migrate_v1_demo_assigns_fallback_to_primary_and_list_backups_filters_strays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = AppSettings::default();
+        settings.demo_mode = true;
+        settings.fallback_profile = Some(3);
+        let v1 = serde_json::json!({
+            "version": 1,
+            "settings": settings,
+            "rules": [],
+            "profileMeta": ProfileMeta::defaults(),
+            "activity": [],
+        });
+        fs::write(
+            dir.path().join("hub.json"),
+            serde_json::to_string_pretty(&v1).unwrap(),
+        )
+        .unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let devices = store.all_devices();
+        let demo_huan = devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap();
+        let real_huan = devices
+            .iter()
+            .find(|d| d.id == DEFAULT_REAL_DEVICE_ID)
+            .unwrap();
+        assert_eq!(demo_huan.fallback, TargetSpec::Onboard { slot: 3 });
+        assert_eq!(real_huan.fallback, TargetSpec::Keep);
+
+        let snap = sample_snapshot();
+        let b1 = store.create_backup_for(Some("huan-8k"), &snap, "a").unwrap();
+        let b2 = store.create_backup_for(Some("huan-8k"), &snap, "b").unwrap();
+        assert_ne!(b1.id, b2.id);
+        let valid_json = fs::read_to_string(store.backups_dir().join(format!("{}.json", b1.id))).unwrap();
+        fs::write(store.backups_dir().join(format!("{}.json.tmp.123", b1.id)), &valid_json).unwrap();
+        fs::write(store.backups_dir().join(format!("{}.json.bak.123", b1.id)), &valid_json).unwrap();
+        fs::write(store.backups_dir().join("stray.json"), &valid_json).unwrap();
+        assert_eq!(store.list_backups().len(), 2);
     }
 
     #[test]

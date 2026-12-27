@@ -21,7 +21,7 @@ pub const V6S_MODEL_KEY: &str = "scyrox-v6s";
 pub fn v6s_model_capabilities() -> crate::catalog::ModelCapabilities {
     crate::catalog::ModelCapabilities {
         profile_count: 4,
-        dpi_max: 6400,
+        dpi_max: 50000,
         dpi_stages: 5,
         lod_values: vec![0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7],
         polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -550,6 +550,7 @@ pub enum V6sScalarSetting {
     PollingRateIndex(u8),
     LodIndex(u8),
     PerformanceMode(u8),
+    #[serde(rename = "debounceRaw")]
     Debounce(u8),
     SleepMs(u32),
     MotionSync(bool),
@@ -872,12 +873,13 @@ impl V6sLink {
                     timeout.as_millis()
                 )));
             };
+            if frame[1] != expected_type {
+                continue;
+            }
             if frame[62] != 0 {
                 return Err(V6sError::DeviceRejected(frame[62]));
             }
-            if frame[1] == expected_type {
-                return Ok(vec![frame]);
-            }
+            return Ok(vec![frame]);
         }
     }
 
@@ -902,6 +904,9 @@ impl V6sLink {
             reports.push(frame);
             if terminal {
                 break;
+            }
+            if reports.len() >= 256 {
+                return Err(V6sError::InvalidFrame("configuration stream exceeded 256 reports".into()));
             }
         }
         let snapshot = decode_snapshot_stream(&reports)?;
@@ -956,6 +961,12 @@ impl V6sLink {
     }
     pub fn write_dpi_table(&self, snapshot: &V6sSnapshot) -> Result<Report, V6sError> {
         if snapshot.dpi.len() != V6S_DPI_SLOTS { return Err(V6sError::InvalidValue("five DPI entries required".into())); }
+        if snapshot.dpi_stage_count == 0
+            || usize::from(snapshot.dpi_stage_count) > V6S_DPI_SLOTS
+            || snapshot.active_dpi_level >= snapshot.dpi_stage_count
+        {
+            return Err(V6sError::InvalidValue("invalid DPI stage count or active level".into()));
+        }
         let mut payload = vec![snapshot.active_dpi_level, snapshot.dpi_stage_count];
         for value in &snapshot.dpi { payload.extend_from_slice(&value.to_le_bytes()); }
         let request = encode_report_raw(10, 0, payload.len() as u8, &payload)?;
@@ -975,8 +986,11 @@ impl V6sLink {
         if events.iter().any(|event| ![0, 1, 0xa0, 0xa1, 0xb0, 0xb1].contains(&event.state)) {
             return Err(V6sError::InvalidValue("unsupported macro event state".into()));
         }
+        if name.contains('\0') {
+            return Err(V6sError::InvalidValue("macro name must not contain NUL bytes".into()));
+        }
         let (encoded_name, _, had_errors) = encoding_rs::GBK.encode(name);
-        if had_errors || encoded_name.len() > 56 {
+        if had_errors || encoded_name.len() > 56 || encoded_name.contains(&0) {
             return Err(V6sError::InvalidValue("macro name must encode to at most 56 GBK bytes".into()));
         }
         let mut payload = Vec::with_capacity(1 + encoded_name.len());
@@ -1596,8 +1610,9 @@ pub fn create_v6s_macro(pid: u16, slot: usize, name: &str, events: &[V6sMacroEve
     if events.iter().any(|event| ![0, 1, 0xa0, 0xa1, 0xb0, 0xb1].contains(&event.state)) {
         return Err(V6sError::InvalidValue("unsupported macro event state".into()));
     }
+    if name.contains('\0') { return Err(V6sError::InvalidValue("macro name must not contain NUL bytes".into())); }
     let (encoded, _, had_errors) = encoding_rs::GBK.encode(name);
-    if had_errors || encoded.len() > 56 { return Err(V6sError::InvalidValue("macro name must be at most 56 GBK bytes".into())); }
+    if had_errors || encoded.len() > 56 || encoded.contains(&0) { return Err(V6sError::InvalidValue("macro name must be at most 56 GBK bytes".into())); }
     let _guard = lock_v6s_hid();
     let link = V6sLink::open(Some(pid))?;
     let baseline = link.read_overview()?;
@@ -1644,6 +1659,7 @@ pub fn delete_v6s_macro(pid: u16, slot: usize) -> Result<V6sWriteOutcome, V6sErr
     let original = baseline.snapshot.macros[slot].clone();
     let affected_bindings: Vec<_> = baseline.snapshot.button_mappings.iter().filter(|entry| matches!(&entry.action, V6sButtonAction::Macro { slot: target, .. } if usize::from(*target) == slot)).cloned().collect();
     if original.events.is_empty() { return Ok(V6sWriteOutcome { success: true, changed: false, target_verified: true, restored_on_failure: None, message: "macro already empty; no write sent".into(), overview: Some(baseline) }); }
+    if affected_bindings.iter().any(|entry| entry.key == 0) { return Err(V6sError::InvalidValue("cannot automatically restore left-button macro reference on failure".into())); }
     let mut expected = baseline.snapshot.clone();
     expected.macros[slot] = V6sMacro { name: format!("宏 {}", slot + 1), created: false, events: Vec::new() };
     for entry in &mut expected.button_mappings {
@@ -1677,7 +1693,9 @@ pub fn delete_v6s_macro(pid: u16, slot: usize) -> Result<V6sWriteOutcome, V6sErr
             std::thread::sleep(Duration::from_millis(120));
         }
         std::thread::sleep(Duration::from_millis(300));
-        link.sync().map(|(snapshot, _)| normalized_snapshot(&snapshot) == normalized_snapshot(&baseline.snapshot))
+        let mut rollback_expected = baseline.snapshot.clone();
+        rollback_expected.macros[slot].name = rollback_name.clone();
+        link.sync().map(|(snapshot, _)| normalized_snapshot(&snapshot) == normalized_snapshot(&rollback_expected))
     });
     let (restored, detail) = match restore { Ok(true) => (true, String::new()), Ok(false) => (false, "; restore readback differs".into()), Err(error) => (false, format!("; restore failed: {error}")) };
     Ok(V6sWriteOutcome { success: false, changed: false, target_verified: false, restored_on_failure: Some(restored), message: format!("macro delete failed: {}{detail}", reason.unwrap_or_default()), overview: None })
@@ -1688,23 +1706,25 @@ pub fn delete_v6s_macro(pid: u16, slot: usize) -> Result<V6sWriteOutcome, V6sErr
 pub fn replace_v6s_macro(pid: u16, slot: usize, name: &str, events: &[V6sMacroEvent]) -> Result<V6sWriteOutcome, V6sError> {
     if !matches!(pid, V6S_WIRED_PID | V6S_RECEIVER_PID) || slot > 3 || events.is_empty() || events.len() > 64 { return Err(V6sError::InvalidValue("supported PID, slot 0..=3 and 1..=64 events required".into())); }
     if events.iter().any(|e| ![0,1,0xa0,0xa1,0xb0,0xb1].contains(&e.state)) { return Err(V6sError::InvalidValue("invalid macro event".into())); }
-    let (encoded,_,had_errors)=encoding_rs::GBK.encode(name); if had_errors || encoded.len()>56 { return Err(V6sError::InvalidValue("macro name max 56 GBK bytes".into())); }
+    if name.contains('\0') { return Err(V6sError::InvalidValue("macro name must not contain NUL bytes".into())); }
+    let (encoded,_,had_errors)=encoding_rs::GBK.encode(name); if had_errors || encoded.len()>56 || encoded.contains(&0) { return Err(V6sError::InvalidValue("macro name max 56 GBK bytes".into())); }
     let _guard=lock_v6s_hid(); let link=V6sLink::open(Some(pid))?; let baseline=link.read_overview()?;
     let original=baseline.snapshot.macros[slot].clone();
     let refs:Vec<_>=baseline.snapshot.button_mappings.iter().filter(|m| matches!(&m.action,V6sButtonAction::Macro{slot:t,..} if usize::from(*t)==slot)).cloned().collect();
     if original.events.is_empty() { return Err(V6sError::InvalidValue("target macro is empty; use create transaction".into())); }
+    if refs.iter().any(|m| m.key == 0) { return Err(V6sError::InvalidValue("cannot automatically rebind left-button macro reference".into())); }
     if original.name==name && original.events==events { return Ok(V6sWriteOutcome{success:true,changed:false,target_verified:true,restored_on_failure:None,message:"macro already matches requested definition; no write sent".into(),overview:Some(baseline)}); }
     let mut expected=baseline.snapshot.clone(); expected.macros[slot]=V6sMacro{name:name.into(),created:true,events:events.to_vec()};
     let rebind=|| -> Result<(),V6sError>{ for m in &refs { link.write_button_action(m.key,&m.action)?; std::thread::sleep(Duration::from_millis(120)); } Ok(()) };
-    let replace_result=(||->Result<bool,V6sError>{ link.delete_macro_definition(slot)?; std::thread::sleep(Duration::from_millis(400)); link.write_macro_definition(slot,name,events)?; rebind()?; std::thread::sleep(Duration::from_millis(350)); Ok(normalized_snapshot(&link.sync()?.0)==normalized_snapshot(&expected)) })();
-    if replace_result.as_ref().is_ok_and(|ok|*ok) {
-        if let Ok((snapshot,_))=link.sync() {
-            return Ok(V6sWriteOutcome{success:true,changed:true,target_verified:true,restored_on_failure:None,message:format!("macro {slot} replaced and bindings preserved"),overview:Some(outcome_overview(&link,&baseline,snapshot))});
-        }
+    let replace_result=(||->Result<Option<V6sSnapshot>,V6sError>{ link.delete_macro_definition(slot)?; std::thread::sleep(Duration::from_millis(400)); link.write_macro_definition(slot,name,events)?; rebind()?; std::thread::sleep(Duration::from_millis(350)); let (snapshot,_)=link.sync()?; if normalized_snapshot(&snapshot)==normalized_snapshot(&expected) { Ok(Some(snapshot)) } else { Ok(None) } })();
+    if let Ok(Some(snapshot)) = replace_result {
+        return Ok(V6sWriteOutcome{success:true,changed:true,target_verified:true,restored_on_failure:None,message:format!("macro {slot} replaced and bindings preserved"),overview:Some(outcome_overview(&link,&baseline,snapshot))});
     }
     let (orig_gbk, _, orig_gbk_err) = encoding_rs::GBK.encode(&original.name);
     let rollback_name = if orig_gbk_err || orig_gbk.len() > 56 { format!("宏 {}", slot + 1) } else { original.name.clone() };
-    let recovery=(||->Result<bool,V6sError>{ let _=link.delete_macro_definition(slot); std::thread::sleep(Duration::from_millis(350)); link.write_macro_definition(slot,&rollback_name,&original.events)?; rebind()?; std::thread::sleep(Duration::from_millis(350)); Ok(normalized_snapshot(&link.sync()?.0)==normalized_snapshot(&baseline.snapshot)) })();
+    let mut rollback_expected = baseline.snapshot.clone();
+    rollback_expected.macros[slot].name = rollback_name.clone();
+    let recovery=(||->Result<bool,V6sError>{ let _=link.delete_macro_definition(slot); std::thread::sleep(Duration::from_millis(350)); link.write_macro_definition(slot,&rollback_name,&original.events)?; rebind()?; std::thread::sleep(Duration::from_millis(350)); Ok(normalized_snapshot(&link.sync()?.0)==normalized_snapshot(&rollback_expected)) })();
     Ok(V6sWriteOutcome{success:false,changed:false,target_verified:false,restored_on_failure:Some(recovery.unwrap_or(false)),message:format!("macro replace failed: {}",replace_result.err().map(|e|e.to_string()).unwrap_or_else(||"readback differs".into())),overview:None})
 }
 
@@ -1876,10 +1896,15 @@ mod tests {
             v6s_model_capabilities().lod_values,
             vec![0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7]
         );
+        assert_eq!(v6s_model_capabilities().dpi_max, 50000);
     }
 
     #[test]
     fn frontend_setting_shape_deserializes_and_matches_snapshot() {
+        let debounce: V6sScalarSetting =
+            serde_json::from_value(serde_json::json!({"field":"debounceRaw","value":8})).unwrap();
+        assert_eq!(debounce, V6sScalarSetting::Debounce(8));
+        assert_eq!(debounce.field_name(), "debounceRaw");
         let setting: V6sScalarSetting =
             serde_json::from_value(serde_json::json!({"field":"pollingRateIndex","value":4})).unwrap();
         assert_eq!(setting, V6sScalarSetting::PollingRateIndex(4));

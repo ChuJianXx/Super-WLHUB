@@ -31,6 +31,9 @@ async fn cmd_refresh_device(state: HubState<'_>) -> Result<LiveState, String> {
 
 #[tauri::command]
 async fn cmd_set_demo_mode(state: HubState<'_>, enabled: bool) -> Result<LiveState, String> {
+    if !cfg!(debug_assertions) && enabled {
+        return Err("正式版未启用演示模式".into());
+    }
     let service = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || service.set_demo_mode(enabled))
         .await
@@ -504,6 +507,9 @@ fn cmd_set_demo_foreground(
     process_name: Option<String>,
     window_title: Option<String>,
 ) -> Result<LiveState, String> {
+    if !cfg!(debug_assertions) {
+        return Err("正式版未启用演示模式".into());
+    }
     state.set_demo_foreground(process_name, window_title)
 }
 
@@ -547,11 +553,18 @@ fn cmd_open_data_dir(state: HubState<'_>) -> Result<(), String> {
     if !std::path::Path::new(&dir).is_dir() {
         return Err(format!("数据目录不存在：{dir}"));
     }
-    std::process::Command::new("explorer.exe")
-        .arg(dir)
-        .spawn()
-        .map(|_| ())
-        .map_err(|err| format!("无法打开数据目录：{err}"))
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("无法打开数据目录：{err}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("当前系统未配置数据目录打开方式".into())
+    }
 }
 
 #[tauri::command]
@@ -568,6 +581,13 @@ fn cmd_window_toggle_maximize(window: WebviewWindow) -> Result<(), String> {
     }
 }
 
+fn quit_app(app: &AppHandle) {
+    if let Some(service) = app.try_state::<Arc<HubService>>() {
+        service.shutdown();
+    }
+    app.exit(0);
+}
+
 #[tauri::command]
 fn cmd_window_close(
     app: AppHandle,
@@ -577,16 +597,14 @@ fn cmd_window_close(
     if state.live_state().settings.minimize_to_tray {
         window.hide().map_err(|err| err.to_string())
     } else {
-        state.shutdown();
-        app.exit(0);
+        quit_app(&app);
         Ok(())
     }
 }
 
 #[tauri::command]
-fn cmd_quit_app(app: AppHandle, state: HubState<'_>) {
-    state.shutdown();
-    app.exit(0);
+fn cmd_quit_app(app: AppHandle) {
+    quit_app(&app);
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -604,9 +622,12 @@ struct TrayMenuState {
 }
 
 fn sync_tray_auto_switch(app: &AppHandle, enabled: bool) {
-    if let Some(tray) = app.try_state::<TrayMenuState>() {
-        let _ = tray.auto_switch.set_checked(enabled);
-    }
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = app_handle.try_state::<TrayMenuState>() {
+            let _ = tray.auto_switch.set_checked(enabled);
+        }
+    });
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -649,7 +670,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 });
             }
             "quit" => {
-                app.exit(0);
+                quit_app(app);
             }
             _ => {}
         })
@@ -690,8 +711,12 @@ pub fn run() {
     }
     let service_for_setup = service.clone();
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let start_minimized = args.iter().any(|arg| arg == "--minimized");
+            let force_show = args.iter().any(|arg| arg == "--show");
+            if !start_minimized || force_show {
+                show_main_window(app);
+            }
         }))
         .manage(service)
         .invoke_handler(tauri::generate_handler![
@@ -778,7 +803,8 @@ pub fn run() {
                         api.prevent_close();
                         let _ = close_window.hide();
                     } else {
-                        app_handle.exit(0);
+                        api.prevent_close();
+                        quit_app(&app_handle);
                     }
                 }
             });

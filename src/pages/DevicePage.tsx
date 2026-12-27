@@ -278,6 +278,7 @@ export function DevicePage({
   }
 
   const activeProfile = device.profiles.find((item) => item.id === device.activeProfile) ?? device.profiles[0];
+  if (!activeProfile) return null;
   const activeMeta = profileMeta.find((item) => item.slot === device.activeProfile);
   const accent = activeMeta?.color ?? "#23CAA6";
   const activeAlias = activeMeta?.alias ?? `配置 ${device.activeProfile}`;

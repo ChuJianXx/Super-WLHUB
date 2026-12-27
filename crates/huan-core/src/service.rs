@@ -696,7 +696,12 @@ pub struct HubService {
 impl HubService {
     pub fn open(data_dir: impl Into<PathBuf>, start_background: bool) -> Result<Arc<Self>, String> {
         let store = Arc::new(Store::open(data_dir).map_err(|err| err.to_string())?);
-        let settings = store.settings();
+        let mut settings = store.settings();
+        #[cfg(all(not(debug_assertions), not(test)))]
+        if settings.demo_mode {
+            settings.demo_mode = false;
+            let _ = store.update_settings(settings.clone());
+        }
         store.ensure_mode_seed(settings.demo_mode)?;
         let backend = BackendState::new(&store, settings.demo_mode);
         let mut initial_runtime = AutoRuntime::default();
@@ -1108,6 +1113,10 @@ impl HubService {
     }
 
     pub fn set_demo_mode(&self, enabled: bool) -> Result<LiveState, String> {
+        #[cfg(all(not(debug_assertions), not(test)))]
+        if enabled {
+            return Err("发布版本已禁用演示模式".into());
+        }
         let current = self.store.settings();
         if current.demo_mode != enabled {
             let mut next = current.clone();
@@ -1374,6 +1383,11 @@ impl HubService {
                 .ok_or_else(|| "找不到指定的当前模式设备".to_string());
         }
         let selected = self.store.selected_device_id();
+        if let Some(id) = selected.as_deref() {
+            if id.starts_with("scyrox-") {
+                return Err("当前选中设备由独立驱动管理，请切换到万灵设备后再操作".to_string());
+            }
+        }
         if let Some(id) = selected.filter(|id| backend.find(id).is_some()) {
             return Ok(id);
         }
@@ -1477,6 +1491,7 @@ impl HubService {
         }
 
         let result = (|| -> Result<DeviceSnapshot, String> {
+            let _interactive = self.interactive_hid_guard();
             let _hid_guard = self.hid_lock.lock().unwrap();
             let mut link = HuanHid::open_catalog().map_err(|err| err.to_string())?;
             let current = link.read_snapshot().map_err(|err| err.to_string())?;
@@ -2264,12 +2279,6 @@ impl HubService {
         ensure_real_device_writable(&record)?;
         let id = draft.id;
         let started = Instant::now();
-        let _interactive = self.interactive_hid_guard();
-        let _hid_guard = self.hid_lock.lock().unwrap();
-        let mut session = self.hid_session.lock().unwrap();
-        if session.is_none() {
-            *session = Some(HuanHid::open_catalog().map_err(|err| err.to_string())?);
-        }
         if before.demo {
             return Err("当前连接的不是真实设备".into());
         }
@@ -2278,16 +2287,27 @@ impl HubService {
             .create_backup_for(Some(device_id), &before, "应用配置前自动备份")?;
         let changed = changed_fields(&old, &draft);
         let detail_suffix = format!("写入前备份 {}", backup.id);
-        let actual = match session
-            .as_mut()
-            .expect("HID session was opened above")
-            .write_profile_diff_fast_verified(&old, &draft)
-        {
-            Ok(actual) => actual,
-            Err(err) => {
+        let write_result = {
+            let _interactive = self.interactive_hid_guard();
+            let _hid_guard = self.hid_lock.lock().unwrap();
+            let mut session = self.hid_session.lock().unwrap();
+            if session.is_none() {
+                *session = Some(HuanHid::open_catalog().map_err(|err| err.to_string())?);
+            }
+            let result = session
+                .as_mut()
+                .expect("HID session was opened above")
+                .write_profile_diff_fast_verified(&old, &draft);
+            if result.is_err() {
                 // A stale/disconnected handle is discarded; the next attempt
                 // or background refresh will re-enumerate a fresh device.
                 *session = None;
+            }
+            result
+        };
+        let actual = match write_result {
+            Ok(actual) => actual,
+            Err(err) => {
                 let message = format!("写入配置 {id} 未完成：{err}。已保留写入前备份 {}", backup.id);
                 log_event(
                     &self.store,
@@ -2581,6 +2601,10 @@ impl HubService {
         next.validate()?;
         let current = self.store.settings();
         let requested_demo = next.demo_mode;
+        #[cfg(all(not(debug_assertions), not(test)))]
+        if requested_demo {
+            return Err("发布版本已禁用演示模式".into());
+        }
         next.demo_mode = current.demo_mode;
         let saved = self.store.update_settings(next)?;
         let startup_result = sync_autostart(&saved);
@@ -3135,15 +3159,37 @@ impl HubService {
     /// Launch the official HUB executable as the firmware/driver update entry.
     /// This application only bridges the launch; it never flashes firmware.
     pub fn launch_official_hub(&self, path: Option<String>) -> Result<String, String> {
+        let saved_path = self.store.settings().official_hub_path;
         let raw = path
             .filter(|value| !value.trim().is_empty())
-            .or_else(|| self.store.settings().official_hub_path)
+            .or_else(|| saved_path.clone())
             .ok_or_else(|| "尚未配置官方 HUB 路径，请先填写并保存官方 HUAN HUB 可执行文件位置".to_string())?;
-        let exe = PathBuf::from(raw.trim());
+        let trimmed = raw.trim();
+        let exe = PathBuf::from(trimmed);
+        if crate::models::is_disallowed_network_or_device_path(trimmed) {
+            return Err("官方 HUB 路径不支持网络共享或 UNC 路径".into());
+        }
         if !exe.is_absolute()
             || exe.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("exe")) != Some(true)
         {
             return Err("官方 HUB 路径必须是绝对 .exe 文件路径".into());
+        }
+        let matches_saved = saved_path
+            .as_deref()
+            .map(|saved| saved.trim().eq_ignore_ascii_case(raw.trim()))
+            .unwrap_or(false);
+        let allowed_official_name = exe
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| {
+                matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "huan-hub.exe" | "wl mouse hub.exe" | "wlmousehub.exe"
+                )
+            })
+            .unwrap_or(false);
+        if !matches_saved && !allowed_official_name {
+            return Err("仅允许启动已保存路径或官方 HUAN-HUB.exe / WL MOUSE HUB.exe".into());
         }
         if !exe.is_file() {
             return Err(format!("找不到官方 HUB 可执行文件：{}", exe.display()));
@@ -4185,6 +4231,7 @@ fn refresh_scyrox_presence(service: &Arc<HubService>) {
         Ok(Some(overview)) => {
             let wired = matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse);
             let id = if wired { "scyrox-v6s-wired" } else { "scyrox-v6s-receiver" };
+            runtime.devices.retain(|view| !view.device_id.starts_with("scyrox-v6s-") || view.device_id == id);
             let active = overview.snapshot.active_profile_index + 1;
             if let Some(view) = runtime.devices.iter_mut().find(|view| view.device_id == id) {
                 view.connected = true;
@@ -4254,6 +4301,7 @@ fn monitor_loop(weak: Weak<HubService>) {
 fn v6s_reset_candidate(state: &mut DeviceLoopState) {
     state.candidate_key = None;
     state.candidate_since = None;
+    state.candidate_iso = None;
 }
 
 fn drive_v6s_auto_switch(
@@ -4290,6 +4338,9 @@ fn drive_v6s_auto_switch(
         Ok(Some(overview)) => overview,
         Ok(None) => {
             v6s_reset_candidate(state);
+            state.view.connected = false;
+            state.view.state = "offline".into();
+            state.view.message = "赛洛斯 V6S 未连接".into();
             return;
         }
         Err(error) => {
@@ -4417,13 +4468,14 @@ fn drive_v6s_auto_switch(
     if state.candidate_key.as_deref() != Some(key.as_str()) {
         state.candidate_key = Some(key.clone());
         state.candidate_since = Some(Instant::now());
+        state.candidate_iso = Some(now_iso());
         state.last_failure = None;
     }
     state.view.state = "candidate".into();
     state.view.message = format!("观察到目标应用，等待切换至配置 {slot}");
     state.view.target = Some(TargetSpec::Onboard { slot });
     state.view.matched_rule_id = rule_id.clone();
-    state.view.candidate_since = state.candidate_since.map(|value| value.elapsed().as_millis().to_string());
+    state.view.candidate_since = state.candidate_iso.clone();
     let elapsed = state.candidate_since.map(|since| since.elapsed().as_millis() as u64).unwrap_or(0);
     if elapsed < settings.debounce_ms {
         return;
@@ -6124,10 +6176,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let service = demo_service(dir.path());
         assert!(service.launch_official_hub(None).is_err());
-        let missing = dir.path().join("missing-official-hub.exe");
+        let missing = dir.path().join("HUAN-HUB.exe");
         assert!(service.launch_official_hub(Some(missing.to_string_lossy().into_owned())).unwrap_err().contains("找不到"));
         let fixture = dir.path().join("official-hub-fixture.exe");
         std::fs::copy(r"C:\Windows\System32\where.exe", &fixture).unwrap();
+        // Unsaved non-official executable name must be rejected by the allowlist.
+        assert!(service.launch_official_hub(Some(fixture.to_string_lossy().into_owned())).unwrap_err().contains("仅允许启动"));
+        for bad_unc in [
+            r"\\server\share\HUAN-HUB.exe",
+            "//server/share/HUAN-HUB.exe",
+            r"\/server/share/HUAN-HUB.exe",
+            r"/\server\share\HUAN-HUB.exe",
+        ] {
+            assert!(service.launch_official_hub(Some(bad_unc.into())).unwrap_err().contains("UNC"));
+            let mut s = AppSettings::default();
+            s.official_hub_path = Some(bad_unc.into());
+            assert!(s.validate().unwrap_err().contains("UNC"));
+        }
+        assert!(crate::models::decode_macro_steps(&[2, 0]).is_err());
+        assert!(crate::models::decode_macro_steps(&[32, 0]).is_err());
+        assert!(crate::models::decode_macro_steps(&[16, 2]).is_err());
+        assert!(crate::models::parse_hex_color("##FF0000").is_err());
+        let mut saved_settings = service.store.settings();
+        saved_settings.official_hub_path = Some(fixture.to_string_lossy().into_owned());
+        service.store.update_settings(saved_settings).unwrap();
         let message = service.launch_official_hub(Some(fixture.to_string_lossy().into_owned())).unwrap();
         assert!(message.contains("已启动官方 HUB"));
         assert!(service

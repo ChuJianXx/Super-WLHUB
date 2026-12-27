@@ -63,6 +63,9 @@ export function SettingsPage({
   }, [live.settings.officialHubPath]);
   const [detectBusy, setDetectBusy] = useState(false);
   const [launchBusy, setLaunchBusy] = useState(false);
+  const importBusyRef = useRef(false);
+  const restoreBusyRef = useRef(false);
+  const exportBusyRef = useRef(false);
 
   const update = async (patch: Partial<AppSettings>, successMessage?: string) => {
     try {
@@ -89,7 +92,8 @@ export function SettingsPage({
   };
 
   const confirmImport = async () => {
-    if (!pendingImport) return;
+    if (!pendingImport || importBusyRef.current) return;
+    importBusyRef.current = true;
     setImportBusy(true);
     try {
       const result = await api.importConfig(pendingImport.text);
@@ -99,11 +103,14 @@ export function SettingsPage({
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      importBusyRef.current = false;
       setImportBusy(false);
     }
   };
 
   const exportConfig = async () => {
+    if (exportBusyRef.current) return;
+    exportBusyRef.current = true;
     setExporting(true);
     try {
       const result = await api.exportConfig();
@@ -113,6 +120,7 @@ export function SettingsPage({
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      exportBusyRef.current = false;
       setExporting(false);
     }
   };
@@ -149,7 +157,8 @@ export function SettingsPage({
   };
 
   const restoreBackup = async () => {
-    if (!restoreTarget) return;
+    if (!restoreTarget || restoreBusyRef.current) return;
+    restoreBusyRef.current = true;
     setRestoreBusy(true);
     try {
       const next = await api.restoreBackup(restoreTarget.id);
@@ -160,7 +169,10 @@ export function SettingsPage({
     } catch (error) {
       notify(errorMessage(error), "error");
       await onRefreshAll();
-    } finally { setRestoreBusy(false); }
+    } finally {
+      restoreBusyRef.current = false;
+      setRestoreBusy(false);
+    }
   };
 
   return (

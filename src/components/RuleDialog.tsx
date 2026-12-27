@@ -44,6 +44,7 @@ export function RuleDialog({
   const [appsLoading, setAppsLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const processInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -66,8 +67,9 @@ export function RuleDialog({
     }
     setDeviceTargets(nextTargets);
     setSearch("");
+    savingRef.current = false;
     setSaving(false);
-    window.setTimeout(() => processInput.current?.focus(), 60);
+    const focusTimer = window.setTimeout(() => processInput.current?.focus(), 60);
     let cancelled = false;
     setAppsLoading(true);
     api
@@ -83,6 +85,7 @@ export function RuleDialog({
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(focusTimer);
     };
     // Only reset the form when the dialog opens or switches to another scene.
     // `devices` is refreshed by the 520 ms live poll and must not wipe user input.
@@ -110,6 +113,7 @@ export function RuleDialog({
   };
 
   const save = async () => {
+    if (savingRef.current) return;
     if (!processName.trim()) {
       notify("请填写可执行文件名，例如 game.exe", "error");
       processInput.current?.focus();
@@ -143,6 +147,7 @@ export function RuleDialog({
       note: note.trim(),
       createdAt: scene?.createdAt ?? new Date().toISOString(),
     };
+    savingRef.current = true;
     setSaving(true);
     try {
       const scenes = await api.upsertScene(next);
@@ -152,6 +157,7 @@ export function RuleDialog({
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -160,6 +166,7 @@ export function RuleDialog({
     <Modal
       open={open}
       onClose={onClose}
+      closeDisabled={saving}
       title={scene ? "编辑应用场景" : "新增应用场景"}
       subtitle="仅在目标应用位于前台时临时切换配置；离开后自动恢复原选择。可为每台设备分别选择板载配置或本地软件配置。"
       size="xl"
