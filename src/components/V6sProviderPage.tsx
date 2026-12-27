@@ -19,7 +19,7 @@ type Overview = {
   mouseCard: { batteryPercent: number | null; charging: boolean | null; bodyColorIndex?: number | null };
   snapshot: Snapshot;
 };
-type Outcome = { success: boolean; changed: boolean; message: string; restoredOnFailure: boolean | null; overview: Overview | null };
+type Outcome = { success: boolean; changed: boolean; message: string; restoredOnFailure: boolean | null; targetVerified?: boolean; overview: Overview | null };
 type EventKind = "key" | "modifier" | "mouse";
 type DraftEvent = { kind: EventKind; code: string; pressed: boolean; delay: string };
 
@@ -128,6 +128,8 @@ export function V6sProviderPage({
   const deviceIdRef = useRef(deviceId);
   deviceIdRef.current = deviceId;
   const mountedRef = useRef(true);
+  const refreshingDeviceRef = useRef<string | null>(null);
+  const refreshSeqRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -162,11 +164,14 @@ export function V6sProviderPage({
   const profileName = (slot: number) => profileNames[slot]?.trim() || `配置 ${slot + 1}`;
   const refresh = useCallback(async () => {
     const reqDeviceId = deviceIdRef.current;
+    if (refreshingDeviceRef.current !== null && refreshingDeviceRef.current === reqDeviceId) return;
+    refreshingDeviceRef.current = reqDeviceId;
+    const seq = ++refreshSeqRef.current;
     stopRecording();
     setBusy(true);
     try {
       const next = await hydrationRef.current!.forceRefresh();
-      if (!mountedRef.current || deviceIdRef.current !== reqDeviceId) return;
+      if (!mountedRef.current || deviceIdRef.current !== reqDeviceId || refreshSeqRef.current !== seq) return;
       if (next === null) {
         setOverview(null);
         setError("未检测到赛洛斯 V6S，请检查连接后重试");
@@ -175,15 +180,19 @@ export function V6sProviderPage({
         setError("赛洛斯 V6S 连接通道已变化，请稍后重试");
       } else {
         setOverview(next);
+        setLocked(false);
         setError(null);
       }
     } catch (cause) {
-      if (mountedRef.current && deviceIdRef.current === reqDeviceId) {
+      if (mountedRef.current && deviceIdRef.current === reqDeviceId && refreshSeqRef.current === seq) {
         setError(String(cause));
       }
     } finally {
-      if (mountedRef.current && deviceIdRef.current === reqDeviceId) {
-        setBusy(false);
+      if (refreshSeqRef.current === seq) {
+        refreshingDeviceRef.current = null;
+        if (mountedRef.current && deviceIdRef.current === reqDeviceId) {
+          setBusy(false);
+        }
       }
     }
   }, [stopRecording]);

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use time::OffsetDateTime;
 
 use crate::catalog::ModelCapabilities;
@@ -438,6 +439,9 @@ pub fn decode_macro_steps(raw: &[u8]) -> Result<Vec<MacroStep>, String> {
                 }
                 let key = raw[index + 1];
                 index += 2;
+                if key == 0 {
+                    return Err("宏键盘事件缺少 HID 键码".into());
+                }
                 if opcode == 2 { MacroStep::KeyDown { key } } else { MacroStep::KeyUp { key } }
             }
             9 | 10 => {
@@ -455,25 +459,38 @@ pub fn decode_macro_steps(raw: &[u8]) -> Result<Vec<MacroStep>, String> {
                 if index + 1 >= raw.len() { return Err("宏 1 字节延时被截断".into()); }
                 let ms = raw[index + 1] as u32;
                 index += 2;
+                if ms == 0 {
+                    return Err("宏延时必须大于 0 ms".into());
+                }
                 MacroStep::Delay { ms }
             }
             33 => {
                 if index + 2 >= raw.len() { return Err("宏 2 字节延时被截断".into()); }
                 let ms = u16::from_be_bytes([raw[index + 1], raw[index + 2]]) as u32;
                 index += 3;
+                if ms == 0 {
+                    return Err("宏延时必须大于 0 ms".into());
+                }
                 MacroStep::Delay { ms }
             }
             34 => {
                 if index + 3 >= raw.len() { return Err("宏 3 字节延时被截断".into()); }
                 let ms = ((raw[index + 1] as u32) << 16) | ((raw[index + 2] as u32) << 8) | raw[index + 3] as u32;
                 index += 4;
+                if ms == 0 {
+                    return Err("宏延时必须大于 0 ms".into());
+                }
                 MacroStep::Delay { ms }
             }
             16 => {
                 if index + 1 >= raw.len() { return Err("宏滚轮事件被截断".into()); }
                 let up = raw[index + 1];
                 index += 2;
-                if up == 1 { MacroStep::ScrollUp } else { MacroStep::ScrollDown }
+                match up {
+                    1 => MacroStep::ScrollUp,
+                    0 => MacroStep::ScrollDown,
+                    other => return Err(format!("宏滚轮事件包含无效方向值：0x{other:02X}")),
+                }
             }
             1 => {
                 if index + 1 >= raw.len() { return Err("宏鼠标按键事件被截断".into()); }
@@ -801,7 +818,8 @@ impl WheelLighting {
 }
 
 pub fn parse_hex_color(value: &str) -> Result<[u8; 3], String> {
-    let text = value.trim().trim_start_matches('#');
+    let trimmed = value.trim();
+    let text = trimmed.strip_prefix('#').unwrap_or(trimmed);
     if text.len() != 6 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("颜色必须为 #RRGGBB，收到 {value}"));
     }
@@ -1285,7 +1303,7 @@ impl ProfileMeta {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub auto_switch_enabled: bool,
     /// Stabilization delay before a foreground change is committed (0..=3000 ms).
@@ -1321,6 +1339,28 @@ impl Default for AppSettings {
     }
 }
 
+pub fn is_disallowed_network_or_device_path(trimmed: &str) -> bool {
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2
+        && matches!(bytes[0], b'\\' | b'/')
+        && matches!(bytes[1], b'\\' | b'/')
+    {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        match std::path::Path::new(trimmed).components().next() {
+            Some(Component::Prefix(prefix)) => !matches!(prefix.kind(), Prefix::Disk(_)),
+            _ => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 impl AppSettings {
     pub fn validate(&mut self) -> Result<(), String> {
         if self.debounce_ms > 3000 {
@@ -1341,6 +1381,9 @@ impl AppSettings {
             } else {
                 if trimmed.chars().count() > 512 {
                     return Err("官方 HUB 路径过长（最多 512 字符）".into());
+                }
+                if is_disallowed_network_or_device_path(&trimmed) {
+                    return Err("官方 HUB 路径不支持网络共享或 UNC 路径".into());
                 }
                 let p = std::path::Path::new(&trimmed);
                 if !p.is_absolute()
@@ -1569,8 +1612,10 @@ pub fn now_iso() -> String {
 }
 
 fn new_id(prefix: &str) -> String {
+    static NEXT_ID_SEQ: AtomicU64 = AtomicU64::new(0);
     let nanos = OffsetDateTime::now_utc().unix_timestamp_nanos();
-    format!("{prefix}-{nanos:x}")
+    let seq = NEXT_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{nanos:x}-{seq:x}")
 }
 
 #[cfg(test)]

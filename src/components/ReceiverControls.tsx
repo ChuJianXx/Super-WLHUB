@@ -83,6 +83,18 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
   const [preparingImages, setPreparingImages] = useState(false);
   const mainUploadRef = useRef<HTMLInputElement>(null);
   const randomUploadRef = useRef<HTMLInputElement>(null);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+  const trackBlobUrl = (url: string) => {
+    if (url.startsWith("blob:")) blobUrlsRef.current.add(url);
+    return url;
+  };
+  const revokeAllBlobUrls = () => {
+    for (const url of blobUrlsRef.current) {
+      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+    }
+    blobUrlsRef.current.clear();
+  };
+  useEffect(() => () => revokeAllBlobUrls(), []);
   const current = live ?? fetched;
   const info = current?.devices.find((device) => device.id === current.selectedDeviceId) ?? null;
   const visible = Boolean(
@@ -110,6 +122,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
     setCurrentIndex(0);
     setPresetFile(null);
     setStaged(null);
+    revokeAllBlobUrls();
     if (!visible || !deviceId) return () => { cancelled = true; };
     void api.readReceiverState(deviceId).then((next) => {
       if (!cancelled) setState(next);
@@ -141,7 +154,10 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
       }
     }).catch((error) => {
       const message = errorMessage(error);
-      if (!cancelled && !message.includes("让路")) setPreviewError(message);
+      if (!cancelled) {
+        if (message.includes("让路")) setPreviewReload(0);
+        else setPreviewError(message);
+      }
     });
     return () => { cancelled = true; };
   }, [visible, deviceId, previewReload]);
@@ -264,7 +280,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
             width,
             height,
             kind: 4,
-            previewSrc: URL.createObjectURL(file),
+            previewSrc: trackBlobUrl(URL.createObjectURL(file)),
           });
         } else if (file.type === "image/png" || file.type === "image/jpeg") {
           const converted = await normalizeStaticImage(file);
@@ -278,7 +294,7 @@ export function ReceiverControls({ live }: { live?: LiveState }) {
             width: 360,
             height: 360,
             kind: 1,
-            previewSrc: converted.previewSrc,
+            previewSrc: trackBlobUrl(converted.previewSrc),
           });
         } else {
           notify(`${file.name} 格式不受支持，请选择 PNG、JPG 或 GIF`, "error");

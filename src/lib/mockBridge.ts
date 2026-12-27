@@ -1605,7 +1605,7 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
     case "cmd_set_scyrox_v6s_dpi_count":
     case "cmd_write_scyrox_v6s_button_action":
     case "cmd_write_scyrox_v6s_macro_binding":
-      return { success: false, changed: false, message: "浏览器离线预览未连接真实赛洛斯 V6S 设备", overview: null };
+      return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "浏览器离线预览未连接真实赛洛斯 V6S 设备", overview: null };
     // v1 compatibility commands used by older components.
     case "cmd_upsert_rule": {
       const rule = args.rule as AppRule;

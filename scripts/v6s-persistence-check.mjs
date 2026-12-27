@@ -114,67 +114,67 @@ await runBehavioralTests();
 runSourceGuardChecks();
 
 // Deep-hunt hardening source guards
-const appSource = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+const appSource = fs.readFileSync(path.join(repoRoot, "src/App.tsx"), "utf8");
 assert.match(appSource, /switchSeq !== deviceSwitchSeqRef\.current/, "App poll must guard against deviceSwitchSeqRef");
 assert.match(appSource, /<ProfilesPage\s+key=\{live\.selectedDeviceId/, "ProfilesPage must key by selectedDeviceId");
 
-const ruleDialogSource = fs.readFileSync(path.resolve("src/components/RuleDialog.tsx"), "utf8");
+const ruleDialogSource = fs.readFileSync(path.join(repoRoot, "src/components/RuleDialog.tsx"), "utf8");
 assert.match(ruleDialogSource, /\.\.\.\(scene\?\.targets \?\? \{\}\)/, "RuleDialog must preserve offline device & model targets");
 
-const uiSource = fs.readFileSync(path.resolve("src/components/ui.tsx"), "utf8");
+const uiSource = fs.readFileSync(path.join(repoRoot, "src/components/ui.tsx"), "utf8");
 assert.match(uiSource, /closeDisabled\?: boolean/, "Modal must support closeDisabled");
 assert.match(uiSource, /closeDisabled=\{busy\}/, "ConfirmDialog must pass closeDisabled={busy}");
 
-const serviceSource = fs.readFileSync(path.resolve("crates/huan-core/src/service.rs"), "utf8");
+const serviceSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/service.rs"), "utf8");
 assert.match(serviceSource, /struct V6sAutoShared/, "service.rs must coordinate V6S manual/auto switch via V6sAutoShared");
 assert.match(serviceSource, /wait_timeout\(guard, remaining\)/, "ScyroxSingleFlightSlot::wait must bound wait time");
 
-const storeSource = fs.readFileSync(path.resolve("crates/huan-core/src/store.rs"), "utf8");
+const storeSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/store.rs"), "utf8");
 assert.match(storeSource, /file\.sync_all\(\)/, "atomic_write_json must call sync_all");
 assert.match(storeSource, /ErrorKind::InvalidData/, "Store::open must not wipe hub.json on transient IO errors");
 
-const scyroxSource = fs.readFileSync(path.resolve("crates/huan-core/src/scyrox.rs"), "utf8");
+const scyroxSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/scyrox.rs"), "utf8");
 assert.match(scyroxSource, /len >= 36 && frame\[39\] <= 1/, "decode_snapshot_stream must bounds-check len >= 36 for ripple_control");
 
 
 // Round-3 self-audit source guards
-const macroEditorSource = fs.readFileSync(path.resolve("src/components/MacroEditor.tsx"), "utf8");
+const macroEditorSource = fs.readFileSync(path.join(repoRoot, "src/components/MacroEditor.tsx"), "utf8");
 assert.match(macroEditorSource, /loadSeqRef\.current/, "MacroEditor must guard async load with loadSeqRef");
 assert.match(macroEditorSource, /appendRecordedStep\(\{ kind: "mouseDown"/, "MacroEditor must only track held mouse button when mouseDown appended");
 
-const tauriLibSource = fs.readFileSync(path.resolve("src-tauri/src/lib.rs"), "utf8");
+const tauriLibSource = fs.readFileSync(path.join(repoRoot, "src-tauri/src/lib.rs"), "utf8");
 assert.match(tauriLibSource, /fn cmd_import_config\([\s\S]*?sync_tray_auto_switch/, "cmd_import_config must sync tray auto_switch state");
 
-const foregroundSource = fs.readFileSync(path.resolve("crates/huan-core/src/foreground.rs"), "utf8");
+const foregroundSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/foreground.rs"), "utf8");
 assert.match(foregroundSource, /\.min\(buffer\.len\(\)\)/, "foreground.rs must clamp Win32 UTF-16 slice lengths");
 
-const settingsPageSource = fs.readFileSync(path.resolve("src/pages/SettingsPage.tsx"), "utf8");
+const settingsPageSource = fs.readFileSync(path.join(repoRoot, "src/pages/SettingsPage.tsx"), "utf8");
 assert.match(settingsPageSource, /file\.size > 5 \* 1024 \* 1024/, "SettingsPage must guard oversized import files");
 
 // Round-4 deep-dive source guards
-const deviceSource = fs.readFileSync(path.resolve("crates/huan-core/src/device.rs"), "utf8");
+const deviceSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/device.rs"), "utf8");
 assert.match(deviceSource, /optional_read_sized\(1, 0x97, &\[id\], 6\)/, "device.rs must request 6 bytes for special_dpi_active");
 assert.match(deviceSource, /if size > 2040 \{/, "device.rs read_macro_raw must cap firmware-reported size");
 assert.match(deviceSource, /current\.dpi_stages\.len\(\) < active/, "device.rs write_profile_diff_core must bounds-check dpi_stages slice");
 
-const modelsSource = fs.readFileSync(path.resolve("crates/huan-core/src/models.rs"), "utf8");
+const modelsSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/models.rs"), "utf8");
 assert.match(modelsSource, /LOD_PROTOCOL_VALUES/, "models.rs must accept all protocol LOD steps including HUAN M");
 assert.match(modelsSource, /self\.model_key = model\.key\.clone\(\)/, "DeviceRecord::validate must canonicalize model_key");
 
-const catalogSource = fs.readFileSync(path.resolve("crates/huan-core/src/catalog.rs"), "utf8");
+const catalogSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/catalog.rs"), "utf8");
 assert.match(catalogSource, /"receiver" \| "demo" => &self\.capabilities\.polling_rates_wireless/, "catalog.rs polling_rates_for must fail-closed to wired");
 
-const macroRecorderSource = fs.readFileSync(path.resolve("src/lib/macroRecorder.ts"), "utf8");
+const macroRecorderSource = fs.readFileSync(path.join(repoRoot, "src/lib/macroRecorder.ts"), "utf8");
 assert.match(macroRecorderSource, /0x68 \+ index/, "macroRecorder.ts must map F13..F24 to HID 0x68..0x73");
 
-const profileMetaSource = fs.readFileSync(path.resolve("src/components/ProfileMetaDialog.tsx"), "utf8");
+const profileMetaSource = fs.readFileSync(path.join(repoRoot, "src/components/ProfileMetaDialog.tsx"), "utf8");
 assert.match(profileMetaSource, /wasOpenRef/, "ProfileMetaDialog must only hydrate on open transition");
 assert.match(profileMetaSource, /closeDisabled=\{saving\}/, "ProfileMetaDialog must prevent close while saving");
 
-const curveDialogSource = fs.readFileSync(path.resolve("src/components/BeastXv2CurveDialog.tsx"), "utf8");
+const curveDialogSource = fs.readFileSync(path.join(repoRoot, "src/components/BeastXv2CurveDialog.tsx"), "utf8");
 assert.match(curveDialogSource, /wasOpenRef/, "BeastXv2CurveDialog must only hydrate on open transition");
 
-const autoPageSource = fs.readFileSync(path.resolve("src/pages/AutoPage.tsx"), "utf8");
+const autoPageSource = fs.readFileSync(path.join(repoRoot, "src/pages/AutoPage.tsx"), "utf8");
 assert.match(autoPageSource, /savingLocalRef\.current/, "AutoPage must synchronously guard saveCurrentAsLocal re-entry");
 assert.match(autoPageSource, /const sceneMutating = sceneBusy \|\| reordering \|\| deleting/, "AutoPage must mutually exclude scene mutations");
 
@@ -186,22 +186,22 @@ assert.match(serviceSource, /fn run_scyrox_write/, "HubService must expose seria
 assert.match(serviceSource, /let Ok\(_io_guard\) = service\.scyrox_io_lock\.try_lock\(\)/, "drive_v6s_auto_switch must acquire scyrox_io_lock via try_lock");
 assert.match(serviceSource, /if cfg!\(debug_assertions\)/, "import_config_json must block demo_mode escalation in release builds");
 
-const providersSource = fs.readFileSync(path.resolve("crates/huan-core/src/providers.rs"), "utf8");
+const providersSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/providers.rs"), "utf8");
 assert.match(providersSource, /pub fn provider_for_device_id\(id: &str\) -> Option<&'static dyn DeviceProvider>/, "provider_for_device_id must return Option instead of panicking");
 
-const protocolSource = fs.readFileSync(path.resolve("crates/huan-core/src/protocol.rs"), "utf8");
+const protocolSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/protocol.rs"), "utf8");
 assert.match(protocolSource, /raw\[0\] == 0 && is_status\(raw\[1\]\)/, "protocol.rs must require leading zero before offset-1 status");
 
-const v2ScreenSource = fs.readFileSync(path.resolve("crates/huan-core/src/beast_x_v2_screen.rs"), "utf8");
+const v2ScreenSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/beast_x_v2_screen.rs"), "utf8");
 assert.match(v2ScreenSource, /let frame = &raw\[offset\.\.offset \+ REPORT_LEN\];/, "beast_x_v2_screen.rs must bound frame slice to REPORT_LEN");
 
-const receiverProtoSource = fs.readFileSync(path.resolve("crates/huan-core/src/receiver_protocol.rs"), "utf8");
+const receiverProtoSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/receiver_protocol.rs"), "utf8");
 assert.match(receiverProtoSource, /if status == Some\(STATUS_NOT_READY\) \{\s*busy_resends \+= 1;\s*total_resends \+= 1;/, "receiver_protocol.rs must account for A3 alternation in total_resends");
 
-const receiverImgSource = fs.readFileSync(path.resolve("crates/huan-core/src/receiver_image.rs"), "utf8");
+const receiverImgSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/receiver_image.rs"), "utf8");
 assert.match(receiverImgSource, /png::ColorType::GrayscaleAlpha => 2/, "receiver_image.rs must decode GrayscaleAlpha PNGs");
 
-const autostartSource = fs.readFileSync(path.resolve("crates/huan-core/src/autostart.rs"), "utf8");
+const autostartSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/autostart.rs"), "utf8");
 assert.match(autostartSource, /create_subkey\(RUN_KEY\)/, "autostart.rs must create Run subkey if absent");
 assert.match(autostartSource, /strip_prefix\(r"\\\\\?\\"\)/, "autostart.rs must strip extended-length path prefix");
 
@@ -209,19 +209,19 @@ assert.match(tauriLibSource, /async fn cmd_restore_backup[\s\S]*?spawn_blocking/
 assert.match(tauriLibSource, /service\.run_scyrox_write/, "Scyrox write commands must serialize through service.run_scyrox_write");
 assert.match(tauriLibSource, /if let RunEvent::Exit = event/, "lib.rs must run single shutdown in RunEvent::Exit");
 
-const devicePageSource = fs.readFileSync(path.resolve("src/pages/DevicePage.tsx"), "utf8");
+const devicePageSource = fs.readFileSync(path.join(repoRoot, "src/pages/DevicePage.tsx"), "utf8");
 assert.doesNotMatch(devicePageSource, /lodMm === 0\.7 \? 1 : 0/, "DevicePage must not round HUAN M LOD values to integer mm");
 assert.match(devicePageSource, /api\.switchProfile\(profile, selectedInfo\?\.id\)/, "DevicePage switchProfile must pass selectedInfo?.id");
 assert.match(devicePageSource, /switchingRef\.current/, "DevicePage must guard switchProfile with synchronous ref lock");
 
-const activityPageSource = fs.readFileSync(path.resolve("src/pages/ActivityPage.tsx"), "utf8");
+const activityPageSource = fs.readFileSync(path.join(repoRoot, "src/pages/ActivityPage.tsx"), "utf8");
 assert.match(activityPageSource, /clearingRef\.current/, "ActivityPage must guard clear with synchronous ref lock");
 assert.match(activityPageSource, /timestamp\.slice\(0, 10\)/, "ActivityPage date grouping must include year");
 
-const buttonMapperSource = fs.readFileSync(path.resolve("src/components/ButtonMapper.tsx"), "utf8");
+const buttonMapperSource = fs.readFileSync(path.join(repoRoot, "src/components/ButtonMapper.tsx"), "utf8");
 assert.match(buttonMapperSource, /action\.modifiers < 0 \|\| action\.modifiers > 15/, "ButtonMapper must validate keyboard modifiers 0..=15");
 
-const mockBridgeSource = fs.readFileSync(path.resolve("src/lib/mockBridge.ts"), "utf8");
+const mockBridgeSource = fs.readFileSync(path.join(repoRoot, "src/lib/mockBridge.ts"), "utf8");
 assert.match(mockBridgeSource, /case "cmd_quit_app":/, "mockBridge must align cmd_quit_app with api.ts");
 assert.match(mockBridgeSource, /case "cmd_write_scyrox_v6s":/, "mockBridge must handle Scyrox V6S commands");
 assert.match(mockBridgeSource, /dev\.autoOrigin = null;/, "mockBridge cmd_restore_backup must clear dev.autoOrigin");

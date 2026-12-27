@@ -3,11 +3,19 @@
 
 /// Type 1 receiver images are big-endian RGB565 (5-6-5 bits), top-down rows.
 pub fn encode_type1_png(payload: &[u8], width: u16, height: u16) -> Result<Vec<u8>, String> {
-    let expected = width as usize * height as usize * 2;
+    let pixels = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| "图片尺寸溢出".to_string())?;
+    let expected = pixels
+        .checked_mul(2)
+        .ok_or_else(|| "图片尺寸溢出".to_string())?;
     if width == 0 || height == 0 || payload.len() != expected {
         return Err(format!("类型 1 图片尺寸不匹配：{width}x{height} 期望 {expected} 字节，实际 {}", payload.len()));
     }
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    let rgb_len = pixels
+        .checked_mul(3)
+        .ok_or_else(|| "图片缓冲区溢出".to_string())?;
+    let mut rgb = Vec::with_capacity(rgb_len);
     for pair in payload.chunks_exact(2) {
         let value = u16::from_be_bytes([pair[0], pair[1]]);
         let r = ((value >> 11) & 0x1F) as u8;
@@ -56,6 +64,15 @@ pub fn build_type1_program_packets(width: u16, height: u16, kind: u8, data: &[u8
     if data.len() > MAX_RECEIVER_IMAGE_BYTES {
         return Err(format!("接收器图片数据 {} 字节超过官方 650 KiB 限制", data.len()));
     }
+    if kind == 1 {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(2))
+            .ok_or_else(|| "接收器图片尺寸溢出".to_string())?;
+        if data.len() != expected {
+            return Err(format!("类型 1 图片数据长度与 {width}x{height} 不匹配：期望 {expected} 字节，实际 {}", data.len()));
+        }
+    }
     let chunks = data.len().div_ceil(32);
     let mut packets = Vec::with_capacity(chunks + 1);
     let mut header = [0u8; 64];
@@ -88,11 +105,12 @@ pub fn png_to_type1_rgb565(png_bytes: &[u8], expected_width: u16, expected_heigh
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|err| format!("PNG 解码失败：{err}"))?;
+    let header_info = reader.info();
+    if header_info.width != expected_width as u32 || header_info.height != expected_height as u32 {
+        return Err(format!("主图必须为 {expected_width}x{expected_height}，收到 {}x{}", header_info.width, header_info.height));
+    }
     let mut buffer = vec![0u8; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buffer).map_err(|err| format!("PNG 读取像素失败：{err}"))?;
-    if info.width != expected_width as u32 || info.height != expected_height as u32 {
-        return Err(format!("主图必须为 {expected_width}x{expected_height}，收到 {}x{}", info.width, info.height));
-    }
     let pixels = &buffer[..info.buffer_size()];
     let channels = match info.color_type {
         png::ColorType::Rgb => 3,
@@ -158,14 +176,14 @@ mod tests {
     #[test]
     fn image_program_packets_match_official_layout() {
         let data: Vec<u8> = (0..70u8).collect();
-        let packets = build_type1_program_packets(360, 360, 1, &data).unwrap();
+        let packets = build_type1_program_packets(7, 5, 1, &data).unwrap();
         assert_eq!(packets.len(), 4);
         let header = packets[0];
         assert_eq!(&header[2..6], &[0, 13, 5, 0]);
         assert_eq!(&header[6..10], &[0, 0, 0, 0]);
         assert_eq!(u32::from_be_bytes(header[10..14].try_into().unwrap()), 70);
-        assert_eq!(u16::from_be_bytes(header[14..16].try_into().unwrap()), 360);
-        assert_eq!(u16::from_be_bytes(header[16..18].try_into().unwrap()), 360);
+        assert_eq!(u16::from_be_bytes(header[14..16].try_into().unwrap()), 7);
+        assert_eq!(u16::from_be_bytes(header[16..18].try_into().unwrap()), 5);
         assert_eq!(header[18], 1);
         assert_eq!(&packets[1][2..6], &[0, 36, 5, 0]);
         assert_eq!(u32::from_be_bytes(packets[1][6..10].try_into().unwrap()), 9);
@@ -175,6 +193,7 @@ mod tests {
         assert_eq!(&packets[3][2..6], &[0, 10, 5, 0]);
         assert_eq!(u32::from_be_bytes(packets[3][6..10].try_into().unwrap()), 73);
         assert_eq!(&packets[3][10..16], &data[64..70]);
+        assert!(build_type1_program_packets(360, 360, 1, &data).is_err());
         assert!(build_type1_program_packets(360, 360, 1, &[]).is_err());
         assert!(build_type1_program_packets(360, 360, 1, &vec![0u8; 650 * 1024 + 1]).is_err());
     }

@@ -34,9 +34,14 @@ export function BeastXv2CurveDialog({
   };
 
   const apply = () => {
+    if (rows.length === 0 || rows.length > 12) {
+      setError("动态 DPI 曲线须包含 1–12 个速度点");
+      return;
+    }
     const points: Point[] = [];
     for (let index = 0; index < rows.length; index += 1) {
-      const { speed: speedText, ratio: ratioText } = rows[index];
+      const speedText = rows[index].speed.trim();
+      const ratioText = rows[index].ratio.trim();
       const speed = Number(speedText);
       const ratio = Number(ratioText);
       if (!/^\d+$/.test(speedText) || !Number.isInteger(speed) || speed < 0 || speed > 250) {
@@ -44,7 +49,7 @@ export function BeastXv2CurveDialog({
         return;
       }
       const hundredths = Math.round(ratio * 100);
-      if (!Number.isFinite(ratio) || ratio < 0.1 || ratio > 8 || Math.abs(ratio * 100 - hundredths) > 1e-6) {
+      if (!ratioText || !Number.isFinite(ratio) || ratio < 0.1 || ratio > 8 || Math.abs(ratio * 100 - hundredths) > 1e-6) {
         setError(`第 ${index + 1} 点倍率须为 0.10–8.00，最多两位小数`);
         return;
       }
@@ -97,7 +102,7 @@ export function BeastXv2CurveDialog({
                 aria-label={`删除第 ${index + 1} 点`}
                 title="删除速度点"
                 disabled={rows.length <= 1}
-                onClick={() => setRows((current) => current.filter((_, rowIndex) => rowIndex !== index))}
+                onClick={() => { setRows((current) => current.filter((_, rowIndex) => rowIndex !== index)); setError(null); }}
               >
                 <Trash2 size={15} />
               </button>
@@ -108,7 +113,7 @@ export function BeastXv2CurveDialog({
           variant="ghost"
           icon={<Plus size={15} />}
           disabled={rows.length >= 12}
-          onClick={() => setRows((current) => [...current, { speed: "0", ratio: "1.00" }])}
+          onClick={() => { setRows((current) => [...current, { speed: "0", ratio: "1.00" }]); setError(null); }}
         >
           添加速度点
         </Button>

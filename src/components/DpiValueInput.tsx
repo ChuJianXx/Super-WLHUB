@@ -6,11 +6,13 @@ export function DpiValueInput({
   value,
   disabled,
   label,
+  maxDpi = 30000,
   onCommit,
 }: {
   value: number;
   disabled: boolean;
   label: string;
+  maxDpi?: number;
   onCommit: (value: number) => void;
 }) {
   const { notify } = useToast();
@@ -37,13 +39,15 @@ export function DpiValueInput({
       cancel();
       return;
     }
-    const entered = Number(text);
-    if (!/^\d+$/.test(text) || !Number.isInteger(entered) || entered < 1 || entered > 30000) {
+    const trimmed = text.trim();
+    const entered = Number(trimmed);
+    if (!/^\d+$/.test(trimmed) || !Number.isInteger(entered) || entered < 1 || entered > maxDpi) {
       setInvalid(true);
-      if (!invalid) notify(`${label} 请输入 1–30000 之间的整数`, "error");
+      if (!invalid) notify(`${label} 请输入 1–${maxDpi} 之间的整数`, "error");
       return;
     }
-    const next = Math.max(50, Math.round(entered / 50) * 50);
+    const steppedMax = Math.max(50, Math.floor(maxDpi / 50) * 50);
+    const next = Math.min(steppedMax, Math.max(50, Math.round(entered / 50) * 50));
     editing.current = false;
     setText(String(next));
     setInvalid(false);
@@ -55,13 +59,13 @@ export function DpiValueInput({
       type="number"
       inputMode="numeric"
       min={1}
-      max={30000}
+      max={maxDpi}
       step={1}
       disabled={disabled}
       value={text}
       aria-label={label}
       aria-invalid={invalid || undefined}
-      title={invalid ? "请输入 1–30000 之间的整数" : `${hint}，提交时按设备的 50 步进取值`}
+      title={invalid ? `请输入 1–${maxDpi} 之间的整数` : `${hint}，提交时按设备的 50 步进取值`}
       onFocus={() => { editing.current = true; }}
       onChange={(event) => {
         editing.current = true;
