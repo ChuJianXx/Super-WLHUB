@@ -235,9 +235,10 @@ export function V6sProviderPage({
       return;
     }
     const current = overviewRef.current;
-    if (current && v6sOverviewMatchesDevice(current, deviceId)) {
-      return;
-    }
+    // Every activation re-syncs from the shared cache (no HID read when a
+    // trusted snapshot exists). After a receiver disconnect/reconnect the
+    // retained component may still hold the pre-disconnect local overview;
+    // skipping hydration here would show stale firmware/values on return.
     if (current && !v6sOverviewMatchesDevice(current, deviceId)) {
       stopRecording();
       setOverview(null);
