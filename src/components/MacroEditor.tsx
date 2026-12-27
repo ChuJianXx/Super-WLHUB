@@ -443,7 +443,6 @@ export function MacroEditor({ deviceId, onChanged }: { deviceId?: string | null;
               <span className="macro-record-dot" />
               <div>
                 <b>{recording ? `正在录制 · ${steps.length} 个事件` : "宏录制"}</b>
-                <small>{recording ? "请保持本窗口聚焦；键盘、鼠标键与滚轮会写入当前草稿，录制控制栏上的点击不会写入。" : "选择延迟策略后开始录制；停止后可删除步骤、编辑键码/延时，再保存到当前宏槽。"}</small>
               </div>
             </div>
             <div className="macro-recorder-controls">

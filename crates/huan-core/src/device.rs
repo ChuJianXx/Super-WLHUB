@@ -35,6 +35,13 @@ use thiserror::Error;
 const COMMON_DELAY: Duration = Duration::from_millis(42);
 const RETRY_DELAY: Duration = Duration::from_millis(22);
 const HID_BUFFER_LEN: usize = 65;
+/// Backoff used only for "a real write left the device busy" recovery.
+/// Discovery probes and empty macro slots must never enter this path.
+const BUSY_RECOVERY_BACKOFF_MS: [u64; 6] = [120, 250, 500, 1000, 2000, 3000];
+/// Empty macro slots answer immediately; one short bounded probe (with one
+/// resend for a stale queued reply) is enough for both wired (A3/Unavailable)
+/// and wireless (A2/A4/Busy) links.
+const MACRO_EMPTY_PROBE_ATTEMPTS: usize = 2;
 
 #[derive(Debug, Error)]
 pub enum DeviceError {
@@ -52,6 +59,26 @@ pub enum DeviceError {
     InvalidData(String),
     #[error("后台只读刷新已让路给交互写入")]
     Interrupted,
+}
+
+/// Group-4 macro read commands report an empty slot with `A2/A4` (Busy) on
+/// the wireless receiver and with `A3` (Unavailable) on wired HUAN 8K. Both
+/// are normal "no macro stored" answers, not transport failures; treating only
+/// Busy as empty left wired macro editors failing and holding the HID lock.
+pub(crate) fn is_empty_macro_response(err: &DeviceError) -> bool {
+    matches!(
+        err,
+        DeviceError::Protocol(ProtocolError::Busy)
+            | DeviceError::Protocol(ProtocolError::Unavailable)
+    )
+}
+
+/// A queued reply from the previous macro read can surface as a command
+/// mismatch on the next probe. Retry once before deciding the slot is empty,
+/// and only then treat it as an empty-slot answer.
+pub(crate) fn is_retryable_macro_probe_error(err: &DeviceError) -> bool {
+    is_empty_macro_response(err)
+        || matches!(err, DeviceError::Protocol(ProtocolError::UnexpectedResponse(_)))
 }
 
 #[derive(Debug, Clone)]
@@ -225,8 +252,11 @@ impl HuanHid {
             );
             let mut link = Self::new(dev, info.product_id(), description, trace);
 
-            // First ask the mouse-facing channel (report type 2).
-            if let Ok(data) = link.exchange_with_type(0, 0x81, &[], 2, 2) {
+            // First ask the mouse-facing channel (report type 2). Use bounded
+            // attempts here: while the wired mouse is connected, the 8K receiver
+            // often answers A4/Busy on its mouse channel and must not trigger
+            // the ~7 s write-recovery backoff during every discovery pass.
+            if let Ok(data) = link.exchange_attempts(0, 0x81, &[], 2, 2, None) {
                 if let Ok(handshake) = parse_handshake(&data) {
                     if let Some((model, role)) = crate::catalog::resolve_transport_model(info.product_id(), handshake.device_pid) {
                         link.firmware = handshake.firmware;
@@ -237,7 +267,7 @@ impl HuanHid {
                         } else {
                             // The receiver also stores its own firmware version. Query it
                             // over report type 0 before storing the wireless mouse link.
-                            if let Ok(receiver_data) = link.exchange_with_type(0, 0x81, &[], 0, 1) {
+                            if let Ok(receiver_data) = link.exchange_attempts(0, 0x81, &[], 0, 1, None) {
                                 if let Ok(receiver_handshake) = parse_handshake(&receiver_data) {
                                     if receiver_handshake.device_pid == info.product_id()
                                         && crate::catalog::is_receiver_transport_pid(receiver_handshake.device_pid)
@@ -256,7 +286,7 @@ impl HuanHid {
             // The 8K receiver answers its own firmware query even while the mouse
             // is charging over USB and the wireless mouse channel is temporarily busy.
             if crate::catalog::is_receiver_transport_pid(info.product_id()) {
-                if let Ok(data) = link.exchange_with_type(0, 0x81, &[], 0, 1) {
+                if let Ok(data) = link.exchange_attempts(0, 0x81, &[], 0, 1, None) {
                     if let Ok(handshake) = parse_handshake(&data) {
                         if handshake.device_pid == info.product_id() && crate::catalog::is_receiver_transport_pid(handshake.device_pid) {
                             receiver_firmware = Some(handshake.firmware);
@@ -976,17 +1006,6 @@ impl HuanHid {
         self.exchange_with_type_len(group, cmd, data, report_type, 3, Some(declared_len))
     }
 
-    fn exchange_with_type(
-        &mut self,
-        group: u8,
-        cmd: u8,
-        data: &[u8],
-        report_type: u8,
-        attempts: usize,
-    ) -> Result<Vec<u8>, DeviceError> {
-        self.exchange_with_type_len(group, cmd, data, report_type, attempts, None)
-    }
-
     /// Receiver commands (report type 0) can transiently reply 0xA3 while the
     /// dongle LCD or Flash state machine is switching. Retry with bounded
     /// backoff instead of aborting on the first `ProtocolError::Unavailable`.
@@ -1052,7 +1071,7 @@ impl HuanHid {
         // on the same handle never clears that state. Only an exhausted Busy
         // takes this recovery path, with a bounded backoff for pending commit.
         if matches!(last, Err(DeviceError::Protocol(ProtocolError::Busy))) {
-            for delay_ms in [120u64, 250, 500, 1000, 2000, 3000] {
+            for delay_ms in BUSY_RECOVERY_BACKOFF_MS {
                 if self.is_cancelled() {
                     return Err(DeviceError::Interrupted);
                 }
@@ -1340,25 +1359,41 @@ impl HuanHid {
     /// Official macro storage protocol (group 4). Slots are 1..=4.
     pub fn read_macro_size(&mut self, slot: u8) -> Result<u32, DeviceError> {
         validate_macro_slot(slot)?;
-        // Empty HUAN slots immediately answer A2/busy. Treat that as the
-        // known empty-slot result without entering the long generic recovery
-        // path for a write-like "not ready" reply. A brief bounded probe still
-        // lets a genuinely populated slot return its size.
-        match self.exchange_attempts(4, 0x81, &[0, slot], self.report_type, 1, Some(6)) {
+        // Empty slots answer A2/A4 (wireless) or A3 (wired HUAN 8K). Handle
+        // both with one short probe; never enter the ~7 s write-recovery path.
+        match self.exchange_attempts(
+            4,
+            0x81,
+            &[0, slot],
+            self.report_type,
+            MACRO_EMPTY_PROBE_ATTEMPTS,
+            Some(6),
+        ) {
             Ok(data) if data.len() >= 6 => {
                 Ok(u32::from_be_bytes([data[2], data[3], data[4], data[5]]))
             }
             Ok(_) => Err(DeviceError::InvalidData("宏容量响应过短".into())),
-            // Observed on an empty HUAN macro slot: firmware answers busy.
-            Err(DeviceError::Protocol(ProtocolError::Busy)) => Ok(0),
+            Err(err) if is_retryable_macro_probe_error(&err) => Ok(0),
             Err(err) => Err(err),
         }
     }
 
     pub fn read_macro_name(&mut self, slot: u8) -> Result<String, DeviceError> {
         validate_macro_slot(slot)?;
-        let data = self.exchange_sized(4, 0x86, &[slot, 56], 58)?;
-        parse_macro_name_payload(&data).map_err(DeviceError::InvalidData)
+        // Same bounded empty-slot semantics as read_macro_size, so a direct
+        // getMacroName call on an empty wired slot cannot stall ordinary UI toggles.
+        match self.exchange_attempts(
+            4,
+            0x86,
+            &[slot, 56],
+            self.report_type,
+            MACRO_EMPTY_PROBE_ATTEMPTS,
+            Some(58),
+        ) {
+            Ok(data) => parse_macro_name_payload(&data).map_err(DeviceError::InvalidData),
+            Err(err) if is_retryable_macro_probe_error(&err) => Ok(String::new()),
+            Err(err) => Err(err),
+        }
     }
 
     pub fn write_macro_name(&mut self, slot: u8, name: &str) -> Result<(), DeviceError> {
@@ -1419,13 +1454,18 @@ impl HuanHid {
     }
 
     pub fn read_macro_raw(&mut self, slot: u8) -> Result<(String, Vec<u8>), DeviceError> {
-        let name = self.read_macro_name(slot)?;
+        // Size probe first: an empty slot returns immediately and skips
+        // getMacroName entirely, for both wired (A3) and wireless (A2/A4) links.
         let size = self.read_macro_size(slot)?;
+        if size == 0 {
+            return Ok((String::new(), Vec::new()));
+        }
         if size > 2040 {
             return Err(DeviceError::InvalidData(format!(
                 "宏数据长度异常：{size} 字节"
             )));
         }
+        let name = self.read_macro_name(slot)?;
         let mut payload = Vec::with_capacity(size as usize);
         let mut offset = 0u32;
         while offset < size {
@@ -2458,6 +2498,29 @@ pub fn wheel_from_raw(raw_effect: Vec<u8>, brightness: u8) -> WheelLighting {
 mod tests {
     use super::*;
     use crate::models::{decode_macro_steps, encode_macro_steps, ButtonAction, MacroMouseButton, MacroStep};
+
+    #[test]
+    fn empty_macro_response_covers_wired_a3_and_wireless_a2_a4() {
+        // Wired HUAN 8K empty macro slots answer A3 (Unavailable), while the
+        // wireless receiver answers A2/A4 (Busy). v0.9.2 handled only Busy.
+        assert!(is_empty_macro_response(&DeviceError::Protocol(ProtocolError::Busy)));
+        assert!(is_empty_macro_response(&DeviceError::Protocol(ProtocolError::Unavailable)));
+        assert!(!is_empty_macro_response(&DeviceError::Protocol(ProtocolError::BadStatus(0xA1))));
+        assert!(!is_empty_macro_response(&DeviceError::Interrupted));
+        assert!(!is_empty_macro_response(&DeviceError::InvalidData("bad".into())));
+    }
+
+    #[test]
+    fn macro_probe_is_bounded_and_kept_out_of_write_recovery_backoff() {
+        assert_eq!(MACRO_EMPTY_PROBE_ATTEMPTS, 2);
+        let stale = DeviceError::Protocol(ProtocolError::UnexpectedResponse(
+            "收到上一条命令的迟到响应".into(),
+        ));
+        assert!(is_retryable_macro_probe_error(&stale));
+        assert!(!is_retryable_macro_probe_error(&DeviceError::Interrupted));
+        // Discovery probes and macro reads must never enter this ~6.87 s path.
+        assert_eq!(BUSY_RECOVERY_BACKOFF_MS.iter().sum::<u64>(), 6870);
+    }
 
     #[test]
     fn official_pairing_firmware_probes_use_phase_report_type_and_16_byte_declared_length() {

@@ -406,7 +406,10 @@ await step("profile-editor", async () => {
   check("第二层选择键盘按键会打开独立键码编辑弹窗而不展开行内控件", (await page.locator('.modal-card[aria-label="键码编辑"]').count()) === 1 && (await page.locator(".button-map-card select, .button-map-card .button-modifiers").count()) === 0);
   await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').check();
   await page.locator('[aria-label="按键 4 键盘键码"]').selectOption("6");
-  await page.locator(".modal-card .modal-foot .btn", { hasText: "确认" }).click();
+  await page.locator('.modal-card[aria-label="键码编辑"] .modal-foot .btn', { hasText: "确认" }).click();
+  await page.locator('.modal-card[aria-label="键码编辑"]').waitFor({ state: "detached" });
+  await mappingDialog.locator(".modal-foot .btn", { hasText: "取消" }).click();
+  await mappingDialog.waitFor({ state: "detached" });
   await currentMapping(5).click();
   await mappingDialog.waitFor();
   await mappingDialog.locator(".button-target-row", { hasText: "宏绑定" }).click();
@@ -454,6 +457,7 @@ await step("profile-editor", async () => {
   await page.locator(".macro-editor-card").scrollIntoViewIfNeeded();
   await page.waitForTimeout(250);
   check("宏编辑器显示四个独立宏槽", (await page.locator(".macro-slot-tab").count()) === 4);
+  check("宏录制条已删除重复说明小字", (await page.locator(".macro-recorder-bar small").count()) === 0);
   // Official-style window recorder: keyboard, modifiers, five mouse buttons,
   // wheel, delay strategy, stop/cancel, save and draft restore.
   await page.locator(".macro-slot-tab", { hasText: "宏 1" }).click();
