@@ -510,11 +510,51 @@ fn scyrox_device_id_for_role(role: scyrox::V6sConnectionRole) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScyroxAvailability {
+    /// No supported V6S configuration interface is currently enumerated.
+    Absent,
+    /// The interface was seen before but the latest read failed or timed out.
+    /// Keep the device visible as offline instead of alternating it in and out.
+    Unreachable,
+    /// A complete, trusted overview is available.
+    Online,
+}
+
+impl Default for ScyroxAvailability {
+    fn default() -> Self {
+        Self::Absent
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScyroxPresence {
+    availability: ScyroxAvailability,
+    device_id: Option<String>,
+    /// Incremented only when availability or the connected role changes.
+    /// The auto-switch worker uses this to stop resurrecting stale views and
+    /// to force a fresh evaluation when a new mouse connects.
+    revision: u64,
+    error: Option<String>,
+}
+
+impl Default for ScyroxPresence {
+    fn default() -> Self {
+        Self {
+            availability: ScyroxAvailability::Absent,
+            device_id: None,
+            revision: 0,
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ScyroxOverviewCache {
     overview: Option<scyrox::V6sReadOnlyOverview>,
     generation: u64,
     updated_at: Option<String>,
+    presence: ScyroxPresence,
 }
 
 impl ScyroxOverviewCache {
@@ -549,13 +589,58 @@ impl ScyroxOverviewCache {
         self.overview = overview;
         self.generation = self.generation.saturating_add(1);
         self.updated_at = Some(now);
+        if let Some(overview) = self.overview.as_ref() {
+            self.mark_online(overview.role);
+        } else {
+            self.mark_absent();
+        }
         true
     }
 
+    /// A failed read never clears the last trusted overview, but it does mark
+    /// a previously online device as offline. Repeated failures stay in the
+    /// same presence revision so the auto-switch worker does not spin on HID.
+    fn record_read_error(&mut self, started_gen: u64, error: &str) -> bool {
+        if self.generation != started_gen {
+            return false;
+        }
+        self.presence.error = Some(error.to_string());
+        if self.presence.availability == ScyroxAvailability::Online {
+            self.presence.availability = ScyroxAvailability::Unreachable;
+            self.presence.revision = self.presence.revision.saturating_add(1);
+        }
+        true
+    }
+
+    fn mark_online(&mut self, role: scyrox::V6sConnectionRole) {
+        let id = scyrox_device_id_for_role(role).to_string();
+        if self.presence.availability != ScyroxAvailability::Online
+            || self.presence.device_id.as_deref() != Some(id.as_str())
+        {
+            self.presence.availability = ScyroxAvailability::Online;
+            self.presence.device_id = Some(id);
+            self.presence.revision = self.presence.revision.saturating_add(1);
+        }
+        self.presence.error = None;
+    }
+
+    fn mark_absent(&mut self) {
+        if self.presence.availability != ScyroxAvailability::Absent
+            || self.presence.device_id.is_some()
+        {
+            self.presence.availability = ScyroxAvailability::Absent;
+            self.presence.device_id = None;
+            self.presence.revision = self.presence.revision.saturating_add(1);
+        }
+        self.presence.error = None;
+    }
+
     fn commit_authoritative(&mut self, overview: scyrox::V6sReadOnlyOverview, now: String) -> u64 {
+        let role = overview.role;
         self.overview = Some(overview);
         self.generation = self.generation.saturating_add(1);
         self.updated_at = Some(now);
+        self.mark_online(role);
         self.generation
     }
 
@@ -571,6 +656,8 @@ impl ScyroxOverviewCache {
             self.commit_authoritative(overview.clone(), now);
             return true;
         }
+        // A failed write with no overview only invalidates the cached
+        // settings; connectivity is still unknown, not proof of absence.
         self.invalidate();
         true
     }
@@ -740,7 +827,12 @@ impl HubService {
         let weak = Arc::downgrade(self);
         thread::Builder::new()
             .name("huan-device-monitor".into())
-            .spawn(move || monitor_loop(weak))
+            .spawn(move || huan_monitor_loop(weak))
+            .ok();
+        let weak = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("scyrox-v6s-monitor".into())
+            .spawn(move || scyrox_monitor_loop(weak))
             .ok();
         let weak = Arc::downgrade(self);
         thread::Builder::new()
@@ -782,6 +874,10 @@ impl HubService {
             .get_matching(expected_device_id)
     }
 
+    fn scyrox_presence(&self) -> ScyroxPresence {
+        self.scyrox_overview.lock().unwrap().presence.clone()
+    }
+
     pub fn begin_scyrox_read(&self) -> u64 {
         self.scyrox_overview.lock().unwrap().begin_read()
     }
@@ -805,6 +901,7 @@ impl HubService {
             }
             None => {
                 cache.invalidate();
+                cache.mark_absent();
             }
         }
     }
@@ -818,14 +915,25 @@ impl HubService {
             let device_id = scyrox_device_id_for_role(overview.role);
             let active_profile = overview.snapshot.active_profile_index + 1;
             let mut runtime = self.runtime.lock().unwrap();
-            if let Some(view) = runtime
-                .devices
-                .iter_mut()
-                .find(|view| view.device_id == device_id)
-            {
+            if let Some(view) = runtime.devices.iter_mut().find(|view| view.device_id == device_id) {
                 view.connected = true;
                 view.active_profile = active_profile;
                 view.error = None;
+                if view.state == "offline" {
+                    view.state = "observing".into();
+                    view.message = "等待目标应用".into();
+                }
+            } else {
+                runtime.devices.push(DeviceRuntimeView {
+                    device_id: device_id.into(),
+                    display_name: "赛洛斯 V6S".into(),
+                    model_key: scyrox::V6S_MODEL_KEY.into(),
+                    connected: true,
+                    active_profile,
+                    state: "observing".into(),
+                    message: "V6S 在线，等待共用自动切换引擎评估".into(),
+                    ..DeviceRuntimeView::default()
+                });
             }
         }
     }
@@ -864,8 +972,14 @@ impl HubService {
         };
         let started_gen = self.begin_scyrox_read();
         let result = reader();
-        if let Ok(ref overview) = result {
-            self.commit_scyrox_read(started_gen, overview.clone());
+        match &result {
+            Ok(overview) => {
+                self.commit_scyrox_read(started_gen, overview.clone());
+            }
+            Err(error) => {
+                let mut cache = self.scyrox_overview.lock().unwrap();
+                cache.record_read_error(started_gen, error);
+            }
         }
         guard.finish(result)
     }
@@ -919,7 +1033,8 @@ impl HubService {
     pub fn live_state(&self) -> LiveState {
         let settings = self.store.settings();
         let selected_pref = self.store.selected_device_id();
-        let (mut devices, selected_id, device, device_error) = {
+        let scyrox_presence = self.scyrox_presence();
+        let (mut devices, selected_pref_id, device, device_error) = {
             let backend = self.backend.lock().unwrap();
             let mut devices = Vec::new();
             let mut snapshots: HashMap<String, Option<DeviceSnapshot>> = HashMap::new();
@@ -941,7 +1056,12 @@ impl HubService {
                 snapshots.insert(item.record.id.clone(), snapshot);
             }
             let selected_id = selected_pref
-                .filter(|id| backend.find(id).is_some() || crate::providers::is_registered_external_device_id(id))
+                .filter(|id| {
+                    backend.find(id).is_some()
+                        || (crate::providers::is_registered_external_device_id(id)
+                            && scyrox_presence.availability == ScyroxAvailability::Online
+                            && scyrox_presence.device_id.as_deref() == Some(id.as_str()))
+                })
                 .or_else(|| backend.devices.first().map(|d| d.record.id.clone()));
             let selected_snapshot = selected_id
                 .as_ref()
@@ -959,18 +1079,34 @@ impl HubService {
             (devices, selected_id, selected_snapshot, selected_error)
         };
         let mut runtime = self.runtime.lock().unwrap().clone();
-        if !devices.iter().any(|info| crate::providers::is_registered_external_device_id(&info.id)) {
-            if let Some(view) = runtime.devices.iter().find(|view| crate::providers::is_registered_external_device_id(&view.device_id)) {
-                let scyrox_overview = self.cached_scyrox_overview(Some(&view.device_id));
-                devices.push(scyrox::v6s_device_info_from_runtime(view, scyrox_overview.as_ref()));
+        if scyrox_presence.availability != ScyroxAvailability::Absent {
+            if let Some(expected_id) = scyrox_presence.device_id.as_deref() {
+                if !devices.iter().any(|info| info.id == expected_id) {
+                    if let Some(view) = runtime.devices.iter().find(|view| view.device_id == expected_id) {
+                        let scyrox_overview = self.cached_scyrox_overview(Some(expected_id));
+                        devices.push(scyrox::v6s_device_info_from_runtime(view, scyrox_overview.as_ref()));
+                    }
+                }
             }
         }
+        let selected_id = selected_pref_id
+            .filter(|id| {
+                if crate::providers::is_registered_external_device_id(id) {
+                    devices.iter().any(|device| &device.id == id && device.connected)
+                } else {
+                    devices.iter().any(|device| &device.id == id)
+                }
+            })
+            .or_else(|| {
+                devices
+                    .iter()
+                    .find(|device| !crate::providers::is_registered_external_device_id(&device.id))
+                    .map(|device| device.id.clone())
+            })
+            .or_else(|| devices.first().map(|device| device.id.clone()));
         let connected = devices.iter().any(|d| d.connected);
         runtime.demo_mode = settings.demo_mode;
-        runtime.devices.retain(|view| {
-            devices.iter().any(|d| d.id == view.device_id)
-                || crate::providers::is_registered_external_device_id(&view.device_id)
-        });
+        runtime.devices.retain(|view| devices.iter().any(|d| d.id == view.device_id));
         for info in &devices {
             if !runtime.devices.iter().any(|view| view.device_id == info.id) {
                 runtime.devices.push(default_runtime_view(info));
@@ -1021,9 +1157,23 @@ impl HubService {
     pub fn refresh_device(&self) -> Result<LiveState, String> {
         let settings = self.store.settings();
         if !settings.demo_mode {
-            self.scan_real(true)?;
+            // Manual refresh covers every registered provider. Scyrox has its
+            // own transport and is not part of the Huan catalog scan.
+            self.refresh_scyrox_presence();
+            let huan_result = self.scan_real(true);
+            huan_result?;
         }
         Ok(self.live_state())
+    }
+
+    fn refresh_scyrox_presence(&self) {
+        if self.store.settings().demo_mode {
+            return;
+        }
+        let observed = self.refresh_scyrox_overview();
+        let presence = self.scyrox_presence();
+        let mut runtime = self.runtime.lock().unwrap();
+        apply_scyrox_presence_to_runtime(&mut runtime, &observed, &presence);
     }
 
     /// Manual V6S profile selection through the same service/runtime/activity
@@ -4216,58 +4366,7 @@ fn changed_fields(old: &ProfileSettings, new: &ProfileSettings) -> Vec<String> {
     fields
 }
 
-fn refresh_scyrox_presence(service: &Arc<HubService>) {
-    if service.store.settings().demo_mode {
-        return;
-    }
-    // Route presence polling through the single-flight refresh path so cold
-    // frontend hydration and background polling collapse into one HID read,
-    // while transient read errors preserve the last trusted cache and runtime
-    // device entry instead of unmounting the retained V6S page.
-    let observed = service.refresh_scyrox_overview();
-    let mut runtime = service.runtime.lock().unwrap();
-    runtime.devices.retain(|view| !view.device_id.starts_with("scyrox-v6s-") || !matches!(&observed, Ok(None)));
-    match observed {
-        Ok(Some(overview)) => {
-            let wired = matches!(overview.role, scyrox::V6sConnectionRole::WiredMouse);
-            let id = if wired { "scyrox-v6s-wired" } else { "scyrox-v6s-receiver" };
-            runtime.devices.retain(|view| !view.device_id.starts_with("scyrox-v6s-") || view.device_id == id);
-            let active = overview.snapshot.active_profile_index + 1;
-            if let Some(view) = runtime.devices.iter_mut().find(|view| view.device_id == id) {
-                view.connected = true;
-                view.error = None;
-                // Presence polling must not overwrite a slot committed by a
-                // concurrent manual/auto transaction with an older read.
-                if view.state == "offline" {
-                    view.state = "observing".into();
-                    view.message = "等待目标应用".into();
-                }
-            } else {
-                runtime.devices.push(DeviceRuntimeView {
-                    device_id: id.into(), display_name: "赛洛斯 V6S".into(),
-                    model_key: scyrox::V6S_MODEL_KEY.into(), connected: true,
-                    active_profile: active, state: "observing".into(),
-                    message: "V6S 在线，等待共用自动切换引擎评估".into(),
-                    ..DeviceRuntimeView::default()
-                });
-            }
-        }
-        Ok(None) => {
-            for view in runtime.devices.iter_mut().filter(|view| view.device_id.starts_with("scyrox-v6s-")) {
-                view.connected = false;
-                view.state = "offline".into();
-                view.message = "赛洛斯 V6S 未连接".into();
-            }
-        }
-        Err(err) => {
-            for view in runtime.devices.iter_mut().filter(|view| view.device_id.starts_with("scyrox-v6s-")) {
-                view.error = Some(err.clone());
-            }
-        }
-    }
-}
-
-fn monitor_loop(weak: Weak<HubService>) {
+fn huan_monitor_loop(weak: Weak<HubService>) {
     let Some(service) = weak.upgrade() else {
         return;
     };
@@ -4275,9 +4374,6 @@ fn monitor_loop(weak: Weak<HubService>) {
         return;
     }
     service.scan_real(false).ok();
-    if !service.store.settings().demo_mode {
-        refresh_scyrox_presence(&service);
-    }
     drop(service);
     loop {
         sleep(Duration::from_millis(900));
@@ -4288,9 +4384,23 @@ fn monitor_loop(weak: Weak<HubService>) {
             return;
         }
         service.scan_real(false).ok();
-        if !service.store.settings().demo_mode {
-            refresh_scyrox_presence(&service);
+    }
+}
+
+/// Non-Huan providers have independent transports and must not wait behind a
+/// slow/failing Huan catalog scan at cold start. This worker starts its first
+/// probe immediately and retries regardless of the Huan monitor result.
+fn scyrox_monitor_loop(weak: Weak<HubService>) {
+    loop {
+        let Some(service) = weak.upgrade() else {
+            return;
+        };
+        if service.quit.load(Ordering::SeqCst) {
+            return;
         }
+        service.refresh_scyrox_presence();
+        drop(service);
+        sleep(Duration::from_millis(900));
     }
 }
 
@@ -4338,18 +4448,21 @@ fn drive_v6s_auto_switch(
         Ok(Some(overview)) => overview,
         Ok(None) => {
             v6s_reset_candidate(state);
-            state.view.connected = false;
-            state.view.state = "offline".into();
-            state.view.message = "赛洛斯 V6S 未连接".into();
+            // Device is gone: publish nothing. The transport monitor owns
+            // presence, so this worker must not invent an offline card for a
+            // device it can no longer see.
+            state.view = DeviceRuntimeView::default();
             return;
         }
         Err(error) => {
             v6s_reset_candidate(state);
             let key = "v6s-auto-state-read".to_string();
             state.last_failure = Some((key.clone(), Instant::now()));
-            state.view.state = "error".into();
-            state.view.message = format!("赛洛斯 V6S 状态读取失败：{error}");
-            state.view.error = Some(error.to_string());
+            state.view.connected = false;
+            state.view.state = "offline".into();
+            state.view.message = "赛洛斯 V6S 未连接".into();
+            state.view.error = Some(format!("赛洛斯 V6S 状态读取失败：{error}"));
+            state.view.candidate_since = None;
             let should_log = state.last_logged_failure.as_ref().is_none_or(|(last, at)| last != &key || at.elapsed() >= Duration::from_secs(15));
             if should_log {
                 log_event(&service.store, "error", "V6S 自动切换状态读取失败", error.to_string(), None, app.map(|item| item.process_name.clone()), "auto");
@@ -4537,7 +4650,132 @@ fn v6s_auto_evaluation_due(app_key: &str, last_key: &str, state: &DeviceLoopStat
         && state
             .last_failure
             .as_ref()
-            .is_some_and(|(_, at)| at.elapsed() >= AUTO_FAILURE_RETRY)
+        .is_some_and(|(_, at)| at.elapsed() >= AUTO_FAILURE_RETRY)
+}
+
+/// Apply one authoritative transport observation to the shared runtime list.
+/// Absent removes every V6S entry; unreachable keeps the last known V6S
+/// identity as a stable offline entry; online restores only the observed role.
+fn apply_scyrox_presence_to_runtime(
+    runtime: &mut AutoRuntime,
+    observed: &ScyroxReadResult,
+    presence: &ScyroxPresence,
+) {
+    runtime.devices.retain(|view| {
+        if !view.device_id.starts_with("scyrox-v6s-") {
+            return true;
+        }
+        if presence.availability == ScyroxAvailability::Absent {
+            return false;
+        }
+        presence.device_id.as_deref() == Some(view.device_id.as_str())
+    });
+    match (observed, presence.availability) {
+        (Ok(Some(overview)), ScyroxAvailability::Online) => {
+            let id = scyrox_device_id_for_role(overview.role);
+            let active = overview.snapshot.active_profile_index + 1;
+            if let Some(view) = runtime.devices.iter_mut().find(|view| view.device_id == id) {
+                let was_offline = view.state == "offline" || !view.connected;
+                view.connected = true;
+                view.error = None;
+                if was_offline {
+                    // Reconnected / newly attached: adopt the fresh active slot
+                    // and let the auto-switch engine rebuild its target state.
+                    view.active_profile = active;
+                    view.state = "observing".into();
+                    view.message = "等待目标应用".into();
+                }
+                // While already online, presence polling must not overwrite a
+                // slot committed by a concurrent manual/auto transaction with
+                // an older snapshot read.
+            } else {
+                runtime.devices.push(DeviceRuntimeView {
+                    device_id: id.into(),
+                    display_name: "赛洛斯 V6S".into(),
+                    model_key: scyrox::V6S_MODEL_KEY.into(),
+                    connected: true,
+                    active_profile: active,
+                    state: "observing".into(),
+                    message: "V6S 在线，等待共用自动切换引擎评估".into(),
+                    ..DeviceRuntimeView::default()
+                });
+            }
+        }
+        (_, ScyroxAvailability::Unreachable) => {
+            if let Some(id) = presence.device_id.as_deref() {
+                let index = match runtime.devices.iter().position(|view| view.device_id == id) {
+                    Some(index) => index,
+                    None => {
+                        runtime.devices.push(DeviceRuntimeView {
+                            device_id: id.into(),
+                            display_name: "赛洛斯 V6S".into(),
+                            model_key: scyrox::V6S_MODEL_KEY.into(),
+                            ..DeviceRuntimeView::default()
+                        });
+                        runtime.devices.len() - 1
+                    }
+                };
+                if let Some(view) = runtime.devices.get_mut(index) {
+                    view.connected = false;
+                    view.state = "offline".into();
+                    view.message = "赛洛斯 V6S 未连接".into();
+                    view.error = presence.error.clone();
+                    view.candidate_since = None;
+                }
+            }
+        }
+        _ => {
+            // Absent: the retain above already removed every stale V6S view.
+            // A failed first probe (never online) must not invent a card.
+        }
+    }
+}
+
+/// Choose the one V6S runtime view that may be published for the current
+/// transport state. The transport monitor owns presence; the auto-switch
+/// worker may only enrich an online entry with its latest switch result.
+fn v6s_runtime_view_for_presence(
+    presence: &ScyroxPresence,
+    local: &DeviceRuntimeView,
+    existing: Option<&DeviceRuntimeView>,
+) -> Option<DeviceRuntimeView> {
+    match presence.availability {
+        ScyroxAvailability::Online => {
+            let expected = presence.device_id.as_deref()?;
+            if !local.device_id.is_empty() && local.device_id == expected && local.connected {
+                let mut view = local.clone();
+                view.connected = true;
+                Some(view)
+            } else {
+                existing
+                    .filter(|view| view.device_id == expected)
+                    .cloned()
+                    .map(|mut view| {
+                        view.connected = true;
+                        view
+                    })
+            }
+        }
+        ScyroxAvailability::Unreachable => {
+            let id = presence.device_id.as_deref()?;
+            let mut view = existing
+                .filter(|view| view.device_id == id)
+                .cloned()
+                .unwrap_or_else(|| DeviceRuntimeView {
+                    device_id: id.into(),
+                    display_name: "赛洛斯 V6S".into(),
+                    model_key: scyrox::V6S_MODEL_KEY.into(),
+                    ..DeviceRuntimeView::default()
+                });
+            view.connected = false;
+            view.state = "offline".into();
+            view.message = "赛洛斯 V6S 未连接".into();
+            view.error = presence.error.clone();
+            view.candidate_since = None;
+            Some(view)
+        }
+        ScyroxAvailability::Absent => None,
+    }
 }
 
 fn auto_switch_loop(weak: Weak<HubService>) {
@@ -4551,6 +4789,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
     let mut states: HashMap<String, DeviceLoopState> = HashMap::new();
     let mut v6s_state = DeviceLoopState::default();
     let mut v6s_seen_epoch: u64 = 0;
+    let mut v6s_seen_presence_revision: u64 = 0;
     let mut v6s_last_key = String::from("__init__");
 
     loop {
@@ -5039,11 +5278,27 @@ fn auto_switch_loop(weak: Weak<HubService>) {
         if settings.demo_mode {
             v6s_state = DeviceLoopState::default();
             v6s_last_key = String::from("__init__");
+            v6s_seen_presence_revision = 0;
             let mut v6s_auto = service.v6s_auto.lock().unwrap();
             v6s_auto.origin = None;
             v6s_auto.manual_view = None;
             v6s_seen_epoch = v6s_auto.manual_epoch;
         } else {
+            let presence = service.scyrox_presence();
+            if presence.revision != v6s_seen_presence_revision {
+                // Presence is owned by the dedicated transport monitor. A
+                // disconnect, reconnect or wired/receiver role change makes
+                // every older local view and manual snapshot stale.
+                v6s_seen_presence_revision = presence.revision;
+                v6s_reset_candidate(&mut v6s_state);
+                v6s_state.last_failure = None;
+                v6s_state.last_logged_failure = None;
+                v6s_state.view = DeviceRuntimeView::default();
+                v6s_last_key = String::from("__presence__");
+                let mut v6s_auto = service.v6s_auto.lock().unwrap();
+                v6s_seen_epoch = v6s_auto.manual_epoch;
+                v6s_auto.manual_view = None;
+            }
             let (mut v6s_origin, epoch_before) = {
                 let v6s_auto = service.v6s_auto.lock().unwrap();
                 if v6s_auto.manual_epoch != v6s_seen_epoch {
@@ -5063,7 +5318,9 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 settings.auto_switch_enabled,
                 is_self,
             );
-            if v6s_auto_evaluation_due(&app_key, &v6s_last_key, &v6s_state) {
+            if presence.availability == ScyroxAvailability::Online
+                && v6s_auto_evaluation_due(&app_key, &v6s_last_key, &v6s_state)
+            {
                 drive_v6s_auto_switch(
                     &service,
                     &settings,
@@ -5090,6 +5347,11 @@ fn auto_switch_loop(weak: Weak<HubService>) {
 
         let selected_id = service.store.selected_device_id();
         let mut runtime = service.runtime.lock().unwrap();
+        let presence = if settings.demo_mode {
+            ScyroxPresence::default()
+        } else {
+            service.scyrox_presence()
+        };
         let existing_v6s = if settings.demo_mode {
             None
         } else {
@@ -5104,9 +5366,11 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             .filter_map(|input| states.get(&input.record.id).map(|state| state.view.clone()))
             .collect();
         if !settings.demo_mode {
-            if !v6s_state.view.device_id.is_empty() {
-                runtime.devices.push(v6s_state.view.clone());
-            } else if let Some(view) = existing_v6s {
+            if let Some(view) = v6s_runtime_view_for_presence(
+                &presence,
+                &v6s_state.view,
+                existing_v6s.as_ref(),
+            ) {
                 runtime.devices.push(view);
             }
         }
@@ -6452,6 +6716,312 @@ mod tests {
             Some(updated)
         );
         service.shutdown();
+    }
+
+    #[test]
+    fn scyrox_presence_tracks_absence_errors_reconnect_and_role_changes() {
+        let mut cache = super::ScyroxOverviewCache::default();
+        let receiver = sample_v6s_overview(crate::scyrox::V6sConnectionRole::Receiver, 1, 4);
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Absent);
+
+        assert!(cache.commit_read(0, Some(receiver.clone()), "t1".into()));
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Online);
+        assert_eq!(cache.presence.device_id.as_deref(), Some("scyrox-v6s-receiver"));
+        let online_rev = cache.presence.revision;
+        assert!(online_rev > 0);
+
+        // A failed read keeps the last trusted settings but marks the device
+        // offline exactly once; repeated failures must not churn the revision.
+        let read_gen = cache.begin_read();
+        assert!(cache.record_read_error(read_gen, "timeout"));
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Unreachable);
+        assert_eq!(cache.presence.device_id.as_deref(), Some("scyrox-v6s-receiver"));
+        let unreachable_rev = cache.presence.revision;
+        assert!(unreachable_rev > online_rev);
+        assert_eq!(cache.get_matching(Some("scyrox-v6s-receiver")), Some(receiver));
+        assert!(cache.record_read_error(read_gen, "timeout again"));
+        assert_eq!(cache.presence.revision, unreachable_rev);
+
+        // A successful write establishes an authoritative online state. An
+        // older read's late error must not roll that back.
+        let wired = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 0, 6);
+        cache.commit_authoritative(wired, "t2".into());
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Online);
+        assert_eq!(cache.presence.device_id.as_deref(), Some("scyrox-v6s-wired"));
+        let wired_rev = cache.presence.revision;
+        assert!(!cache.record_read_error(read_gen, "stale timeout"));
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Online);
+        assert_eq!(cache.presence.revision, wired_rev);
+
+        // A successful enumeration miss is proof of absence and clears cache
+        // plus runtime identity. A first-ever failed probe (never online) must
+        // not invent an offline device.
+        let read_gen = cache.begin_read();
+        assert!(cache.commit_read(read_gen, None, "t3".into()));
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Absent);
+        assert!(cache.presence.device_id.is_none());
+        assert_eq!(cache.get_matching(None), None);
+        let absent_rev = cache.presence.revision;
+        let read_gen = cache.begin_read();
+        assert!(cache.record_read_error(read_gen, "never enumerated"));
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Absent);
+        assert_eq!(cache.presence.revision, absent_rev);
+
+        let reconnected = sample_v6s_overview(crate::scyrox::V6sConnectionRole::Receiver, 2, 5);
+        assert!(cache.commit_read(read_gen, Some(reconnected), "t4".into()));
+        assert_eq!(cache.presence.availability, super::ScyroxAvailability::Online);
+        assert_eq!(cache.presence.device_id.as_deref(), Some("scyrox-v6s-receiver"));
+        assert!(cache.presence.revision > absent_rev);
+    }
+
+    #[test]
+    fn scyrox_runtime_view_is_removed_when_absent_and_rebuilt_for_a_new_device() {
+        let receiver = sample_v6s_overview(crate::scyrox::V6sConnectionRole::Receiver, 1, 4);
+        let wired = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 2, 6);
+        let mut runtime = AutoRuntime::default();
+        runtime.devices.push(DeviceRuntimeView {
+            device_id: "scyrox-v6s-receiver".into(),
+            display_name: "赛洛斯 V6S".into(),
+            model_key: crate::scyrox::V6S_MODEL_KEY.into(),
+            connected: true,
+            active_profile: 2,
+            state: "switched".into(),
+            ..DeviceRuntimeView::default()
+        });
+
+        let absent = super::ScyroxPresence::default();
+        let none: super::ScyroxReadResult = Ok(None);
+        super::apply_scyrox_presence_to_runtime(&mut runtime, &none, &absent);
+        assert!(runtime.devices.is_empty());
+        assert!(super::v6s_runtime_view_for_presence(
+            &absent,
+            &DeviceRuntimeView {
+                device_id: "scyrox-v6s-receiver".into(),
+                connected: true,
+                state: "switched".into(),
+                ..DeviceRuntimeView::default()
+            },
+            runtime.devices.first(),
+        )
+        .is_none());
+
+        // Existing device goes unreachable: remain visible once, offline, with
+        // no stale green/online or "switching" badge.
+        let unreachable = super::ScyroxPresence {
+            availability: super::ScyroxAvailability::Unreachable,
+            device_id: Some("scyrox-v6s-receiver".into()),
+            revision: 2,
+            error: Some("timeout".into()),
+        };
+        let err: super::ScyroxReadResult = Err("timeout".into());
+        super::apply_scyrox_presence_to_runtime(&mut runtime, &err, &unreachable);
+        assert_eq!(runtime.devices.len(), 1);
+        assert!(!runtime.devices[0].connected);
+        assert_eq!(runtime.devices[0].state, "offline");
+        let offline_view = super::v6s_runtime_view_for_presence(
+            &unreachable,
+            &DeviceRuntimeView::default(),
+            runtime.devices.first(),
+        )
+        .unwrap();
+        assert!(!offline_view.connected);
+        assert_eq!(offline_view.state, "offline");
+
+        // Reconnect while the old runtime entry is still offline adopts the
+        // fresh active profile and returns to observing.
+        let online_again = super::ScyroxPresence {
+            availability: super::ScyroxAvailability::Online,
+            device_id: Some("scyrox-v6s-receiver".into()),
+            revision: 3,
+            error: None,
+        };
+        let ok: super::ScyroxReadResult = Ok(Some(receiver));
+        super::apply_scyrox_presence_to_runtime(&mut runtime, &ok, &online_again);
+        assert_eq!(runtime.devices.len(), 1);
+        assert!(runtime.devices[0].connected);
+        assert_eq!(runtime.devices[0].active_profile, 2);
+        assert_eq!(runtime.devices[0].state, "observing");
+
+        // A newly attached wired mouse of the same model replaces the old
+        // receiver role; the stale receiver entry must not linger alongside it.
+        let online_wired = super::ScyroxPresence {
+            availability: super::ScyroxAvailability::Online,
+            device_id: Some("scyrox-v6s-wired".into()),
+            revision: 4,
+            error: None,
+        };
+        let wired_ok: super::ScyroxReadResult = Ok(Some(wired));
+        super::apply_scyrox_presence_to_runtime(&mut runtime, &wired_ok, &online_wired);
+        assert_eq!(runtime.devices.len(), 1);
+        assert_eq!(runtime.devices[0].device_id, "scyrox-v6s-wired");
+        assert_eq!(runtime.devices[0].active_profile, 3);
+        assert!(runtime.devices[0].connected);
+
+        // A stale local auto-switch view from the receiver cannot override the
+        // newly connected wired channel.
+        let chosen = super::v6s_runtime_view_for_presence(
+            &online_wired,
+            &DeviceRuntimeView {
+                device_id: "scyrox-v6s-receiver".into(),
+                connected: true,
+                state: "switched".into(),
+                ..DeviceRuntimeView::default()
+            },
+            runtime.devices.first(),
+        )
+        .unwrap();
+        assert_eq!(chosen.device_id, "scyrox-v6s-wired");
+    }
+
+    #[test]
+    fn live_state_drops_absent_v6s_and_falls_back_to_a_connected_huan_device() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = HubService::open(temp.path(), false).unwrap();
+        service
+            .store
+            .select_external_device("scyrox-v6s-receiver")
+            .unwrap();
+        let receiver = sample_v6s_overview(crate::scyrox::V6sConnectionRole::Receiver, 1, 4);
+        service.remember_scyrox_overview(Some(&receiver));
+        service.runtime.lock().unwrap().devices.push(DeviceRuntimeView {
+            device_id: "scyrox-v6s-receiver".into(),
+            display_name: "赛洛斯 V6S".into(),
+            model_key: crate::scyrox::V6S_MODEL_KEY.into(),
+            connected: true,
+            active_profile: 2,
+            state: "switched".into(),
+            ..DeviceRuntimeView::default()
+        });
+        let online = service.live_state();
+        assert!(online.devices.iter().any(|device| device.id == "scyrox-v6s-receiver" && device.connected));
+        assert_eq!(online.selected_device_id.as_deref(), Some("scyrox-v6s-receiver"));
+
+        let read_gen = service.begin_scyrox_read();
+        assert!(service.commit_scyrox_read(read_gen, None));
+        let absent = service.live_state();
+        assert!(!absent.devices.iter().any(|device| device.id.starts_with("scyrox-v6s-")));
+        assert!(!absent.runtime.devices.iter().any(|view| view.device_id.starts_with("scyrox-v6s-")));
+        assert!(absent.selected_device_id.as_deref().is_some_and(|id| !id.starts_with("scyrox-v6s-")));
+        assert!(absent.devices.iter().any(|device| device.id == absent.selected_device_id.as_deref().unwrap()));
+        service.shutdown();
+    }
+
+    #[test]
+    fn auto_switch_loop_does_not_resurrect_offline_v6s_and_accepts_a_new_role() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = HubService::open(temp.path(), false).unwrap();
+        // No scene targets are needed here. Keeping the foreground precheck
+        // empty ensures this test never touches physical HID while still
+        // exercising the real 100 ms runtime-publishing worker.
+        for scene in service.store.scenes() {
+            service.store.delete_scene(&scene.id).unwrap();
+        }
+        let mut settings = service.store.settings();
+        settings.auto_switch_enabled = true;
+        service.store.update_settings(settings).unwrap();
+        service
+            .store
+            .select_external_device("scyrox-v6s-receiver")
+            .unwrap();
+
+        let receiver = sample_v6s_overview(crate::scyrox::V6sConnectionRole::Receiver, 1, 4);
+        service.remember_scyrox_overview(Some(&receiver));
+        service.runtime.lock().unwrap().devices.push(DeviceRuntimeView {
+            device_id: "scyrox-v6s-receiver".into(),
+            display_name: "赛洛斯 V6S".into(),
+            model_key: crate::scyrox::V6S_MODEL_KEY.into(),
+            connected: true,
+            active_profile: 2,
+            state: "switched".into(),
+            ..DeviceRuntimeView::default()
+        });
+        let weak = Arc::downgrade(&service);
+        let worker = std::thread::spawn(move || super::auto_switch_loop(weak));
+
+        let deadline = Instant::now() + Duration::from_millis(700);
+        loop {
+            if service
+                .runtime
+                .lock()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|view| view.device_id == "scyrox-v6s-receiver" && view.connected)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "worker did not publish receiver");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Confirm removal with the same read result the monitor receives.
+        let read_gen = service.begin_scyrox_read();
+        assert!(service.commit_scyrox_read(read_gen, None));
+        // The UI projection is presence-gated immediately. The internal
+        // worker runtime is allowed at most one 100 ms publish to converge,
+        // then every later publish must keep V6S absent.
+        let converge_deadline = Instant::now() + Duration::from_millis(350);
+        loop {
+            let live_now = service.live_state();
+            assert!(!live_now.devices.iter().any(|device| device.id.starts_with("scyrox-v6s-")));
+            assert!(!live_now.runtime.devices.iter().any(|view| view.device_id.starts_with("scyrox-v6s-")));
+            let remaining = service.runtime.lock().unwrap().devices.iter().any(|view| view.device_id.starts_with("scyrox-v6s-"));
+            if !remaining {
+                break;
+            }
+            assert!(Instant::now() < converge_deadline, "worker did not converge offline removal");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let absent_since = Instant::now();
+        while absent_since.elapsed() < Duration::from_millis(650) {
+            assert!(
+                !service
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .devices
+                    .iter()
+                    .any(|view| view.device_id.starts_with("scyrox-v6s-")),
+                "offline V6S was resurrected by the auto-switch worker"
+            );
+            let live_now = service.live_state();
+            assert!(!live_now.devices.iter().any(|device| device.id.starts_with("scyrox-v6s-")));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let live = service.live_state();
+        assert!(!live.devices.iter().any(|device| device.id.starts_with("scyrox-v6s-")));
+        assert_eq!(live.selected_device_id.as_deref(), Some("huan-8k"));
+
+        // Simulate a newly attached wired mouse (new role/identity) and the
+        // monitor publishing that authoritative presence.
+        let wired = sample_v6s_overview(crate::scyrox::V6sConnectionRole::WiredMouse, 2, 6);
+        service.remember_scyrox_overview(Some(&wired));
+        let presence = service.scyrox_presence();
+        let ok: super::ScyroxReadResult = Ok(Some(wired));
+        super::apply_scyrox_presence_to_runtime(
+            &mut service.runtime.lock().unwrap(),
+            &ok,
+            &presence,
+        );
+        let reconnect_since = Instant::now();
+        while reconnect_since.elapsed() < Duration::from_millis(350) {
+            let runtime = service.runtime.lock().unwrap().clone();
+            let v6s: Vec<_> = runtime
+                .devices
+                .iter()
+                .filter(|view| view.device_id.starts_with("scyrox-v6s-"))
+                .collect();
+            assert_eq!(v6s.len(), 1, "old receiver and new wired mouse must not coexist");
+            assert_eq!(v6s[0].device_id, "scyrox-v6s-wired");
+            assert!(v6s[0].connected);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let live = service.live_state();
+        assert!(live.devices.iter().any(|device| device.id == "scyrox-v6s-wired" && device.connected));
+        assert!(!live.devices.iter().any(|device| device.id == "scyrox-v6s-receiver"));
+
+        service.shutdown();
+        worker.join().unwrap();
     }
 
     fn sample_v6s_overview(
