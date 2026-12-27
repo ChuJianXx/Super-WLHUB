@@ -121,6 +121,7 @@ const mouseTargetIcons = await page.locator(".button-target-card").evaluateAll((
 check("第二层五个鼠标按键图标分别突出左/右/中/前侧/后侧，不再共用箭头", mouseTargetIcons.length === 5 && mouseTargetIcons.every((item) => item.shape === "svg" && item.state === "map") && mouseTargetIcons.map((item) => `${item.label}:${item.button}`).join(",") === "左键:left,右键:right,中键:middle,前进键:forward,后退键:backward", JSON.stringify(mouseTargetIcons));
 check("第二层保留滚动/扩展鼠标功能、键盘、多媒体、DPI、板载配置、宏和禁用七类入口", rootState.categories.length === 7 && ["键盘按键", "多媒体与快捷功能", "DPI 功能", "板载配置切换", "宏绑定", "禁用按键"].every((label) => rootState.categories.includes(label)), rootState.categories.join(","));
 check("第二层弹窗在应用默认窗口内完整显示", rootState.size.top >= 0 && rootState.size.bottom <= 932, JSON.stringify(rootState.size));
+check("更改按键映射弹窗移除重复描述小字，仅保留标题与当前映射信息", (await mappingDialog.locator(".button-picker-heading small, .button-target-row small").count()) === 0);
 check("打开第二层前后不展开行内控件，五条当前映射尺寸与双卡高度保持", pending.rows.length === 5 && Math.max(...pending.rows) - Math.min(...pending.rows) < 0.05 && equalCards(pending) && same(pending.button.height, initial.button.height), JSON.stringify(pending));
 await shot("choice-root");
 
@@ -142,19 +143,22 @@ await chooseRootRow("键盘按键");
 await keyDialog.waitFor({ state: "visible" });
 await page.waitForTimeout(180);
 const modalState = await page.evaluate(() => ({
-  title: document.querySelector(".modal-card")?.getAttribute("aria-label"),
+  title: [...document.querySelectorAll(".modal-card")].at(-1)?.getAttribute("aria-label"),
   active: document.activeElement?.getAttribute("aria-label"),
   capture: document.querySelector('[aria-label="键码编辑输入"]')?.value,
   modifiers: [...document.querySelectorAll(".key-modifier-option input")].map((input) => ({ label: input.getAttribute("aria-label"), checked: input.checked })),
   key: document.querySelector('[aria-label="按键 4 键盘键码"]')?.value,
   inlineModifiers: document.querySelectorAll(".button-map-card .button-modifiers").length,
+  hintCount: document.querySelectorAll(".key-capture-field small").length,
 }));
-check("第二层选择键盘按键后打开官方风格键码编辑并自动聚焦输入", modalState.title === "键码编辑" && modalState.active === "键码编辑输入" && modalState.capture === "A" && modalState.modifiers.length === 4 && modalState.key === "4" && modalState.inlineModifiers === 0, JSON.stringify(modalState));
+check("第二层选择键盘按键后打开官方风格键码编辑并自动聚焦输入", modalState.title === "键码编辑" && modalState.active === "键码编辑输入" && modalState.capture === "A" && modalState.modifiers.length === 4 && modalState.key === "4" && modalState.inlineModifiers === 0 && modalState.hintCount === 0, JSON.stringify(modalState));
 const keyPending = await metrics();
 check("键码弹窗待确认期间第一层映射和双卡高度保持不变", equalCards(keyPending) && same(keyPending.button.height, initial.button.height) && (await kind(4)) === "mouseButton", JSON.stringify(keyPending));
-await keyDialog.locator(".modal-foot .btn", { hasText: "取消" }).click();
+await keyDialog.locator(".modal-foot .btn", { hasText: "返回" }).click();
 await keyDialog.waitFor({ state: "detached" });
-check("取消键码编辑保留原前进键映射", (await kind(4)) === "mouseButton" && (await summary(4)) === "前进键");
+check("键码编辑返回后回到一级更改按键映射页面，不改动原前进键映射", (await mappingDialog.count()) === 1 && (await kind(4)) === "mouseButton" && (await summary(4)) === "前进键");
+await mappingDialog.locator(".modal-foot .btn", { hasText: "取消" }).click();
+await mappingDialog.waitFor({ state: "detached" });
 
 await openCurrent(4);
 await chooseRootRow("键盘按键");
@@ -173,6 +177,9 @@ await page.locator('[aria-label="按键 4 修饰键 Shift"]').uncheck();
 await shot("key-editor-open");
 await keyDialog.locator(".modal-foot .btn", { hasText: "确认" }).click();
 await keyDialog.waitFor({ state: "detached" });
+check("键码确认后返回一级更改按键映射页面且当前映射已更新", (await mappingDialog.count()) === 1 && (await mappingDialog.locator(".button-picker-current").innerText()).includes("Ctrl + C"));
+await mappingDialog.locator(".modal-foot .btn", { hasText: "取消" }).click();
+await mappingDialog.waitFor({ state: "detached" });
 await page.waitForTimeout(220);
 check("确认后第一层前进侧键只显示紧凑摘要 Ctrl + C", (await kind(4)) === "keyboard" && (await summary(4)) === "Ctrl + C" && (await mappingDialog.count()) === 0, await summary(4));
 const confirmed = await metrics();
@@ -185,9 +192,11 @@ await keyDialog.waitFor({ state: "visible" });
 check("再次打开键码编辑回填当前 Ctrl+C，不丢失已保存组合", (await page.locator('[aria-label="键码编辑输入"]').inputValue()) === "C" && (await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').isChecked()) && (await page.locator('[aria-label="按键 4 键盘键码"]').inputValue()) === "6");
 await page.locator('[aria-label="按键 4 修饰键 Ctrl"]').uncheck();
 await page.locator('[aria-label="按键 4 键盘键码"]').selectOption("14");
-await keyDialog.locator(".modal-foot .btn", { hasText: "取消" }).click();
+await keyDialog.locator(".modal-foot .btn", { hasText: "返回" }).click();
 await keyDialog.waitFor({ state: "detached" });
-check("取消再次编辑不会改动已确认的 Ctrl+C", (await summary(4)) === "Ctrl + C" && (await kind(4)) === "keyboard");
+await mappingDialog.locator(".modal-foot .btn", { hasText: "取消" }).click();
+await mappingDialog.waitFor({ state: "detached" });
+check("返回再次编辑不会改动已确认的 Ctrl+C", (await summary(4)) === "Ctrl + C" && (await kind(4)) === "keyboard");
 
 await openCurrent(5);
 await chooseRootRow("宏绑定");
@@ -265,6 +274,9 @@ check("快捷功能确认后右键第一层显示音量 +", (await kind(2)) === 
 await openCurrent(5);
 await chooseRootRow("滚动、DPI 等鼠标功能");
 check("滚动、DPI 等扩展鼠标功能仍在第二层完整提供", (await mappingDialog.locator(".button-picker-option").count()) === 20);
+await mappingDialog.locator(".modal-foot .btn", { hasText: "返回" }).click();
+check("滚动、DPI 等鼠标功能返回后回到一级更改按键映射页面", (await mappingDialog.count()) === 1 && (await mappingDialog.locator(".button-target-row", { hasText: "键盘按键" }).count()) === 1);
+await chooseRootRow("滚动、DPI 等鼠标功能");
 await option("滚轮下滚").click();
 await mappingDialog.waitFor({ state: "detached" });
 check("扩展鼠标功能单击即可更改并回到第一层", (await kind(5)) === "mouseButton" && (await summary(5)) === "滚轮下滚", await summary(5));

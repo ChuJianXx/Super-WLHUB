@@ -252,8 +252,15 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
   }, [disabled]);
   useEffect(() => {
     if (!keyEditor) return;
-    const frame = window.requestAnimationFrame(() => keyCaptureRef.current?.focus());
-    return () => window.cancelAnimationFrame(frame);
+    let frame = 0;
+    let timer = 0;
+    frame = window.requestAnimationFrame(() => {
+      timer = window.setTimeout(() => keyCaptureRef.current?.focus(), 0);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, [keyEditor !== null]);
   const renderCurrentButton = (code: number) => {
     const mapping = buttons.find((entry) => entry.buttonCode === code);
@@ -327,13 +334,17 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
         title="更改按键映射"
         size="md"
         onClose={closePicker}
+        closeDisabled={keyEditor !== null}
+        exitAnimation
         footer={picker ? (
-          picker.view === "root" || picker.view === "mouseMore" ? (
-            <Button variant="secondary" onClick={closePicker}>{picker.view === "mouseMore" ? "返回" : "取消"}</Button>
+          picker.view === "root" ? (
+            <Button variant="secondary" onClick={closePicker}>取消</Button>
           ) : (
             <>
               <Button variant="secondary" icon={<ChevronLeft size={15} />} onClick={() => setPicker({ code: picker.code, view: "root" })}>返回</Button>
-              <Button variant="primary" icon={<Check size={15} />} onClick={confirmDraft} disabled={!macroCountValid}>确认</Button>
+              {picker.view !== "mouseMore" && (
+                <Button variant="primary" icon={<Check size={15} />} onClick={confirmDraft} disabled={!macroCountValid}>确认</Button>
+              )}
             </>
           )
         ) : undefined}
@@ -354,7 +365,6 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                 <div className="button-picker-section">
                   <div className="button-picker-heading">
                     <b>鼠标按键</b>
-                    <small>点击直接更改</small>
                   </div>
                   <div className="button-target-grid button-target-grid-mouse">
                     {BASIC_MOUSE_CODES.map(([value, label]) => {
@@ -378,7 +388,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                   </div>
                   <button type="button" className="button-target-row" onClick={() => setPicker({ ...picker, view: "mouseMore" })}>
                     <span className="button-target-icon"><SlidersHorizontal size={17} /></span>
-                    <span><b>滚动、DPI 等鼠标功能</b><small>滚轮、DPI、回报率、LOD 与扩展按键</small></span>
+                    <span><b>滚动、DPI 等鼠标功能</b></span>
                     <ChevronRight size={15} />
                   </button>
                 </div>
@@ -392,12 +402,11 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                       onClick={() => {
                         const code = picker.code;
                         const existing = pickerMapping.action.kind === "keyboard" ? pickerMapping.action : undefined;
-                        setPicker(null);
                         openKeyEditor(code, existing);
                       }}
                     >
                       <span className="button-target-icon"><Keyboard size={17} /></span>
-                      <span><b>键盘按键</b><small>打开键码编辑，直接按下组合键</small></span>
+                      <span><b>键盘按键</b></span>
                       <ChevronRight size={15} />
                     </button>
                     <button
@@ -406,7 +415,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                       onClick={() => openDraftView("consumer", defaultAction("consumer", picker.code), "consumer")}
                     >
                       <span className="button-target-icon"><SlidersHorizontal size={17} /></span>
-                      <span><b>多媒体与快捷功能</b><small>音量、播放控制、浏览器与系统快捷操作</small></span>
+                      <span><b>多媒体与快捷功能</b></span>
                       <ChevronRight size={15} />
                     </button>
                     <button
@@ -415,7 +424,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                       onClick={() => openDraftView("dpi", defaultAction("dpi", picker.code), "dpi")}
                     >
                       <span className="button-target-icon"><SlidersHorizontal size={17} /></span>
-                      <span><b>DPI 功能</b><small>增减 DPI、切换阶段或锁定到指定阶段</small></span>
+                      <span><b>DPI 功能</b></span>
                       <ChevronRight size={15} />
                     </button>
                     <button
@@ -424,7 +433,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                       onClick={() => openDraftView("profile", defaultAction("profile", picker.code), "profile")}
                     >
                       <span className="button-target-icon"><SlidersHorizontal size={17} /></span>
-                      <span><b>板载配置切换</b><small>切换上一档、下一档或循环切换</small></span>
+                      <span><b>板载配置切换</b></span>
                       <ChevronRight size={15} />
                     </button>
                     <button
@@ -433,7 +442,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                       onClick={() => openDraftView("macro", defaultAction("macro", picker.code), "macro")}
                     >
                       <span className="button-target-icon"><SlidersHorizontal size={17} /></span>
-                      <span><b>宏绑定</b><small>固定次数、按住重复或再次按下停止</small></span>
+                      <span><b>宏绑定</b></span>
                       <ChevronRight size={15} />
                     </button>
                     <button
@@ -442,7 +451,7 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                       onClick={() => chooseDirect({ kind: "disabled" })}
                     >
                       <span className="button-target-icon"><Ban size={17} /></span>
-                      <span><b>禁用按键</b><small>按下该物理按键时不执行任何动作</small></span>
+                      <span><b>禁用按键</b></span>
                       {pickerMapping.action.kind === "disabled" ? <Check size={15} /> : <ChevronRight size={15} />}
                     </button>
                   </div>
@@ -457,7 +466,6 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
               <div className="button-picker-section">
                 <div className="button-picker-heading">
                   <b>滚动、DPI 等鼠标功能</b>
-                  <small>点击直接更改</small>
                 </div>
                 <div className="button-picker-options">
                   {EXTRA_MOUSE_CODES.map(([value, label]) => {
@@ -483,7 +491,6 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
               <div className="button-picker-section">
                 <div className="button-picker-heading">
                   <b>多媒体与快捷功能</b>
-                  <small>选择后按确认写入</small>
                 </div>
                 <div className="button-picker-options button-picker-options-two">
                   {CONSUMER_OPTIONS.map(([usage, label]) => (
@@ -506,7 +513,6 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
               <div className="button-picker-section">
                 <div className="button-picker-heading">
                   <b>DPI 功能</b>
-                  <small>选择功能与参数</small>
                 </div>
                 <div className="button-picker-options button-picker-options-two">
                   {DPI_FUNCTIONS.map(([fn, label]) => (
@@ -548,7 +554,6 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
               <div className="button-picker-section">
                 <div className="button-picker-heading">
                   <b>板载配置切换</b>
-                  <small>选择切换方向</small>
                 </div>
                 <div className="button-picker-options button-picker-options-two">
                   {PROFILE_DIRECTIONS.map(([direction, label]) => (
@@ -571,7 +576,6 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
               <div className="button-picker-section button-macro-picker">
                 <div className="button-picker-heading">
                   <b>宏指令</b>
-                  <small>执行方式、宏槽位与次数</small>
                 </div>
                 <label className="button-picker-field">
                   <span>执行方式</span>
@@ -641,9 +645,10 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
         title="键码编辑"
         size="sm"
         onClose={closeKeyEditor}
+        exitAnimation
         footer={(
           <>
-            <Button variant="secondary" onClick={closeKeyEditor}>取消</Button>
+            <Button variant="secondary" icon={<ChevronLeft size={15} />} onClick={closeKeyEditor}>返回</Button>
             <Button variant="primary" onClick={confirmKeyEditor}>确认</Button>
           </>
         )}
@@ -674,7 +679,6 @@ export function ButtonMapper({ buttons, onChange, disabled = false }: { buttons:
                   setKeyEditor((current) => current ? { ...current, draft: { ...current.draft, key: usage, modifiers: current.draft.modifiers | heldModifiers } } : current);
                 }}
               />
-              <small>点击输入框后直接按下键盘按键，修饰键会自动勾选；也可以手动选择。</small>
             </label>
             <div className="key-modifier-list" role="group" aria-label="键码编辑修饰键">
               {MODIFIERS.map(([bit, label]) => (

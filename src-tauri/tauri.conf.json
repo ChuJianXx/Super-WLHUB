@@ -41,7 +41,7 @@
     ],
     "publisher": "HUAN HUB Local",
     "shortDescription": "万灵幻 HUAN 8K 本地配置中心与自动切换工具",
-    "longDescription": "本地 Rust HID 配置中心，支持 HUAN 8K 无线接收器图片、官方目录型号与 BEAST X V2 的板载配置、按应用自动切换、备份、宏与只读兼容性诊断。",
+    "longDescription": "本地 Rust HID 配置中心，支持 HUAN 8K 无线接收器图片只读预览、官方目录型号与 BEAST X V2 的板载配置、按应用自动切换、备份、宏与只读兼容性诊断。",
     "windows": {
       "webviewInstallMode": {
         "type": "skip"

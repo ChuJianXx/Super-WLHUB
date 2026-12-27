@@ -244,6 +244,7 @@ export function Modal({
   footer,
   size = "md",
   closeDisabled = false,
+  exitAnimation = false,
 }: {
   open: boolean;
   title: string;
@@ -253,9 +254,31 @@ export function Modal({
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
   closeDisabled?: boolean;
+  exitAnimation?: boolean;
 }) {
+  const [visible, setVisible] = useState(open);
+  const [closing, setClosing] = useState(false);
+  const shown = open || visible;
   useEffect(() => {
-    if (!open) return;
+    if (open) {
+      setVisible(true);
+      setClosing(false);
+      return;
+    }
+    if (!exitAnimation) {
+      setVisible(false);
+      setClosing(false);
+      return;
+    }
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setVisible(false);
+      setClosing(false);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [open, exitAnimation]);
+  useEffect(() => {
+    if (!visible || closing) return;
     const handler = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !closeDisabled) onClose();
     };
@@ -266,22 +289,22 @@ export function Modal({
       window.removeEventListener("keydown", handler);
       document.body.style.overflow = previous;
     };
-  }, [open, onClose, closeDisabled]);
-  if (!open) return null;
+  }, [visible, closing, onClose, closeDisabled]);
+  if (!shown) return null;
   return createPortal(
     <div
-      className="modal-overlay"
+      className={`modal-overlay ${closing ? "is-closing" : ""}`}
       onMouseDown={(event) => {
-        if (!closeDisabled && event.button === 0 && event.target === event.currentTarget) onClose();
+        if (!closeDisabled && !closing && event.button === 0 && event.target === event.currentTarget) onClose();
       }}
     >
-      <div className={`modal-card modal-${size}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`modal-card modal-${size} ${closing ? "is-closing" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-head">
           <div>
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <IconButton title="关闭" onClick={onClose} disabled={closeDisabled}>
+          <IconButton title="关闭" onClick={onClose} disabled={closeDisabled || closing}>
             <X size={18} />
           </IconButton>
         </header>

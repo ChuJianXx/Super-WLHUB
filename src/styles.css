@@ -6274,6 +6274,31 @@ body:has(.modal-overlay) .toast-stack {
   }
 }
 
+.modal-overlay.is-closing {
+  animation: fadeOut 0.16s ease forwards;
+}
+
+.modal-card.is-closing {
+  animation: modalOut 0.16s ease forwards;
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes modalOut {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(8px) scale(0.985); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay.is-closing,
+  .modal-card.is-closing {
+    animation-duration: 0.01ms;
+  }
+}
+
 @keyframes toastIn {
   from {
     opacity: 0;

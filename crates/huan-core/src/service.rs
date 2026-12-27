@@ -783,6 +783,7 @@ pub struct HubService {
 impl HubService {
     pub fn open(data_dir: impl Into<PathBuf>, start_background: bool) -> Result<Arc<Self>, String> {
         let store = Arc::new(Store::open(data_dir).map_err(|err| err.to_string())?);
+        #[allow(unused_mut)]
         let mut settings = store.settings();
         #[cfg(all(not(debug_assertions), not(test)))]
         if settings.demo_mode {
