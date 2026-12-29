@@ -21,7 +21,9 @@ pub const V6S_MODEL_KEY: &str = "scyrox-v6s";
 pub fn v6s_model_capabilities() -> crate::catalog::ModelCapabilities {
     crate::catalog::ModelCapabilities {
         profile_count: 4,
-        dpi_max: 50000,
+        dpi_min: V6S_DPI_MIN,
+        dpi_max: V6S_DPI_MAX,
+        dpi_step: V6S_DPI_STEP,
         dpi_stages: 5,
         lod_values: vec![0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7],
         polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -104,6 +106,11 @@ pub const V6S_CONFIG_USAGE: u16 = 0x0002;
 pub const V6S_REPORT_ID: u8 = 8;
 pub const V6S_REPORT_LEN: usize = 64;
 pub const V6S_DPI_SLOTS: usize = 5;
+/// PAWNext1/PAW3955-class sensor DPI table rules confirmed against S-Center
+/// 2.5 `protocol.js` (`dpiPacket`, 100..=50000) and hardware readback.
+pub const V6S_DPI_MIN: u16 = 100;
+pub const V6S_DPI_MAX: u16 = 50_000;
+pub const V6S_DPI_STEP: u16 = 1;
 
 pub type Report = [u8; V6S_REPORT_LEN];
 
@@ -1442,7 +1449,14 @@ pub fn apply_v6s_macro_binding(pid: u16, key: u8, slot: u8, mode: u8, count: u8)
 /// Edit one enabled DPI stage through the type10 full-table command. Disabled
 /// entries are preserved from the live snapshot and never presented as active.
 pub fn apply_v6s_dpi_stage(pid: u16, index: usize, value: u16) -> Result<V6sWriteOutcome, V6sError> {
-    if !matches!(pid,V6S_WIRED_PID|V6S_RECEIVER_PID) || !(100..=50000).contains(&value) { return Err(V6sError::InvalidValue("DPI must be 100..=50000".into())); }
+    if !matches!(pid,V6S_WIRED_PID|V6S_RECEIVER_PID)
+        || !(V6S_DPI_MIN..=V6S_DPI_MAX).contains(&value)
+        || (value - V6S_DPI_MIN) % V6S_DPI_STEP != 0
+    {
+        return Err(V6sError::InvalidValue(format!(
+            "DPI must be {V6S_DPI_MIN}..={V6S_DPI_MAX} in {V6S_DPI_STEP} steps"
+        )));
+    }
     let _guard=lock_v6s_hid(); let link=V6sLink::open(Some(pid))?; let baseline=link.read_overview()?;
     if index >= V6S_DPI_SLOTS { return Err(V6sError::InvalidValue("V6S DPI stage must be 1..=5".into())); }
     if baseline.snapshot.dpi[index]==value { return Ok(V6sWriteOutcome{success:true,changed:false,target_verified:true,restored_on_failure:None,message:"DPI stage already matches; no write sent".into(),overview:Some(baseline)}); }
@@ -1735,6 +1749,45 @@ mod tests {
     fn fixture(hex: &str) -> Report {
         let bytes: Vec<u8> = hex.split_whitespace().map(|part| u8::from_str_radix(part, 16).unwrap()).collect();
         validate_report(&bytes).unwrap()
+    }
+
+    #[test]
+    fn v6s_capabilities_advertise_pawnext1_dpi_range_and_one_step() {
+        let caps = v6s_model_capabilities();
+        assert_eq!(caps.dpi_min, 100);
+        assert_eq!(caps.dpi_max, 50_000);
+        assert_eq!(caps.dpi_step, 1);
+        assert_eq!(caps.dpi_stages, 5);
+        // HUAN/WLMouse models keep their 50-step behaviour.
+        let huan = crate::catalog::find_by_key("huan").unwrap();
+        assert_eq!((huan.capabilities.dpi_min, huan.capabilities.dpi_step), (50, 50));
+    }
+
+    #[test]
+    fn dpi_write_frame_matches_official_scenter_2_5_dpi_packet() {
+        // Byte-for-byte output of S-Center 2.5 protocol.js `dpiPacket()` for
+        // level=1, count=2, dpi=[500,1100,100,3200,6400] on the live V6S.
+        let payload = [1u8, 2, 0xF4, 0x01, 0x4C, 0x04, 0x64, 0x00, 0x80, 0x0C, 0x19, 0x00];
+        let request = encode_report(10, 0, &payload).unwrap();
+        assert_eq!(&request[..16], &[
+            0x08, 0x0A, 0x00, 0x0C, 0x01, 0x02, 0xF4, 0x01,
+            0x4C, 0x04, 0x64, 0x00, 0x80, 0x0C, 0x19, 0x00,
+        ]);
+        assert_eq!(request[63], 0x6F);
+    }
+
+    #[test]
+    fn dpi_stage_validation_enforces_100_to_50000_with_step_one() {
+        for invalid in [0u16, 99, 50_001, u16::MAX] {
+            let error = apply_v6s_dpi_stage(V6S_RECEIVER_PID, 0, invalid).unwrap_err();
+            assert!(matches!(error, V6sError::InvalidValue(_)), "unexpected error for {invalid}: {error}");
+        }
+        // Values across the whole range (including non-50 multiples) pass the
+        // pure range/step gate before any hardware access is attempted.
+        for valid in [100u16, 101, 49999, 50_000] {
+            assert!((V6S_DPI_MIN..=V6S_DPI_MAX).contains(&valid));
+            assert_eq!((valid - V6S_DPI_MIN) % V6S_DPI_STEP, 0);
+        }
     }
 
     #[test]

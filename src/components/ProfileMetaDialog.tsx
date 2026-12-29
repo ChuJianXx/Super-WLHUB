@@ -11,12 +11,17 @@ export function ProfileMetaDialog({
   initialSlot,
   onClose,
   onSaved,
+  onSave,
+  footnote,
 }: {
   open: boolean;
   metas: ProfileMeta[];
   initialSlot: number;
   onClose: () => void;
   onSaved: (metas: ProfileMeta[]) => void;
+  /** Optional local persistence adapter (used by providers without backend meta commands). */
+  onSave?: (metas: ProfileMeta[]) => Promise<ProfileMeta[] | void> | ProfileMeta[] | void;
+  footnote?: string;
 }) {
   const { notify } = useToast();
   const [draft, setDraft] = useState<ProfileMeta[]>([]);
@@ -50,7 +55,13 @@ export function ProfileMetaDialog({
         color: normalizeHex(item.color),
         note: item.note.trim(),
       }));
-      const saved = await api.updateProfileMeta(next);
+      let saved: ProfileMeta[];
+      if (onSave) {
+        const result = await onSave(next);
+        saved = Array.isArray(result) ? result : next;
+      } else {
+        saved = await api.updateProfileMeta(next);
+      }
       notify("配置名称与外观已更新");
       onSaved(saved);
       onClose();
@@ -81,7 +92,10 @@ export function ProfileMetaDialog({
       }
     >
       <div className="meta-dialog">
-        <div className="meta-tabs">
+        <div
+          className="meta-tabs"
+          style={draft.length > 3 ? { gridTemplateColumns: `repeat(${draft.length}, minmax(0, 1fr))` } : undefined}
+        >
           {draft.map((meta) => (
             <button
               key={meta.slot}
@@ -201,7 +215,7 @@ export function ProfileMetaDialog({
 
         <div className="meta-dialog-footnote">
           <RotateCcw size={14} />
-          <span>同一套配色会同步应用到首页配置胶囊、自动切换目标以及配置中心。</span>
+          <span>{footnote ?? "同一套配色会同步应用到首页配置胶囊、自动切换目标以及配置中心。"}</span>
         </div>
       </div>
     </Modal>

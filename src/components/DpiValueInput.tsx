@@ -6,13 +6,21 @@ export function DpiValueInput({
   value,
   disabled,
   label,
+  minDpi = 50,
   maxDpi = 30000,
+  dpiStep = 50,
+  clampBelowMin = true,
   onCommit,
 }: {
   value: number;
   disabled: boolean;
   label: string;
+  minDpi?: number;
   maxDpi?: number;
+  dpiStep?: number;
+  /** WLMouse models accept 1..maxDpi and round up to the model floor; models
+   *  with an explicit floor (Scyrox V6S 100..50000, step 1) reject below-min. */
+  clampBelowMin?: boolean;
   onCommit: (value: number) => void;
 }) {
   const { notify } = useToast();
@@ -20,6 +28,7 @@ export function DpiValueInput({
   const [invalid, setInvalid] = useState(false);
   const editing = useRef(false);
   const hint = "输入完成后按回车或离开输入框保存，Esc 取消";
+  const lowerBound = clampBelowMin ? 1 : minDpi;
 
   useEffect(() => {
     if (!editing.current) {
@@ -41,13 +50,13 @@ export function DpiValueInput({
     }
     const trimmed = text.trim();
     const entered = Number(trimmed);
-    if (!/^\d+$/.test(trimmed) || !Number.isInteger(entered) || entered < 1 || entered > maxDpi) {
+    if (!/^\d+$/.test(trimmed) || !Number.isInteger(entered) || entered < lowerBound || entered > maxDpi) {
       setInvalid(true);
-      if (!invalid) notify(`${label} 请输入 1–${maxDpi} 之间的整数`, "error");
+      if (!invalid) notify(`${label} 请输入 ${lowerBound}–${maxDpi} 之间的整数`, "error");
       return;
     }
-    const steppedMax = Math.max(50, Math.floor(maxDpi / 50) * 50);
-    const next = Math.min(steppedMax, Math.max(50, Math.round(entered / 50) * 50));
+    const steppedMax = minDpi + Math.floor((maxDpi - minDpi) / dpiStep) * dpiStep;
+    const next = Math.min(steppedMax, Math.max(minDpi, minDpi + Math.round((entered - minDpi) / dpiStep) * dpiStep));
     editing.current = false;
     setText(String(next));
     setInvalid(false);
@@ -58,14 +67,14 @@ export function DpiValueInput({
     <input
       type="number"
       inputMode="numeric"
-      min={1}
+      min={minDpi}
       max={maxDpi}
-      step={1}
+      step={dpiStep}
       disabled={disabled}
       value={text}
       aria-label={label}
       aria-invalid={invalid || undefined}
-      title={invalid ? `请输入 1–${maxDpi} 之间的整数` : `${hint}，提交时按设备的 50 步进取值`}
+      title={invalid ? `请输入 ${lowerBound}–${maxDpi} 之间的整数` : `${hint}，提交时按设备的 ${dpiStep} DPI 步进取值`}
       onFocus={() => { editing.current = true; }}
       onChange={(event) => {
         editing.current = true;

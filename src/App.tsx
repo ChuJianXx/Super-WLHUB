@@ -158,6 +158,16 @@ function HubApp() {
     applyTheme(next.settings.theme);
   }, []);
 
+  const toggleAutoSwitch = useCallback(
+    async (enabled: boolean) => {
+      const current = liveRef.current;
+      if (!current) return;
+      const next = await api.updateSettings({ ...current.settings, autoSwitchEnabled: enabled });
+      applyLive(next);
+    },
+    [applyLive],
+  );
+
   const selectDevice = useCallback(
     async (id: string) => {
       if (id === liveRef.current?.selectedDeviceId) return;
@@ -450,6 +460,8 @@ function HubApp() {
               mode={v6sMode}
               deviceId={selectedProviderIsScyrox ? live.selectedDeviceId : null}
               liveActiveProfile={selectedProviderIsScyrox ? (selectedInfo?.activeProfile ?? null) : null}
+              autoSwitchEnabled={live.settings.autoSwitchEnabled}
+              onToggleAutoSwitch={toggleAutoSwitch}
               onNavigate={(next) => void navigate(next)}
               onLive={(next) => applyLive(next as LiveState)}
             />

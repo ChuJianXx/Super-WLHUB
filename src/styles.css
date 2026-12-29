@@ -713,6 +713,11 @@ img {
   color: var(--text);
 }
 
+.segment:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .segment.is-active {
   color: var(--text);
   background: var(--surface);
@@ -3405,6 +3410,10 @@ input[type="range"]:disabled {
   background: color-mix(in srgb, var(--mint) 5.5%, var(--surface-soft));
 }
 
+.toggle-tile.is-disabled {
+  opacity: 0.58;
+}
+
 .toggle-tile-copy {
   min-width: 0;
 }
@@ -5302,7 +5311,7 @@ body:has(.modal-overlay) .toast-stack {
   align-items: center;
   gap: 12px;
   margin-bottom: 14px;
-  padding: 7px 10px 7px 14px;
+  padding: 3px 10px 3px 14px;
   border-radius: 20px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -5317,13 +5326,21 @@ body:has(.modal-overlay) .toast-stack {
   color: var(--text-3);
 }
 
+/* The pills row is a horizontal scroller. Reserve vertical/horizontal room
+   inside the scroll box so borders, hover states and focus rings are never
+   clipped by the scrollport (a hover translate previously cut the top edge). */
 .device-switcher-pills {
   display: flex;
   align-items: center;
   gap: 7px;
   flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 2px;
+  margin: -4px -2px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
+  scroll-padding: 2px;
 }
 
 .device-switcher-pills::-webkit-scrollbar { display: none; }
@@ -5332,20 +5349,35 @@ body:has(.modal-overlay) .toast-stack {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex: 0 0 auto;
   border: 1px solid transparent;
   background: var(--surface-soft);
   border-radius: 13px;
   padding: 7px 11px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+  outline: none;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.device-switch-pill:hover { background: var(--surface-hover); transform: translateY(-1px); }
+.device-switch-pill:hover {
+  background: var(--surface-hover);
+  border-color: color-mix(in srgb, var(--mint) 26%, var(--line));
+}
+
+.device-switch-pill:focus-visible {
+  border-color: var(--mint-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mint) 28%, transparent);
+}
+
 .device-switch-pill.is-active {
   background: var(--mint-soft);
   border-color: color-mix(in srgb, var(--mint) 55%, transparent);
   color: var(--mint-ink);
+}
+
+.device-switch-pill.is-active:hover {
+  border-color: color-mix(in srgb, var(--mint) 72%, transparent);
 }
 
 .device-dot {

@@ -7,7 +7,7 @@
         capabilities: ModelCapabilities {
             // Official HUB 1.0.46: HUAN M raises DPI ceiling to 50000 and
             // enables precise LOD (0.7–1.7 mm, 0.1 mm steps).
-            profile_count: 3, dpi_max: 50000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 50000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7],
             polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -24,7 +24,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "verified".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -41,7 +41,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -58,7 +58,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -75,7 +75,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -92,7 +92,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -109,7 +109,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 26000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 26000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -126,7 +126,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -143,7 +143,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -160,7 +160,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 26000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 26000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -177,7 +177,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -194,7 +194,7 @@
         vendor_id_wireless_1k: 0x373E, pid_wireless_1k: 0x0065,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 30000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 30000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
@@ -215,7 +215,7 @@
         vendor_id_wireless_1k: 0, pid_wireless_1k: 0,
         protocol_family: "new".into(), support_level: "protocol-ready".into(),
         capabilities: ModelCapabilities {
-            profile_count: 3, dpi_max: 50000, dpi_stages: 6,
+            profile_count: 3, dpi_max: 50000, dpi_stages: 6, dpi_min: 50, dpi_step: 50,
             lod_values: vec![0.7, 1.0, 2.0],
             polling_rates_wired: vec![125, 250, 500, 1000, 2000, 4000, 8000],
             polling_rates_wireless: vec![125, 250, 500, 1000, 2000, 4000, 8000],
