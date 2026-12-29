@@ -136,7 +136,9 @@ export type TargetSpec =
 
 export interface ModelCapabilities {
   profileCount: number;
+  dpiMin: number;
   dpiMax: number;
+  dpiStep: number;
   dpiStages: number;
   lodValues: number[];
   pollingRatesWired: number[];

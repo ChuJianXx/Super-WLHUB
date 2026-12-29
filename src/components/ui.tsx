@@ -203,6 +203,7 @@ export function Segmented<T extends string | number>({
   stretch = false,
   ariaLabel,
   className = "",
+  disabled = false,
 }: {
   options: SegmentOption<T>[];
   value: T;
@@ -211,11 +212,13 @@ export function Segmented<T extends string | number>({
   stretch?: boolean;
   ariaLabel?: string;
   className?: string;
+  disabled?: boolean;
 }) {
   return (
     <div
       role="radiogroup"
       aria-label={ariaLabel}
+      aria-disabled={disabled || undefined}
       className={`segmented segmented-${size} ${stretch ? "segmented-stretch" : ""} ${className}`}
     >
       {options.map((option) => (
@@ -224,6 +227,7 @@ export function Segmented<T extends string | number>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          disabled={disabled}
           className={`segment ${option.value === value ? "is-active" : ""}`}
           onClick={() => onChange(option.value)}
         >
@@ -370,17 +374,19 @@ export function ToggleTile({
   checked,
   onChange,
   icon,
+  disabled = false,
 }: {
   title: string;
   description: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   icon?: ReactNode;
+  disabled?: boolean;
 }) {
   const [helpOpen, setHelpOpen] = useState(false);
   const helpId = useId();
   return (
-    <div className={`toggle-tile ${checked ? "is-on" : ""}`}>
+    <div className={`toggle-tile ${checked ? "is-on" : ""} ${disabled ? "is-disabled" : ""}`}>
       <div className="toggle-tile-copy">
         <div className="toggle-tile-title">
           {icon}
@@ -412,7 +418,7 @@ export function ToggleTile({
         </div>
         <p>{description}</p>
       </div>
-      <Switch checked={checked} onChange={onChange} label={title} />
+      <Switch checked={checked} onChange={onChange} label={title} disabled={disabled} />
     </div>
   );
 }

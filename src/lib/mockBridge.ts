@@ -46,6 +46,123 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+/* ------------------------------------------------------------------ */
+/* Scyrox V6S mock (opt-in via globalThis.__WLHUB_V6S_DEMO__)          */
+/* ------------------------------------------------------------------ */
+
+const V6S_MOCK_ID = "scyrox-v6s-receiver";
+
+type V6sMockMacroEvent = { code: number; state: number; delay: number };
+type V6sMockMacro = { name: string; created: boolean; events: V6sMockMacroEvent[] };
+type V6sMockMapping = { key: number; kind: string; action?: number; modifiers?: number; hidKey?: number; usage?: number; mode?: number; count?: number; slot?: number };
+type V6sMockOverview = {
+  role: "wiredMouse" | "receiver";
+  productId: string;
+  firmwareVersion: { major: number; minor: number } | null;
+  editableFields: string[];
+  mouseCard: { batteryPercent: number | null; charging: boolean | null; bodyColorIndex?: number | null };
+  snapshot: {
+    activeProfileIndex: number; activeDpiLevel: number; dpiStageCount: number; dpi: number[];
+    pollingRateIndex: number; lodIndex: number; performanceMode: number; debounceRaw: number;
+    sleepMs: number; motionSync: boolean; angleRaw: number; dynamicDpi: boolean;
+    samplingMode: boolean; angleSnap: boolean; macros: V6sMockMacro[]; buttonMappings: V6sMockMapping[];
+  };
+};
+
+function createV6sMockOverview(): V6sMockOverview {
+  return {
+    role: "receiver",
+    productId: "395A:000C",
+    firmwareVersion: { major: 21, minor: 21 },
+    editableFields: ["pollingRateIndex", "lodIndex", "performanceMode", "debounceRaw", "sleepMs", "angleDegrees", "motionSync", "samplingMode", "angleSnap", "dynamicDpi"],
+    mouseCard: { batteryPercent: 65, charging: false, bodyColorIndex: 8 },
+    snapshot: {
+      activeProfileIndex: 1,
+      activeDpiLevel: 1,
+      dpiStageCount: 2,
+      dpi: [500, 1100, 100, 3200, 6400],
+      pollingRateIndex: 3,
+      lodIndex: 5,
+      performanceMode: 2,
+      debounceRaw: 20,
+      sleepMs: 600000,
+      motionSync: false,
+      angleRaw: 0,
+      dynamicDpi: false,
+      samplingMode: true,
+      angleSnap: false,
+      macros: [0, 1, 2, 3].map(() => ({ name: "", created: false, events: [] as V6sMockMacroEvent[] })),
+      buttonMappings: [0, 1, 2, 3, 4, 5].map((key) => ({ key, kind: "mouse", action: key })),
+    },
+  };
+}
+
+const v6sMock: { enabled: boolean; overview: V6sMockOverview } = {
+  enabled: Boolean((globalThis as typeof globalThis & { __WLHUB_V6S_DEMO__?: boolean }).__WLHUB_V6S_DEMO__)
+    || (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("v6s") === "1"),
+  overview: createV6sMockOverview(),
+};
+
+function v6sMockInfo(): DeviceInfo {
+  const overview = v6sMock.overview;
+  return {
+    id: V6S_MOCK_ID,
+    modelKey: "scyrox-v6s",
+    modelName: "赛洛斯 V6S",
+    modelNameEn: "Scyrox V6S",
+    displayName: "赛洛斯 V6S",
+    demo: true,
+    supportLevel: "verified",
+    uiFolder: "scyrox-v6s",
+    capabilities: {
+      profileCount: 4,
+      dpiMin: 100,
+      dpiMax: 50000,
+      dpiStep: 1,
+      dpiStages: 5,
+      lodValues: [0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7],
+      pollingRatesWired: [125, 250, 500, 1000, 2000, 4000, 8000],
+      pollingRatesWireless: [125, 250, 500, 1000, 2000, 4000, 8000],
+      lightDeviceId: 0,
+      lightEffects: [],
+      keySequenceWired: [],
+      keySequenceReceiver: [],
+      receiverKeyDeviceId: 0,
+      profileNames: false,
+      dpiStageColors: false,
+      dpiIndicator: false,
+      buttonRemap: false,
+      receiverState: false,
+    },
+    connected: true,
+    sleeping: false,
+    connectionLabel: "2.4GHz 无线接收器",
+    firmware: `${overview.firmwareVersion?.major ?? 21}.${overview.firmwareVersion?.minor ?? 21}`,
+    batteryPercent: overview.mouseCard.batteryPercent,
+    charging: Boolean(overview.mouseCard.charging),
+    activeProfile: overview.snapshot.activeProfileIndex + 1,
+    profileCount: 4,
+    fallback: { kind: "keep" },
+    error: null,
+    activeLocalProfileId: null,
+  };
+}
+
+function v6sMockOutcome(success = true, message = "已写入并由设备独立回读确认（浏览器 Mock）") {
+  return {
+    success,
+    changed: success,
+    targetVerified: success,
+    restoredOnFailure: null,
+    message,
+    overview: success ? clone(v6sMock.overview) : null,
+  };
+}
+
+function scyroxOfflineOutcome() {
+  return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "浏览器离线预览未连接真实赛洛斯 V6S 设备", overview: null };
+}
+
 function atSecondsAgo(seconds: number) {
   return new Date(Date.now() - seconds * 1000).toISOString();
 }
@@ -53,7 +170,9 @@ function atSecondsAgo(seconds: number) {
 function capsFor(modelKey: string): ModelCapabilities {
   const common: ModelCapabilities = {
     profileCount: 3,
+    dpiMin: 50,
     dpiMax: 30000,
+    dpiStep: 50,
     dpiStages: 6,
     lodValues: [0.7, 1, 2],
     pollingRatesWired: [125, 250, 500, 1000, 2000, 4000, 8000],
@@ -403,7 +522,7 @@ function createInitialState(): MockState {
   ];
   return {
     settings: { ...defaultSettings(true), debounceMs: 350 },
-    selectedDeviceId: "demo-huan",
+    selectedDeviceId: v6sMock.enabled ? V6S_MOCK_ID : "demo-huan",
     devices,
     deviceMeta: {
       "demo-huan": defaultProfileMeta(),
@@ -767,14 +886,15 @@ function liveState(): LiveState {
     runtime.message = runtime.devices.find((view) => view.deviceId === sel.id)?.message ?? "";
     runtime.deviceConnected = !disconnected;
   }
+  const selectedIsV6s = v6sMock.enabled && state.selectedDeviceId === V6S_MOCK_ID;
   return {
-    device: disconnected ? null : clone(sel.snapshot),
+    device: disconnected || selectedIsV6s ? null : clone(sel.snapshot),
     runtime,
     activity: clone(state.activity.slice(0, 40)),
     settings: clone(state.settings),
     connected: !disconnected,
     deviceError: null,
-    devices: state.devices.map(infoFor),
+    devices: v6sMock.enabled ? [...state.devices.map(infoFor), v6sMockInfo()] : state.devices.map(infoFor),
     selectedDeviceId: state.selectedDeviceId,
     scenes: clone(state.scenes),
     localProfiles: clone(state.localProfiles),
@@ -1222,6 +1342,10 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
     case "cmd_set_demo_mode":
       return liveState();
     case "cmd_select_device": {
+      if (v6sMock.enabled && args.id === V6S_MOCK_ID) {
+        state.selectedDeviceId = V6S_MOCK_ID;
+        return liveState();
+      }
       const dev = deviceById(args.id);
       state.selectedDeviceId = dev.id;
       return liveState();
@@ -1242,6 +1366,12 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
       return liveState();
     }
     case "cmd_switch_profile": {
+      if (v6sMock.enabled && args.deviceId === V6S_MOCK_ID) {
+        const slot = Number(args.profile);
+        if (![1, 2, 3, 4].includes(slot)) throw new Error("配置槽位必须在 1..=4 之间");
+        v6sMock.overview.snapshot.activeProfileIndex = slot - 1;
+        return liveState();
+      }
       const dev = deviceById(args.deviceId);
       const slot = Number(args.profile);
       if (![1, 2, 3].includes(slot)) throw new Error("配置槽位必须在 1..=3 之间");
@@ -1594,18 +1724,121 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
       return undefined;
     case "cmd_cached_scyrox_v6s":
     case "cmd_read_scyrox_v6s":
-      return null;
-    case "cmd_write_scyrox_v6s":
-    case "cmd_write_scyrox_v6s_mouse_mapping":
+      return v6sMock.enabled ? clone(v6sMock.overview) : null;
+    case "cmd_write_scyrox_v6s": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const setting = args.setting as { field?: string; value?: unknown };
+      const snapshot = v6sMock.overview.snapshot as unknown as Record<string, unknown>;
+      if (setting?.field) {
+        snapshot[setting.field === "angleDegrees" ? "angleRaw" : setting.field] = setting.value;
+      }
+      return v6sMockOutcome();
+    }
+    case "cmd_write_scyrox_v6s_dpi": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const snapshot = v6sMock.overview.snapshot;
+      const index = Number(args.index);
+      const value = Number(args.value);
+      // PAWNext1-class sensor: 100..=50000 DPI with a 1 DPI step.
+      if (!Number.isInteger(value) || value < 100 || value > 50000) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "DPI 必须是 100–50000 的整数", overview: null };
+      }
+      if (!Number.isInteger(index) || index < 0 || index >= snapshot.dpi.length) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "DPI 档位无效", overview: null };
+      }
+      snapshot.dpi[index] = value;
+      return v6sMockOutcome();
+    }
+    case "cmd_select_scyrox_v6s_dpi_stage": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const snapshot = v6sMock.overview.snapshot;
+      const level = Number(args.level);
+      if (!Number.isInteger(level) || level < 0 || level >= snapshot.dpi.length) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "DPI 档位无效", overview: null };
+      }
+      snapshot.activeDpiLevel = level;
+      snapshot.dpiStageCount = Math.max(snapshot.dpiStageCount, level + 1);
+      return v6sMockOutcome();
+    }
+    case "cmd_set_scyrox_v6s_dpi_count": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const snapshot = v6sMock.overview.snapshot;
+      const count = Number(args.count);
+      if (!Number.isInteger(count) || count < 1 || count > snapshot.dpi.length) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "DPI 启用档数必须在 1–5 之间", overview: null };
+      }
+      snapshot.dpiStageCount = count;
+      snapshot.activeDpiLevel = Math.min(snapshot.activeDpiLevel, count - 1);
+      return v6sMockOutcome();
+    }
+    case "cmd_write_scyrox_v6s_button_action": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const snapshot = v6sMock.overview.snapshot;
+      const key = Number(args.key);
+      const action = args.action as { kind?: string; action?: number } | undefined;
+      const actionIndex = Number(action?.action);
+      const mapping = snapshot.buttonMappings.find((item) => item.key === key);
+      if (!mapping || action?.kind !== "mouse" || !Number.isInteger(actionIndex) || actionIndex < 0 || actionIndex > 5) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "改键参数无效（浏览器 Mock）", overview: null };
+      }
+      mapping.kind = "mouse";
+      mapping.action = actionIndex;
+      delete mapping.slot;
+      delete mapping.mode;
+      delete mapping.count;
+      return v6sMockOutcome(true, "改键已写入并回读确认（浏览器 Mock）");
+    }
+    case "cmd_write_scyrox_v6s_macro_binding": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const snapshot = v6sMock.overview.snapshot;
+      const key = Number(args.key);
+      const slot = Number(args.slot);
+      const mode = Number(args.mode);
+      const count = Number(args.count);
+      const mapping = snapshot.buttonMappings.find((item) => item.key === key);
+      if (!mapping || key < 1 || key > 5 || !Number.isInteger(slot) || slot < 0 || slot > 3 || !snapshot.macros[slot]?.events.length || ![1, 2, 3, 4].includes(mode) || !Number.isInteger(count) || count < 1 || count > 255) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "宏绑定参数无效（浏览器 Mock）", overview: null };
+      }
+      mapping.kind = "macro";
+      mapping.slot = slot;
+      mapping.mode = mode;
+      mapping.count = count;
+      delete mapping.action;
+      return v6sMockOutcome(true, "宏已绑定并回读确认（浏览器 Mock）");
+    }
     case "cmd_create_scyrox_v6s_macro":
-    case "cmd_delete_scyrox_v6s_macro":
-    case "cmd_replace_scyrox_v6s_macro":
-    case "cmd_write_scyrox_v6s_dpi":
-    case "cmd_select_scyrox_v6s_dpi_stage":
-    case "cmd_set_scyrox_v6s_dpi_count":
-    case "cmd_write_scyrox_v6s_button_action":
-    case "cmd_write_scyrox_v6s_macro_binding":
-      return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "浏览器离线预览未连接真实赛洛斯 V6S 设备", overview: null };
+    case "cmd_replace_scyrox_v6s_macro": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const snapshot = v6sMock.overview.snapshot;
+      const slot = Number(args.slot);
+      const events = Array.isArray(args.events) ? clone(args.events) as V6sMockMacroEvent[] : [];
+      if (!Number.isInteger(slot) || slot < 0 || slot > 3 || events.length < 1 || events.length > 64) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "宏参数无效（浏览器 Mock）", overview: null };
+      }
+      snapshot.macros[slot] = { name: String(args.name ?? "").trim(), created: true, events };
+      return v6sMockOutcome(true, "宏已保存并回读确认（浏览器 Mock）");
+    }
+    case "cmd_delete_scyrox_v6s_macro": {
+      if (!v6sMock.enabled) return scyroxOfflineOutcome();
+      const snapshot = v6sMock.overview.snapshot;
+      const slot = Number(args.slot);
+      if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
+        return { success: false, changed: false, targetVerified: false, restoredOnFailure: null, message: "宏槽位无效（浏览器 Mock）", overview: null };
+      }
+      snapshot.macros[slot] = { name: "", created: false, events: [] };
+      for (const mapping of snapshot.buttonMappings) {
+        if (mapping.kind === "macro" && mapping.slot === slot) {
+          mapping.kind = "mouse";
+          mapping.action = mapping.key;
+          delete mapping.slot;
+          delete mapping.mode;
+          delete mapping.count;
+        }
+      }
+      return v6sMockOutcome(true, "宏已删除并回读确认（浏览器 Mock）");
+    }
+    case "cmd_write_scyrox_v6s_mouse_mapping":
+      return v6sMock.enabled ? v6sMockOutcome(true, "命令已接受（浏览器 Mock）") : scyroxOfflineOutcome();
     // v1 compatibility commands used by older components.
     case "cmd_upsert_rule": {
       const rule = args.rule as AppRule;

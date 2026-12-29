@@ -146,7 +146,7 @@ function RangeField({
   );
 }
 
-function validateDraft(draft: ProfileSettings, supportedEffects: number[], maxDpi = 30000): string | null {
+function validateDraft(draft: ProfileSettings, supportedEffects: number[], maxDpi = 30000, minDpi = 50, dpiStep = 50): string | null {
   if (draft.dpiStages.length !== 6) return "DPI 阶段必须保留 6 个槽位";
   if (draft.dpiStageCount < 1 || draft.dpiStageCount > 6) return "DPI 阶段数必须在 1–6 之间";
   for (let index = 0; index < 6; index++) {
@@ -154,8 +154,8 @@ function validateDraft(draft: ProfileSettings, supportedEffects: number[], maxDp
     const x = Number(stage.x);
     const y = Number(stage.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return `第 ${index + 1} 阶段 DPI 不是有效数字`;
-    if (x < 50 || x > maxDpi || x % 50 !== 0) return `第 ${index + 1} 阶段 X 轴 DPI 须为 50 的倍数且在 50–${maxDpi} 之间`;
-    if (draft.independentXy && (y < 50 || y > maxDpi || y % 50 !== 0)) return `第 ${index + 1} 阶段 Y 轴 DPI 须为 50 的倍数且在 50–${maxDpi} 之间`;
+    if (x < minDpi || x > maxDpi || (x - minDpi) % dpiStep !== 0) return `第 ${index + 1} 阶段 X 轴 DPI 须按 ${dpiStep} 步进且在 ${minDpi}–${maxDpi} 之间`;
+    if (draft.independentXy && (y < minDpi || y > maxDpi || (y - minDpi) % dpiStep !== 0)) return `第 ${index + 1} 阶段 Y 轴 DPI 须按 ${dpiStep} 步进且在 ${minDpi}–${maxDpi} 之间`;
     if (!draft.independentXy && y !== x) return `第 ${index + 1} 阶段关闭独立 XY 时 Y 轴应等于 X 轴`;
   }
   if (draft.activeDpiStage < 1 || draft.activeDpiStage > draft.dpiStageCount) return "当前 DPI 阶段必须落在启用阶段内";
@@ -493,7 +493,8 @@ export function ProfilesPage({
       buttons: clone(working.buttons ?? []),
       lighting: normalizedLighting,
     };
-    const error = validateDraft(next, supportedEffects, selectedInfo?.capabilities.dpiMax ?? 30000);
+    const caps = selectedInfo?.capabilities;
+    const error = validateDraft(next, supportedEffects, caps?.dpiMax ?? 30000, caps?.dpiMin ?? 50, caps?.dpiStep ?? 50);
     if (error) {
       setSaveState("error");
       setSaveError(error);
@@ -711,7 +712,7 @@ export function ProfilesPage({
                 <Switch checked={working.independentXy} onChange={changeIndependentXy} label="独立 XY 轴灵敏度" size="sm" />
               </label>
             </div>
-            <p className="dpi-entry-hint">回车或离开输入框保存，按 50 步进取值，Esc 取消</p>
+            <p className="dpi-entry-hint">回车或离开输入框保存，按 {selectedInfo?.capabilities.dpiStep ?? 50} 步进取值，Esc 取消</p>
             <div className="dpi-grid">
               {working.dpiStages.slice(0, 5).map((stage, index) => {
                 const enabled = index < stageCount;
@@ -742,6 +743,8 @@ export function ProfilesPage({
                           key={`${live.selectedDeviceId}:${selected}:${working.independentXy}:${index}:x`}
                           disabled={!enabled || Boolean(selectedInfo?.sleeping)}
                           value={stage.x}
+                          minDpi={selectedInfo?.capabilities.dpiMin ?? 50}
+                          dpiStep={selectedInfo?.capabilities.dpiStep ?? 50}
                           maxDpi={selectedInfo?.capabilities.dpiMax ?? 30000}
                           label={`第 ${index + 1} 阶段 DPI`}
                           onCommit={(value) => updateStage(index, { x: value }, 0)}
@@ -754,6 +757,8 @@ export function ProfilesPage({
                             key={`${live.selectedDeviceId}:${selected}:true:${index}:y`}
                             disabled={!enabled || Boolean(selectedInfo?.sleeping)}
                             value={stage.y}
+                            minDpi={selectedInfo?.capabilities.dpiMin ?? 50}
+                            dpiStep={selectedInfo?.capabilities.dpiStep ?? 50}
                             maxDpi={selectedInfo?.capabilities.dpiMax ?? 30000}
                             label={`第 ${index + 1} 阶段 Y 轴 DPI`}
                             onCommit={(value) => updateStage(index, { y: value }, 0)}

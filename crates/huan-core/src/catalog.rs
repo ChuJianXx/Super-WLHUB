@@ -7,11 +7,26 @@ use std::sync::LazyLock;
 
 pub const OFFICIAL_CATALOG_VERSION: &str = "official-1.0.43";
 
+fn default_dpi_min() -> u16 {
+    50
+}
+
+fn default_dpi_step() -> u16 {
+    50
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCapabilities {
     pub profile_count: u8,
+    /// Smallest DPI the model accepts. HUAN/WLMouse uses 50; Scyrox V6S
+    /// (PAW3955/PAWNext1-class sensor) starts at 100.
+    #[serde(default = "default_dpi_min")]
+    pub dpi_min: u16,
     pub dpi_max: u16,
+    /// DPI step accepted by the model. HUAN/WLMouse uses 50; Scyrox V6S uses 1.
+    #[serde(default = "default_dpi_step")]
+    pub dpi_step: u16,
     pub dpi_stages: u8,
     pub lod_values: Vec<f32>,
     pub polling_rates_wired: Vec<u16>,
@@ -172,9 +187,11 @@ pub fn validate_profile_for_model(
     settings: &mut ProfileSettings,
     channel: &str,
 ) -> Result<(), String> {
-    settings.validate_and_normalize()?;
     let display = model.display_name();
     let caps = &model.capabilities;
+    let dpi_min = caps.dpi_min.max(1);
+    let dpi_step = caps.dpi_step.max(1);
+    settings.validate_and_normalize_with_dpi(dpi_min, dpi_step)?;
     if settings.beast_x_v2.is_some() && model.key != "beast-x-v2" {
         return Err(format!("{display} 不支持写入 BEAST X V2 专属设置"));
     }
@@ -389,6 +406,27 @@ mod tests {
         let mut other = profile;
         let error = validate_profile_for_model(beast_x, &mut other, "wired").unwrap_err();
         assert!(error.contains("超过型号上限 26000"), "{error}");
+    }
+
+    #[test]
+    fn dpi_step_validation_follows_model_capabilities() {
+        let huan = find_by_key("huan").unwrap();
+        let mut profile = defaults_validated(huan, 1);
+        profile.dpi_stages[0].x = 49_999;
+        profile.dpi_stages[0].y = 49_999;
+        let error = validate_profile_for_model(huan, &mut profile, "wired").unwrap_err();
+        assert!(error.contains("步进"), "{error}");
+
+        // Scyrox V6S (PAWNext1-class sensor) advertises 100..=50000 in 1 DPI steps.
+        let v6s = crate::scyrox::v6s_model_capabilities();
+        assert_eq!((v6s.dpi_min, v6s.dpi_max, v6s.dpi_step), (100, 50_000, 1));
+        assert!(profile.validate_and_normalize_with_dpi(v6s.dpi_min, v6s.dpi_step).is_ok());
+
+        let mut below = defaults_validated(huan, 1);
+        below.dpi_stages[0].x = 99;
+        below.dpi_stages[0].y = 99;
+        let error = below.validate_and_normalize_with_dpi(v6s.dpi_min, v6s.dpi_step).unwrap_err();
+        assert!(error.contains("100"), "{error}");
     }
 
     #[test]

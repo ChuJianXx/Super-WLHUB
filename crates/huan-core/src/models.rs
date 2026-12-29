@@ -653,6 +653,14 @@ impl ProfileSettings {
 
     /// Validate bounds and normalize derived fields before writing to hardware.
     pub fn validate_and_normalize(&mut self) -> Result<(), String> {
+        self.validate_and_normalize_with_dpi(DPI_MIN, 50)
+    }
+
+    /// Model-aware variant: the catalog supplies each model's real DPI floor
+    /// and step (HUAN 50/50; Scyrox V6S PAWNext1-class sensor 100/1).
+    pub fn validate_and_normalize_with_dpi(&mut self, dpi_min: u16, dpi_step: u16) -> Result<(), String> {
+        let dpi_min = dpi_min.max(1);
+        let dpi_step = dpi_step.max(1);
         if !(1..=PROFILE_COUNT).contains(&self.id) {
             return Err(format!("配置槽位必须在 1..=3 之间，收到 {}", self.id));
         }
@@ -672,9 +680,9 @@ impl ProfileSettings {
         }
         for (index, stage) in self.dpi_stages.iter().enumerate() {
             for (axis, value) in [("X", stage.x), ("Y", stage.y)] {
-                if !(DPI_MIN..=DPI_PROTOCOL_MAX).contains(&value) || value % 50 != 0 {
+                if !(dpi_min..=DPI_PROTOCOL_MAX).contains(&value) || (value - dpi_min) % dpi_step != 0 {
                     return Err(format!(
-                        "第 {} 阶段 {axis} 轴 DPI 须为 50 的倍数且在 50..=50000 之间，收到 {value}",
+                        "第 {} 阶段 {axis} 轴 DPI 须按 {dpi_step} 步进且在 {dpi_min}..=50000 之间，收到 {value}",
                         index + 1
                     ));
                 }
