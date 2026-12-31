@@ -1,10 +1,10 @@
 {
   "name": "huan-hub-local",
   "private": true,
-  "version": "0.9.8",
+  "version": "0.9.9",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
-  "description": "Wanling local configuration hub with multi-device, per-application per-device target scenes and software profiles",
+  "description": "Local Huan, Scyrox V6S and Oyrein PONG ZERO configuration hub with per-application auto switching",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

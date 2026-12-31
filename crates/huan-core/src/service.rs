@@ -13,6 +13,11 @@ use crate::models::{
 };
 use crate::rules;
 use crate::scyrox;
+use crate::external_auto::{self, EngineContext, EngineIo, ExternalLoopState, ExternalShared, ReadProfile};
+use crate::oyrein::{self, OYREIN_DEVICE_ID, OYREIN_MODEL_KEY};
+use crate::oyrein_session::{
+    oyrein_device_info, OyreinAvailability, OyreinManager, OyreinSnapshot,
+};
 use crate::receiver_image::{base64_encode, encode_type1_png, png_to_type1_rgb565};
 use crate::store::{Store, DEFAULT_REAL_DEVICE_ID};
 use std::collections::HashMap;
@@ -76,6 +81,9 @@ fn require_wireless_receiver_channel(connection: &str) -> Result<(), String> {
 /// and public WLMouse clients. Unknown models stay closed; each operation keeps
 /// its capability checks plus backup/readback/recovery.
 fn ensure_real_device_writable(record: &DeviceRecord) -> Result<(), String> {
+    if record.model_key == OYREIN_MODEL_KEY {
+        return Err("由刃 PONG ZERO 由独立驱动管理，不能由万灵 HID 命令写入".into());
+    }
     if record.demo || crate::adapter_policy::real_writes_allowed(&record.model_key) {
         Ok(())
     } else {
@@ -452,16 +460,7 @@ fn rollback_macro_slot(
     result
 }
 
-#[derive(Default)]
-struct DeviceLoopState {
-    candidate_key: Option<String>,
-    candidate_since: Option<Instant>,
-    candidate_iso: Option<String>,
-    last_failure: Option<(String, Instant)>,
-    last_logged_failure: Option<(String, Instant)>,
-    last_switch: Option<LastSwitch>,
-    view: DeviceRuntimeView,
-}
+type DeviceLoopState = external_auto::ExternalLoopState;
 
 struct DeviceInput {
     record: DeviceRecord,
@@ -748,12 +747,7 @@ impl Drop for ScyroxInflightGuard<'_> {
     }
 }
 
-#[derive(Default)]
-struct V6sAutoShared {
-    origin: Option<u8>,
-    manual_epoch: u64,
-    manual_view: Option<DeviceRuntimeView>,
-}
+type V6sAutoShared = ExternalShared;
 
 pub struct HubService {
     store: Arc<Store>,
@@ -766,6 +760,12 @@ pub struct HubService {
     scyrox_read_inflight: Mutex<Option<Arc<ScyroxSingleFlightSlot>>>,
     /// Shared coordination between manual V6S profile switches and the auto-switch loop.
     v6s_auto: Mutex<V6sAutoShared>,
+    /// The sole owner of the Oyrein configuration HID handle. The frontend
+    /// bridge, background monitor and typed auto/manual switches all use it.
+    oyrein: Arc<OyreinManager>,
+    /// Auto restore origin and a manual-only immediate view for Oyrein. The
+    /// manager's manual epoch remains authoritative for original-page writes.
+    oyrein_auto: Mutex<ExternalShared>,
     /// Serializes Scyrox V6S HID reads/writes across IPC commands and background loops.
     scyrox_io_lock: Mutex<()>,
     hid_lock: Mutex<()>,
@@ -782,6 +782,14 @@ pub struct HubService {
 
 impl HubService {
     pub fn open(data_dir: impl Into<PathBuf>, start_background: bool) -> Result<Arc<Self>, String> {
+        Self::open_with_oyrein(data_dir, start_background, Arc::new(OyreinManager::production()))
+    }
+
+    fn open_with_oyrein(
+        data_dir: impl Into<PathBuf>,
+        start_background: bool,
+        oyrein: Arc<OyreinManager>,
+    ) -> Result<Arc<Self>, String> {
         let store = Arc::new(Store::open(data_dir).map_err(|err| err.to_string())?);
         #[allow(unused_mut)]
         let mut settings = store.settings();
@@ -803,6 +811,8 @@ impl HubService {
             scyrox_overview: Mutex::new(ScyroxOverviewCache::default()),
             scyrox_read_inflight: Mutex::new(None),
             v6s_auto: Mutex::new(V6sAutoShared::default()),
+            oyrein,
+            oyrein_auto: Mutex::new(ExternalShared::default()),
             scyrox_io_lock: Mutex::new(()),
             hid_lock: Mutex::new(()),
             hid_session: Mutex::new(None),
@@ -834,6 +844,11 @@ impl HubService {
         thread::Builder::new()
             .name("scyrox-v6s-monitor".into())
             .spawn(move || scyrox_monitor_loop(weak))
+            .ok();
+        let weak = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("oyrein-monitor".into())
+            .spawn(move || oyrein_monitor_loop(weak))
             .ok();
         let weak = Arc::downgrade(self);
         thread::Builder::new()
@@ -1035,6 +1050,7 @@ impl HubService {
         let settings = self.store.settings();
         let selected_pref = self.store.selected_device_id();
         let scyrox_presence = self.scyrox_presence();
+        let oyrein_snapshot = self.oyrein.snapshot();
         let (mut devices, selected_pref_id, device, device_error) = {
             let backend = self.backend.lock().unwrap();
             let mut devices = Vec::new();
@@ -1057,6 +1073,7 @@ impl HubService {
                 snapshots.insert(item.record.id.clone(), snapshot);
             }
             let selected_id = selected_pref
+                .clone()
                 .filter(|id| {
                     backend.find(id).is_some()
                         || (crate::providers::is_registered_external_device_id(id)
@@ -1090,9 +1107,23 @@ impl HubService {
                 }
             }
         }
-        let selected_id = selected_pref_id
+        if !settings.demo_mode && oyrein_snapshot.availability != OyreinAvailability::Absent {
+            let info = oyrein_device_info(&oyrein_snapshot);
+            devices.retain(|device| device.id != info.id);
+            devices.push(info);
+        }
+        let oyrein_selection = selected_pref
+            .clone()
+            .filter(|id| id == OYREIN_DEVICE_ID)
+            .filter(|id| devices.iter().any(|device| &device.id == id));
+        let selected_id = oyrein_selection.or_else(|| selected_pref_id
             .filter(|id| {
-                if crate::providers::is_registered_external_device_id(id) {
+                if id == OYREIN_DEVICE_ID {
+                    // Keep the user's choice while the same Oyrein identity is
+                    // temporarily unreachable; only physical absence removes
+                    // its card and releases the selection.
+                    devices.iter().any(|device| &device.id == id)
+                } else if crate::providers::is_registered_external_device_id(id) {
                     devices.iter().any(|device| &device.id == id && device.connected)
                 } else {
                     devices.iter().any(|device| &device.id == id)
@@ -1104,7 +1135,7 @@ impl HubService {
                     .find(|device| !crate::providers::is_registered_external_device_id(&device.id))
                     .map(|device| device.id.clone())
             })
-            .or_else(|| devices.first().map(|device| device.id.clone()));
+            .or_else(|| devices.first().map(|device| device.id.clone())));
         let connected = devices.iter().any(|d| d.connected);
         runtime.demo_mode = settings.demo_mode;
         runtime.devices.retain(|view| devices.iter().any(|d| d.id == view.device_id));
@@ -1112,6 +1143,11 @@ impl HubService {
             if !runtime.devices.iter().any(|view| view.device_id == info.id) {
                 runtime.devices.push(default_runtime_view(info));
             }
+        }
+        if settings.demo_mode {
+            runtime.devices.retain(|view| view.device_id != OYREIN_DEVICE_ID);
+        } else {
+            apply_oyrein_presence_to_runtime(&mut runtime, &oyrein_snapshot);
         }
         mirror_selected(&mut runtime, selected_id.as_deref());
         let mut activity = self.store.activity();
@@ -1161,10 +1197,186 @@ impl HubService {
             // Manual refresh covers every registered provider. Scyrox has its
             // own transport and is not part of the Huan catalog scan.
             self.refresh_scyrox_presence();
+            self.refresh_oyrein_presence_with(true);
             let huan_result = self.scan_real(true);
             huan_result?;
         }
         Ok(self.live_state())
+    }
+
+    fn refresh_oyrein_presence_with(&self, with_firmware: bool) {
+        if self.store.settings().demo_mode {
+            return;
+        }
+        // Never hold the runtime lock while waiting for a HID report.
+        let snapshot = self.oyrein.probe(with_firmware);
+        let mut runtime = self.runtime.lock().unwrap();
+        apply_oyrein_presence_to_runtime(&mut runtime, &snapshot);
+    }
+
+    pub fn refresh_oyrein_presence(&self) {
+        self.refresh_oyrein_presence_with(false);
+    }
+
+    pub fn switch_oyrein_profile_manual_checked(
+        &self,
+        slot: u8,
+        device_id: &str,
+    ) -> Result<LiveState, String> {
+        if device_id != OYREIN_DEVICE_ID {
+            return Err("请求的设备不是由刃 PONG ZERO".into());
+        }
+        if !(1..=oyrein::OYREIN_PROFILE_COUNT).contains(&slot) {
+            return Err("由刃仅支持板载配置 1..3".into());
+        }
+        if self.store.settings().demo_mode {
+            return Err("演示模式下不能操作由刃真实 HID 通道".into());
+        }
+        match self.oyrein.switch_active(slot, true) {
+            Ok(snapshot) => {
+                {
+                    let mut runtime = self.runtime.lock().unwrap();
+                    let existing = runtime
+                        .devices
+                        .iter()
+                        .find(|view| view.device_id == OYREIN_DEVICE_ID)
+                        .cloned();
+                    let view = oyrein_online_runtime_view(
+                        &snapshot,
+                        &DeviceRuntimeView::default(),
+                        existing.as_ref(),
+                    );
+                    let mut view = view;
+                    view.state = "switched".into();
+                    view.message = format!("已手动切换到配置 {slot}");
+                    view.target = Some(TargetSpec::Onboard { slot });
+                    view.target_label = format!("配置 {slot}");
+                    view.matched_rule_id = None;
+                    view.candidate_since = None;
+                    view.error = None;
+                    view.last_switch = Some(LastSwitch {
+                        timestamp: now_iso(),
+                        process_name: String::new(),
+                        profile: slot,
+                        rule_id: None,
+                        source: "manual".into(),
+                        success: true,
+                        message: "已通过 Super WLHUB 手动切换由刃板载配置".into(),
+                    });
+                    let snapshot_view = view.clone();
+                    runtime
+                        .devices
+                        .retain(|view| view.device_id != OYREIN_DEVICE_ID);
+                    runtime.devices.push(view);
+                    mirror_selected(&mut runtime, self.store.selected_device_id().as_deref());
+                    // Preserve the exact manual view for the controller. The
+                    // auto loop adopts it without writing and holds it for
+                    // the current foreground application.
+                    self.oyrein_auto.lock().unwrap().manual_view = Some(snapshot_view);
+                }
+                {
+                    let mut shared = self.oyrein_auto.lock().unwrap();
+                    shared.manual_epoch = snapshot.manual_epoch;
+                    shared.origin = None;
+                }
+                log_event(
+                    &self.store,
+                    "manual",
+                    format!("已手动将由刃 PONG ZERO 切换到配置 {slot}"),
+                    "写入一次特征报告，收到匹配确认并独立回读一致",
+                    Some(slot),
+                    None,
+                    "manual",
+                );
+                Ok(self.live_state())
+            }
+            Err(error) => {
+                let uncertain_view = {
+                    let mut runtime = self.runtime.lock().unwrap();
+                    let existing = runtime.devices.iter().find(|v| v.device_id == OYREIN_DEVICE_ID).cloned();
+                    let mut view = oyrein_online_runtime_view(
+                        &self.oyrein.snapshot(),
+                        &DeviceRuntimeView::default(),
+                        existing.as_ref(),
+                    );
+                    view.state = "error".into();
+                    view.message = format!("手动切换未确认：{error}；未自动重试");
+                    view.error = Some(error.to_string());
+                    view.candidate_since = None;
+                    runtime.devices.retain(|v| v.device_id != OYREIN_DEVICE_ID);
+                    runtime.devices.push(view.clone());
+                    mirror_selected(&mut runtime, self.store.selected_device_id().as_deref());
+                    view
+                };
+                if matches!(error, oyrein::OyreinError::Unconfirmed(_)) {
+                    let epoch = self.oyrein.snapshot().manual_epoch;
+                    let mut shared = self.oyrein_auto.lock().unwrap();
+                    shared.manual_epoch = shared.manual_epoch.max(epoch);
+                    shared.origin = None;
+                    // An unconfirmed write may already have changed the mouse.
+                    // Adopt the uncertain view as a hold; the slot is last
+                    // known, and the next fresh read establishes what happened.
+                    shared.manual_view = Some(uncertain_view);
+                }
+                log_event(
+                    &self.store,
+                    "error",
+                    "切换由刃配置失败",
+                    error.to_string(),
+                    Some(slot),
+                    None,
+                    "manual",
+                );
+                Err(error.to_string())
+            }
+        }
+    }
+
+    pub fn oyrein_snapshot(&self) -> OyreinSnapshot {
+        self.oyrein.snapshot()
+    }
+
+    pub fn oyrein_interfaces(&self) -> Result<Vec<oyrein::OyreinInterface>, String> {
+        self.oyrein.interfaces().map_err(|error| error.to_string())
+    }
+
+    /// The embedded original page is the sole interactive owner of the HID
+    /// exchange lane while visible. Notify the manager so background
+    /// presence probes yield instead of consuming the page's pending reply.
+    pub fn oyrein_set_page_active(&self, active: bool) {
+        if self.store.settings().demo_mode {
+            return;
+        }
+        self.oyrein.set_page_active(active);
+        if !active {
+            // Immediately refresh once the page yields the lane.
+            self.refresh_oyrein_presence_with(false);
+        }
+    }
+
+    pub fn oyrein_bridge_open(&self, id: &str) -> Result<u64, String> {
+        if self.store.settings().demo_mode {
+            return Err("演示模式下不能打开由刃真实 HID 通道".into());
+        }
+        self.oyrein.bridge_open(id).map_err(|error| error.to_string())
+    }
+
+    pub fn oyrein_bridge_close(&self, token: u64) {
+        self.oyrein.bridge_close(token);
+    }
+
+    pub fn oyrein_bridge_send(&self, token: u64, report: &[u8]) -> Result<(), String> {
+        if self.store.settings().demo_mode {
+            return Err("演示模式下不能写由刃真实 HID 通道".into());
+        }
+        self.oyrein.bridge_send(token, report).map_err(|error| error.to_string())
+    }
+
+    pub fn oyrein_bridge_receive(&self, token: u64) -> Result<[u8; 64], String> {
+        if self.store.settings().demo_mode {
+            return Err("演示模式下不能读取由刃真实 HID 通道".into());
+        }
+        self.oyrein.bridge_receive(token).map_err(|error| error.to_string())
     }
 
     fn refresh_scyrox_presence(&self) {
@@ -1276,6 +1488,9 @@ impl HubService {
             self.store.update_settings(next)?;
         }
         self.store.ensure_mode_seed(enabled)?;
+        if enabled {
+            self.oyrein.reset_for_demo();
+        }
         *self.backend.lock().unwrap() = BackendState::new(&self.store, enabled);
         let mut runtime = AutoRuntime::default();
         runtime.demo_mode = enabled;
@@ -1297,6 +1512,7 @@ impl HubService {
             runtime.message = "已接入真实设备扫描".into();
             *self.runtime.lock().unwrap() = runtime;
             self.scan_real(true)?;
+            self.refresh_oyrein_presence_with(false);
             log_event(
                 &self.store,
                 "device",
@@ -1525,9 +1741,20 @@ impl HubService {
         foreground::get_foreground_app()
     }
 
+    fn reject_oyrein_target(&self, requested: Option<&str>) -> Result<(), String> {
+        let id = requested.map(str::to_string).or_else(|| self.store.selected_device_id());
+        if id.as_deref() == Some(OYREIN_DEVICE_ID) {
+            return Err("由刃 PONG ZERO 不由万灵 HID 命令写入；请使用由刃原站面板或板载档位规则".into());
+        }
+        Ok(())
+    }
+
     fn resolve_device_id(&self, requested: Option<&str>) -> Result<String, String> {
         let backend = self.backend.lock().unwrap();
         if let Some(id) = requested {
+            if id == OYREIN_DEVICE_ID {
+                return Err("由刃 PONG ZERO 不由万灵 HID 命令管理".into());
+            }
             return backend
                 .find(id)
                 .map(|device| device.record.id.clone())
@@ -1535,7 +1762,7 @@ impl HubService {
         }
         let selected = self.store.selected_device_id();
         if let Some(id) = selected.as_deref() {
-            if id.starts_with("scyrox-") {
+            if id.starts_with("scyrox-") || id == OYREIN_DEVICE_ID {
                 return Err("当前选中设备由独立驱动管理，请切换到万灵设备后再操作".to_string());
             }
         }
@@ -1550,6 +1777,9 @@ impl HubService {
     }
 
     fn record_for(&self, device_id: &str) -> Result<DeviceRecord, String> {
+        if device_id == OYREIN_DEVICE_ID {
+            return Err("由刃 PONG ZERO 由独立驱动管理；配置读写通过原站界面完成".into());
+        }
         self.backend
             .lock()
             .unwrap()
@@ -1988,6 +2218,7 @@ impl HubService {
         mut draft: ProfileSettings,
         device_id: Option<&str>,
     ) -> Result<LiveState, String> {
+        self.reject_oyrein_target(device_id)?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         ensure_real_device_writable(&record)?;
@@ -2809,6 +3040,33 @@ impl HubService {
             drop(runtime);
             return Ok(self.live_state());
         }
+        if provider.kind() == crate::providers::ProviderKind::Oyrein {
+            if id != OYREIN_DEVICE_ID {
+                return Err(format!("不支持的由刃设备标识：{id}"));
+            }
+            let snapshot = self.oyrein.probe(false);
+            if snapshot.availability != OyreinAvailability::Online {
+                return Err(snapshot
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "未检测到由刃 PONG ZERO 配置接口".into()));
+            }
+            self.store.select_external_device(id)?;
+            {
+                let mut runtime = self.runtime.lock().unwrap();
+                apply_oyrein_presence_to_runtime(&mut runtime, &snapshot);
+                if let Some(view) = runtime
+                    .devices
+                    .iter_mut()
+                    .find(|view| view.device_id == OYREIN_DEVICE_ID)
+                {
+                    view.state = "observing".into();
+                    view.message = "已选择由刃 PONG ZERO".into();
+                    view.error = None;
+                }
+            }
+            return Ok(self.live_state());
+        }
         self.store.select_device(id)?;
         Ok(self.live_state())
     }
@@ -2863,6 +3121,9 @@ impl HubService {
         device_id: &str,
         target: TargetSpec,
     ) -> Result<LiveState, String> {
+        if device_id == OYREIN_DEVICE_ID {
+            return Err("由刃请通过场景规则按板载配置 1..3 设置目标，不支持本地配置回退".into());
+        }
         let record = self.store.update_device_fallback(device_id, target.clone())?;
         if let Some(device) = self.backend.lock().unwrap().find_mut(device_id) {
             device.record.fallback = target.clone();
@@ -2880,6 +3141,9 @@ impl HubService {
     }
 
     pub fn upsert_local_profile(&self, profile: LocalProfile) -> Result<LocalProfile, String> {
+        if profile.device_id == OYREIN_DEVICE_ID {
+            return Err("由刃不支持本地软件配置".into());
+        }
         let saved = self.store.upsert_local_profile(profile)?;
         log_event(
             &self.store,
@@ -2894,6 +3158,9 @@ impl HubService {
     }
 
     pub fn delete_local_profile(&self, device_id: &str, id: &str) -> Result<(), String> {
+        if device_id == OYREIN_DEVICE_ID {
+            return Err("由刃不支持本地软件配置".into());
+        }
         self.store.delete_local_profile(device_id, id)?;
         log_event(
             &self.store,
@@ -3177,6 +3444,7 @@ impl HubService {
 
     /// Delete one macro slot with pre-change backup, verification and rollback.
     pub fn delete_macro(&self, device_id: Option<&str>, slot: u8) -> Result<Vec<MacroSlot>, String> {
+        self.reject_oyrein_target(device_id)?;
         let id = self.resolve_device_id(device_id)?;
         if !(1..=MACRO_SLOT_COUNT).contains(&slot) {
             return Err(format!("宏槽位必须在 1..=4 之间，收到 {slot}"));
@@ -3413,6 +3681,7 @@ impl HubService {
         kind: &str,
         enabled: bool,
     ) -> Result<ReceiverState, String> {
+        self.reject_oyrein_target(device_id)?;
         if !matches!(kind, "lcd" | "parameter" | "mic") {
             return Err(format!("未知的接收器状态类型：{kind}"));
         }
@@ -3589,6 +3858,7 @@ impl HubService {
         selections: Vec<ReceiverImageSelection>,
     ) -> Result<ReceiverImageApplyResult, String> {
         ensure_receiver_image_writes_enabled()?;
+        self.reject_oyrein_target(device_id)?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
@@ -3756,6 +4026,7 @@ impl HubService {
     /// Current bytes are backed up first; failure or readback mismatch attempts rollback.
     pub fn replace_receiver_main_image(&self, device_id: Option<&str>, png: Vec<u8>) -> Result<ReceiverImageWriteResult, String> {
         ensure_receiver_image_writes_enabled()?;
+        self.reject_oyrein_target(device_id)?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key)
@@ -3824,6 +4095,7 @@ impl HubService {
     /// HUAN 8K RF pairing following the official UI sequence. Both the mouse
     /// (wired USB) and the 8K receiver must be present before any command is sent.
     pub fn pair_huan_receiver(&self, device_id: Option<&str>) -> Result<String, String> {
+        self.reject_oyrein_target(device_id)?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         if record.model_key != "huan" {
@@ -3887,6 +4159,7 @@ impl HubService {
     /// this method intentionally does not claim a physical erase or rewrite them.
     pub fn clear_receiver_image_expressions(&self, device_id: Option<&str>) -> Result<String, String> {
         ensure_receiver_image_writes_enabled()?;
+        self.reject_oyrein_target(device_id)?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key)
@@ -3918,6 +4191,7 @@ impl HubService {
     /// image back, and attempts rollback if any byte differs.
     pub fn restore_receiver_images_from_latest_export(&self, device_id: Option<&str>) -> Result<String, String> {
         ensure_receiver_image_writes_enabled()?;
+        self.reject_oyrein_target(device_id)?;
         let id = self.resolve_device_id(device_id)?;
         let record = self.record_for(&id)?;
         let model = catalog::find_by_key(&record.model_key).ok_or_else(|| "设备型号不在官方目录中".to_string())?;
@@ -4644,14 +4918,7 @@ fn drive_v6s_auto_switch(
 /// or after a failed transaction's retry backoff expires. Stable switched /
 /// restored / observing states still avoid polling HID at the 100 ms cadence.
 fn v6s_auto_evaluation_due(app_key: &str, last_key: &str, state: &DeviceLoopState) -> bool {
-    if app_key != last_key || state.view.state == "candidate" {
-        return true;
-    }
-    state.view.state == "error"
-        && state
-            .last_failure
-            .as_ref()
-        .is_some_and(|(_, at)| at.elapsed() >= AUTO_FAILURE_RETRY)
+    external_auto::evaluation_due(app_key, last_key, state)
 }
 
 /// Apply one authoritative transport observation to the shared runtime list.
@@ -4779,6 +5046,412 @@ fn v6s_runtime_view_for_presence(
     }
 }
 
+/// Oyrein has one logical identity, independent of whether the host currently
+/// sees its wired mouse or its 2.4 GHz receiver. A transport observation is
+/// authoritative for online/offline state and must never overwrite an active
+/// candidate/manual result merely because a poll returned slightly earlier.
+fn apply_oyrein_presence_to_runtime(runtime: &mut AutoRuntime, snapshot: &OyreinSnapshot) {
+    use crate::oyrein_session::OyreinAvailability;
+    if snapshot.availability == OyreinAvailability::Absent {
+        runtime.devices.retain(|view| view.device_id != OYREIN_DEVICE_ID);
+        return;
+    }
+    let index = match runtime.devices.iter().position(|view| view.device_id == OYREIN_DEVICE_ID) {
+        Some(index) => index,
+        None => {
+            runtime.devices.push(DeviceRuntimeView {
+                device_id: OYREIN_DEVICE_ID.into(),
+                display_name: "由刃 PONG ZERO".into(),
+                model_key: OYREIN_MODEL_KEY.into(),
+                ..DeviceRuntimeView::default()
+            });
+            runtime.devices.len() - 1
+        }
+    };
+    let view = &mut runtime.devices[index];
+    if snapshot.availability == OyreinAvailability::Unreachable {
+        view.connected = false;
+        view.state = "offline".into();
+        view.message = "由刃 PONG ZERO 未连接".into();
+        view.error = snapshot.error.clone();
+        view.candidate_since = None;
+        view.active_profile = snapshot.active_profile.unwrap_or(view.active_profile).clamp(1, 3);
+        return;
+    }
+    let was_offline = !view.connected || view.state == "offline";
+    view.connected = true;
+    view.model_key = OYREIN_MODEL_KEY.into();
+    view.display_name = "由刃 PONG ZERO".into();
+    if let Some(active) = snapshot.active_profile {
+        if was_offline || view.state == "observing" || view.state == "idle" {
+            view.active_profile = active.clamp(1, 3);
+        }
+    }
+    if was_offline {
+        view.state = "observing".into();
+        view.message = "等待目标应用".into();
+        view.error = None;
+        view.candidate_since = None;
+    } else {
+        // Keep a more specific activity state (candidate / switched / manual
+        // hold / error.) Transport health alone does not cancel an override.
+        view.error = if view.state == "error" { view.error.clone() } else { None };
+    }
+}
+
+fn oyrein_online_runtime_view(
+    snapshot: &OyreinSnapshot,
+    local: &DeviceRuntimeView,
+    existing: Option<&DeviceRuntimeView>,
+) -> DeviceRuntimeView {
+    let mut view = if !local.connected {
+        existing.cloned().unwrap_or_else(|| DeviceRuntimeView {
+            device_id: OYREIN_DEVICE_ID.into(),
+            ..DeviceRuntimeView::default()
+        })
+    } else {
+        local.clone()
+    };
+    view.device_id = OYREIN_DEVICE_ID.into();
+    view.display_name = "由刃 PONG ZERO".into();
+    view.model_key = OYREIN_MODEL_KEY.into();
+    view.connected = true;
+    view.active_profile = snapshot.active_profile.unwrap_or(view.active_profile).clamp(1, 3);
+    view.error = None;
+    view
+}
+
+/// Per-evaluation I/O for Oyrein. No reads are issued before a matching rule
+/// or an outstanding override requires them. The provider's one-write-and-
+/// readback switch is returned to the shared controller as its confirmed slot.
+fn drive_oyrein_auto_switch(
+    oyrein: &OyreinManager,
+    settings: &AppSettings,
+    scenes: &[SceneRule],
+    app: Option<&ForegroundApp>,
+    is_self: bool,
+    state: &mut DeviceLoopState,
+    origin: &mut Option<u8>,
+) -> (bool, Vec<(String, String, String, Option<u8>, Option<String>)>) {
+    let ctx = EngineContext {
+        device_id: OYREIN_DEVICE_ID,
+        model_key: OYREIN_MODEL_KEY,
+        product_label: "由刃 PONG ZERO",
+        profile_count: oyrein::OYREIN_PROFILE_COUNT,
+        settings,
+        scenes,
+        app,
+        is_self,
+    };
+    let manager = oyrein;
+    let mut logs: Vec<(String, String, String, Option<u8>, Option<String>)> = Vec::new();
+    let mut io = EngineIo {
+        read: || match manager.read_active() {
+            Ok(snapshot) => Ok(snapshot
+                .active_profile
+                .map(ReadProfile::Active)
+                .unwrap_or(ReadProfile::Absent)),
+            Err(oyrein::OyreinError::Busy) => Ok(ReadProfile::Busy),
+            Err(error) => Err(error.to_string()),
+        },
+        switch: |slot| {
+            manager
+                .switch_active(slot, false)
+                .map(|snapshot| snapshot.active_profile.unwrap_or(0))
+                .map_err(|error| error.to_string())
+        },
+        log: |kind: &str, title: &str, detail: &str, profile: Option<u8>, process: Option<String>| {
+            logs.push((kind.into(), title.into(), detail.into(), profile, process));
+        },
+    };
+    let evaluated = external_auto::evaluate(&ctx, state, origin, &mut io);
+    (evaluated, logs)
+}
+
+#[derive(Default)]
+struct OyreinLoop {
+    state: ExternalLoopState,
+    seen_epoch: u64,
+    seen_presence_revision: u64,
+    last_key: String,
+    /// A failed/unconfirmed manual attempt may have reached the mouse. Its
+    /// last-known slot is held for this app until a fresh read succeeds.
+    manual_uncertain: bool,
+}
+
+impl OyreinLoop {
+    fn new() -> Self {
+        Self { last_key: "__init__".into(), ..Self::default() }
+    }
+}
+
+fn oyrein_auto_tick(
+    service: &HubService,
+    settings: &AppSettings,
+    scenes: &[SceneRule],
+    app: Option<&ForegroundApp>,
+    is_self: bool,
+    tick: &mut OyreinLoop,
+) {
+    let app_key = format!(
+        "{}|{}|{}|{}",
+        app.map(|a| a.process_name.to_lowercase()).unwrap_or_default(),
+        app.map(|a| a.window_title.as_str()).unwrap_or(""),
+        settings.auto_switch_enabled,
+        is_self,
+    );
+    if settings.demo_mode {
+        tick.state = ExternalLoopState::default();
+        tick.last_key = "__init__".into();
+        tick.seen_presence_revision = 0;
+        tick.manual_uncertain = false;
+        let mut shared = service.oyrein_auto.lock().unwrap();
+        shared.origin = None;
+        shared.manual_view = None;
+                shared.manual_epoch = service.oyrein.snapshot().manual_epoch.max(shared.manual_epoch);
+        tick.seen_epoch = shared.manual_epoch;
+        return;
+    }
+    let snapshot = service.oyrein.snapshot();
+    if snapshot.presence_revision != tick.seen_presence_revision {
+        // A disconnect, reconnect or wired/receiver role change invalidates
+        // every older local candidate and manual snapshot.
+        let first_observation = tick.seen_presence_revision == 0;
+        tick.seen_presence_revision = snapshot.presence_revision;
+        tick.state.reset_for_presence();
+        tick.last_key = "__presence__".into();
+        let mut shared = service.oyrein_auto.lock().unwrap();
+        shared.origin = None;
+        // The controller can start after a hub button already recorded its
+        // pending manual view. First observation must not discard that
+        // current-generation handoff; a later real presence change still does.
+        if !first_observation {
+            shared.manual_view = None;
+            tick.manual_uncertain = false;
+        }
+        tick.seen_epoch = snapshot.manual_epoch.max(shared.manual_epoch);
+    }
+    let mut origin = {
+        let mut shared = service.oyrein_auto.lock().unwrap();
+        // A button sampled before this iteration must not be rolled back by
+        // an older manager snapshot still in flight.
+        let latest_epoch = snapshot.manual_epoch.max(shared.manual_epoch);
+        let manual_changed = latest_epoch != tick.seen_epoch;
+        let pending_manual_view = shared.manual_view.is_some();
+        if manual_changed || pending_manual_view {
+            tick.seen_epoch = latest_epoch;
+            shared.manual_epoch = latest_epoch;
+            shared.origin = None;
+            tick.state.reset_candidate();
+            tick.state.last_failure = None;
+            if let Some(mut view) = shared.manual_view.take() {
+                tick.manual_uncertain = view.state == "error" && view.error.is_some();
+                if let Some(slot) = snapshot.manual_slot {
+                    view.active_profile = slot.clamp(1, 3);
+                }
+                tick.state.view = view;
+            } else if let Some(slot) = snapshot.manual_slot {
+                tick.manual_uncertain = false;
+                let mut view = if tick.state.view.device_id == OYREIN_DEVICE_ID {
+                    tick.state.view.clone()
+                } else {
+                    DeviceRuntimeView {
+                        device_id: OYREIN_DEVICE_ID.into(),
+                        display_name: "由刃 PONG ZERO".into(),
+                        model_key: OYREIN_MODEL_KEY.into(),
+                        ..DeviceRuntimeView::default()
+                    }
+                };
+                let slot = slot.clamp(1, 3);
+                view.connected = true;
+                view.active_profile = slot;
+                view.state = "switched".into();
+                view.message = format!("已在由刃页面手动切换到配置 {slot}");
+                view.target = Some(TargetSpec::Onboard { slot });
+                view.target_label = format!("配置 {slot}");
+                view.matched_rule_id = None;
+                view.candidate_since = None;
+                view.error = None;
+                view.last_switch = Some(LastSwitch {
+                    timestamp: now_iso(),
+                    process_name: String::new(),
+                    profile: slot,
+                    rule_id: None,
+                    source: "manual".into(),
+                    success: true,
+                    message: view.message.clone(),
+                });
+                tick.state.view = view;
+                log_event(
+                    &service.store,
+                    "manual",
+                    format!("已在由刃页面手动切换到配置 {slot}"),
+                    "由原站界面发起；自动规则暂不覆盖当前应用",
+                    Some(slot),
+                    None,
+                    "manual",
+                );
+            } else {
+                tick.manual_uncertain = false;
+            }
+            // A manual choice is a fresh baseline for the current app. It is
+            // held until the foreground application actually changes.
+            tick.last_key = app_key.clone();
+        }
+        shared.origin
+    };
+    if tick.manual_uncertain && snapshot.error.is_none() {
+        if let Some(slot) = snapshot.active_profile.filter(|slot| (1..=3).contains(slot)) {
+            // An independent successful probe resolves the unknown outcome.
+            // The current app remains a held manual baseline (`last_key` is
+            // unchanged), so nothing is resent automatically for it.
+            if tick.state.view.state == "error" {
+                tick.state.view.active_profile = slot;
+                tick.state.view.state = "observing".into();
+                tick.state.view.message = format!("已重新读取由刃当前配置 {slot}");
+                tick.state.view.error = None;
+                tick.state.view.target = None;
+                tick.state.view.target_label = "保持当前".into();
+            }
+            // Publish the resolved observation immediately so a poll issued
+            // before the next auto projection does not display stale error.
+            let mut runtime = service.runtime.lock().unwrap();
+            if let Some(view) = runtime.devices.iter_mut().find(|v| v.device_id == OYREIN_DEVICE_ID) {
+                view.connected = true;
+                view.active_profile = slot;
+                view.state = tick.state.view.state.clone();
+                view.message = tick.state.view.message.clone();
+                view.error = None;
+                view.target = None;
+                view.target_label = "保持当前".into();
+            }
+            tick.manual_uncertain = false;
+        }
+    }
+    if snapshot.availability == OyreinAvailability::Online
+        && external_auto::evaluation_due(&app_key, &tick.last_key, &tick.state)
+    {
+        // The typed manager exposes one confirmed SET+readback per call.
+        let (evaluated, logs) = drive_oyrein_auto_switch(
+            &service.oyrein,
+            settings,
+            scenes,
+            app,
+            is_self,
+            &mut tick.state,
+            &mut origin,
+        );
+        for (kind, title, detail, profile, process) in logs {
+            log_event(&service.store, &kind, title, detail, profile, process, "auto");
+        }
+        if evaluated {
+            tick.manual_uncertain = false;
+        }
+        let mut shared = service.oyrein_auto.lock().unwrap();
+        let latest_epoch = service.oyrein.snapshot().manual_epoch.max(shared.manual_epoch);
+        if latest_epoch == tick.seen_epoch {
+            if evaluated {
+                shared.origin = origin;
+            }
+        } else {
+            // A page or hub manual action won while evaluation was running.
+            // Discard its stale origin. Keep the confirmed manual view for a
+            // later tick instead of dropping the takeover notification here.
+            tick.state.reset_candidate();
+            tick.last_key = "__manual__".into();
+        }
+        if evaluated {
+            tick.last_key = app_key;
+        }
+    }
+}
+
+fn oyrein_runtime_project(
+    runtime: &mut AutoRuntime,
+    snapshot: &OyreinSnapshot,
+    shared: &Mutex<ExternalShared>,
+    tick: Option<&OyreinLoop>,
+) {
+    let existing = runtime.devices.iter().find(|v| v.device_id == OYREIN_DEVICE_ID).cloned();
+    match snapshot.availability {
+        OyreinAvailability::Absent => {}
+        OyreinAvailability::Unreachable => {
+            let mut view = existing.unwrap_or_else(|| DeviceRuntimeView {
+                device_id: OYREIN_DEVICE_ID.into(),
+                display_name: "由刃 PONG ZERO".into(),
+                model_key: OYREIN_MODEL_KEY.into(),
+                ..DeviceRuntimeView::default()
+            });
+            view.connected = false;
+            view.state = "offline".into();
+            view.message = "由刃 PONG ZERO 未连接".into();
+            view.error = snapshot.error.clone();
+            view.candidate_since = None;
+            runtime.devices.push(view);
+        }
+        OyreinAvailability::Online => {
+            let pending = shared.lock().unwrap().manual_view.clone();
+            let manual_in_flight = pending.is_some()
+                || tick.is_some_and(|t| snapshot.manual_epoch != t.seen_epoch);
+            let mut view = if let Some(view) = pending {
+                view
+            } else {
+                tick.map(|t| t.state.view.clone())
+                    .filter(|v| v.device_id == OYREIN_DEVICE_ID && v.connected)
+                    .unwrap_or_else(|| existing.unwrap_or_else(|| oyrein_online_runtime_view(
+                        snapshot, &DeviceRuntimeView::default(), None,
+                    )))
+            };
+            view.device_id = OYREIN_DEVICE_ID.into();
+            view.display_name = "由刃 PONG ZERO".into();
+            view.model_key = OYREIN_MODEL_KEY.into();
+            view.connected = true;
+            if manual_in_flight || matches!(view.state.as_str(), "observing" | "disabled") {
+                if let Some(slot) = snapshot.active_profile {
+                    view.active_profile = slot.clamp(1, 3);
+                }
+            } else if view.state == "switched" && view.error.is_none() {
+                // A confirmed manual view owns its slot; a probe taken before
+                // the cooperative settle can briefly lag behind that action.
+            }
+            if view.state == "error"
+                && tick.is_some_and(|t| t.manual_uncertain)
+                && snapshot.error.is_none()
+            {
+                // A fresh independent read after an unconfirmed manual SET
+                // replaces the last-known slot. It is still not an automatic
+                // write: the controller holds this app as the manual baseline.
+                if let Some(slot) = snapshot.active_profile.filter(|slot| (1..=3).contains(slot)) {
+                    view.active_profile = slot;
+                    view.state = "observing".into();
+                    view.message = format!("已重新读取由刃当前配置 {slot}");
+                    view.error = None;
+                    view.target = None;
+                    view.target_label = "保持当前".into();
+                }
+            }
+            if manual_in_flight && snapshot.manual_slot.is_some() {
+                view.active_profile = snapshot.manual_slot.unwrap().clamp(1, 3);
+            }
+            runtime.devices.push(view);
+        }
+    }
+}
+
+fn oyrein_monitor_loop(weak: Weak<HubService>) {
+    loop {
+        let Some(service) = weak.upgrade() else {
+            return;
+        };
+        if service.quit.load(Ordering::SeqCst) {
+            return;
+        }
+        service.refresh_oyrein_presence();
+        drop(service);
+        sleep(Duration::from_millis(900));
+    }
+}
+
 fn auto_switch_loop(weak: Weak<HubService>) {
     let self_exe = std::env::current_exe()
         .ok()
@@ -4792,6 +5465,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
     let mut v6s_seen_epoch: u64 = 0;
     let mut v6s_seen_presence_revision: u64 = 0;
     let mut v6s_last_key = String::from("__init__");
+    let mut oyrein_loop = OyreinLoop::new();
 
     loop {
         sleep(AUTO_LOOP_INTERVAL);
@@ -5346,6 +6020,15 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             }
         }
 
+        oyrein_auto_tick(
+            &service,
+            &settings,
+            &scenes,
+            app.as_ref(),
+            is_self,
+            &mut oyrein_loop,
+        );
+
         let selected_id = service.store.selected_device_id();
         let mut runtime = service.runtime.lock().unwrap();
         let presence = if settings.demo_mode {
@@ -5362,6 +6045,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 .find(|view| view.device_id.starts_with("scyrox-v6s-"))
                 .cloned()
         };
+        let oyrein_snapshot = service.oyrein.snapshot();
         runtime.devices = inputs
             .iter()
             .filter_map(|input| states.get(&input.record.id).map(|state| state.view.clone()))
@@ -5374,6 +6058,12 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             ) {
                 runtime.devices.push(view);
             }
+            oyrein_runtime_project(
+                &mut runtime,
+                &oyrein_snapshot,
+                &service.oyrein_auto,
+                Some(&oyrein_loop),
+            );
         }
         runtime.current_app = app;
         runtime.demo_mode = settings.demo_mode;
@@ -5530,6 +6220,359 @@ mod tests {
             sleep(Duration::from_millis(60));
         }
         predicate()
+    }
+
+    #[derive(Clone)]
+    enum FakeAction {
+        Success,
+        UnconfirmedReadback,
+        TransportFailure,
+    }
+
+    struct FakeOyreinDevice {
+        interface: crate::oyrein::OyreinInterface,
+        active: u8,
+        actions: Arc<Mutex<std::collections::VecDeque<FakeAction>>>,
+        writes: Arc<Mutex<Vec<[u8; 64]>>>,
+        replies: std::collections::VecDeque<crate::oyrein::OyreinReport>,
+    }
+
+    impl crate::oyrein::OyreinTransport for FakeOyreinDevice {
+        fn send_raw(&mut self, report: &[u8]) -> Result<(), crate::oyrein::OyreinError> {
+            let mut frame = [0u8; 64];
+            frame.copy_from_slice(report);
+            self.writes.lock().unwrap().push(frame);
+            let target = self.interface.endpoint.target();
+            if frame[5] == 0x05 && frame[4] == 0 && frame[6] >= 1 && frame[6] <= 3 {
+                let action = self.actions.lock().unwrap().pop_front().unwrap_or(FakeAction::Success);
+                match action {
+                    FakeAction::Success => self.active = frame[6],
+                    FakeAction::UnconfirmedReadback => self.active = if frame[6] == 1 { 3 } else { 1 },
+                    FakeAction::TransportFailure => {
+                        return Err(crate::oyrein::OyreinError::Transport("cable removed".into()))
+                    }
+                }
+                let mut ack = [0u8; 64];
+                ack[0] = 0xA1; ack[2] = target; ack[3] = 1; ack[5] = 0x85; ack[6] = frame[6];
+                self.replies.push_back(ack);
+            } else if frame[5] == 0x85 && frame[4] == 0 {
+                let mut ack = [0u8; 64];
+                ack[0] = 0xA1; ack[2] = frame[2]; ack[3] = 1; ack[5] = 0x85; ack[6] = self.active;
+                self.replies.push_back(ack);
+            } else if frame[5] == 0x81 && frame[4] == 0 {
+                let mut ack = [0u8; 64];
+                ack[0] = 0xA1; ack[2] = frame[2]; ack[3] = 7; ack[5] = 0x81;
+                let pid = self.interface.product_id;
+                // Positive production version + exact endpoint PID (receiver 7 bytes, mouse 6).
+                ack[6..13].copy_from_slice(&[0, 0, 4, 11, (pid >> 8) as u8, pid as u8, 1]);
+                if self.interface.endpoint == crate::oyrein::OyreinEndpoint::Mouse { ack[3] = 6; }
+                self.replies.push_back(ack);
+            } else if frame[5] == 0x86 && frame[4] == 0 {
+                let mut ack = [0u8; 64];
+                ack[0] = 0xA1; ack[2] = frame[2]; ack[3] = 1; ack[5] = 0x86; ack[6] = 3;
+                self.replies.push_back(ack);
+            }
+            Ok(())
+        }
+        fn receive_raw(&mut self) -> Result<crate::oyrein::OyreinReport, crate::oyrein::OyreinError> {
+            self.replies.pop_front().ok_or(crate::oyrein::OyreinError::Timeout("测试悬停"))
+        }
+        fn interface(&self) -> &crate::oyrein::OyreinInterface { &self.interface }
+    }
+
+    struct FakeOyrein {
+        manager: Arc<OyreinManager>,
+        present: Arc<Mutex<bool>>,
+        pid: Arc<Mutex<u16>>,
+        actions: Arc<Mutex<std::collections::VecDeque<FakeAction>>>,
+        writes: Arc<Mutex<Vec<[u8; 64]>>>,
+    }
+
+    fn fake_oyrein(pid: u16) -> FakeOyrein {
+        let present = Arc::new(Mutex::new(true));
+        let current_pid = Arc::new(Mutex::new(pid));
+        let actions = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let list_present = Arc::clone(&present);
+        let list_pid = Arc::clone(&current_pid);
+        let list = Arc::new(move || {
+            if !*list_present.lock().unwrap() { return Ok(Vec::new()); }
+            let pid = *list_pid.lock().unwrap();
+            Ok(vec![crate::oyrein::OyreinInterface {
+                id: format!("373e:{pid:04x}:fake"), vendor_id: 0x373e, product_id: pid,
+                endpoint: if pid == 0x0085 { crate::oyrein::OyreinEndpoint::Mouse } else { crate::oyrein::OyreinEndpoint::Receiver },
+            }])
+        });
+        let open_pid = Arc::clone(&current_pid);
+        let open_actions = Arc::clone(&actions);
+        let open_writes = Arc::clone(&writes);
+        let open = Arc::new(move |id: &str| {
+            let pid = *open_pid.lock().unwrap();
+            Ok(Box::new(FakeOyreinDevice {
+                interface: crate::oyrein::OyreinInterface {
+                    id: id.into(), vendor_id: 0x373e, product_id: pid,
+                    endpoint: if pid == 0x0085 { crate::oyrein::OyreinEndpoint::Mouse } else { crate::oyrein::OyreinEndpoint::Receiver },
+                },
+                active: 1, actions: Arc::clone(&open_actions), writes: Arc::clone(&open_writes),
+                replies: std::collections::VecDeque::new(),
+            }) as Box<dyn crate::oyrein::OyreinTransport>)
+        });
+        FakeOyrein {
+            manager: Arc::new(OyreinManager::with_transport(list, open)),
+            present, pid: current_pid, actions, writes,
+        }
+    }
+
+    fn real_service(dir: &std::path::Path, fake: &FakeOyrein) -> Arc<HubService> {
+        let service = HubService::open_with_oyrein(dir, false, Arc::clone(&fake.manager)).unwrap();
+        let mut settings = service.store.settings();
+        settings.debounce_ms = 0;
+        settings.auto_switch_enabled = true;
+        service.store.set_settings_quiet(settings);
+        service
+    }
+
+    fn scene_for(process: &str, target: TargetSpec) -> SceneRule {
+        SceneRule {
+            id: "oyrein-test-scene".into(), process_name: process.into(), window_title_contains: String::new(),
+            enabled: true, scope: "devices".into(), device_ids: vec![OYREIN_DEVICE_ID.into()],
+            targets: std::collections::BTreeMap::from([(format!("device:{OYREIN_DEVICE_ID}"), target)]),
+            note: String::new(), created_at: now_iso(),
+        }
+    }
+
+    fn fake_app(process: &str) -> ForegroundApp {
+        ForegroundApp { process_name: process.into(), executable_path: String::new(), window_title: "测试".into(), pid: 42 }
+    }
+
+    #[test]
+    fn oyrein_demo_and_mutations_are_isolated_from_huan_and_real_device() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0086);
+        let service = real_service(temp.path(), &fake);
+        let live = service.select_device(OYREIN_DEVICE_ID).unwrap();
+        assert_eq!(service.store.selected_device_id().as_deref(), Some(OYREIN_DEVICE_ID));
+        assert_eq!(live.selected_device_id.as_deref(), Some(OYREIN_DEVICE_ID), "devices={:?}", live.devices.iter().map(|d| (&d.id, d.connected)).collect::<Vec<_>>());
+        assert_eq!(live.devices.iter().filter(|d| d.id == OYREIN_DEVICE_ID).count(), 1);
+        assert_eq!(service.store.selected_device_id().as_deref(), Some(OYREIN_DEVICE_ID));
+
+        assert!(service.switch_profile_manual(1, Some(OYREIN_DEVICE_ID)).is_err());
+        assert!(service.switch_profile_manual(1, None).is_err());
+        assert!(service.read_macros(None).is_err());
+        assert!(service.write_macro(None, 1, "x".into(), Vec::new()).is_err());
+        assert!(service.delete_macro(None, 1).is_err());
+        assert!(service.set_receiver_state(None, "lcd", true).is_err());
+        assert!(service.pair_huan_receiver(None).is_err());
+        assert!(service.rename_profile(None, 1, "x".into()).is_err());
+        assert!(service.reset_profile(None, 1).is_err());
+        assert!(service.set_device_fallback(OYREIN_DEVICE_ID, TargetSpec::Onboard { slot: 1 }).is_err());
+        assert!(service.apply_profile(ProfileSettings::default_for(1), Some(OYREIN_DEVICE_ID)).is_err());
+        assert!(service.read_receiver_state(Some(OYREIN_DEVICE_ID)).is_err());
+        assert!(service.read_receiver_images(Some(OYREIN_DEVICE_ID)).is_err());
+        assert!(service.read_receiver_image_previews(Some(OYREIN_DEVICE_ID)).is_err());
+        assert!(service.export_receiver_images(Some(OYREIN_DEVICE_ID)).is_err());
+        assert!(service.switch_oyrein_profile_manual_checked(0, OYREIN_DEVICE_ID).is_err());
+        assert!(service.switch_oyrein_profile_manual_checked(4, OYREIN_DEVICE_ID).is_err());
+        assert!(service.switch_oyrein_profile_manual_checked(1, "demo-huan").is_err());
+
+        assert!(fake.writes.lock().unwrap().iter().all(|f| f[5] != 0x05), "blocked Huan routes must not write the Oyrein HID");
+        assert!(service.oyrein_bridge_open("373e:0086:fake").is_ok());
+        assert!(service.set_demo_mode(true).is_ok());
+        assert!(service.oyrein_bridge_open("373e:0086:fake").is_err());
+        assert!(service.switch_oyrein_profile_manual_checked(1, OYREIN_DEVICE_ID).is_err());
+        assert!(service.live_state().devices.iter().all(|d| d.id != OYREIN_DEVICE_ID));
+        assert!(service.set_demo_mode(false).is_ok());
+        assert!(service.oyrein_bridge_open("373e:0086:fake").is_ok());
+    }
+
+    #[test]
+    fn fake_device_selection_manual_switch_readback_and_uncertain_result() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0085);
+        let service = real_service(temp.path(), &fake);
+        let live = service.select_device(OYREIN_DEVICE_ID).unwrap();
+        assert_eq!(live.selected_device_id.as_deref(), Some(OYREIN_DEVICE_ID));
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 0);
+        let state = service.live_state();
+        let info = state.devices.iter().find(|d| d.id == OYREIN_DEVICE_ID).unwrap();
+        assert_eq!(info.profile_count, 3);
+        assert_eq!(info.battery_percent, None);
+        assert!(info.connected);
+
+        fake.writes.lock().unwrap().clear();
+        let switched = service.switch_oyrein_profile_manual_checked(3, OYREIN_DEVICE_ID).unwrap();
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(3));
+        assert_eq!(service.oyrein_snapshot().manual_epoch, 1);
+        let runtime = switched.runtime.devices.iter().find(|v| v.device_id == OYREIN_DEVICE_ID).unwrap();
+        assert_eq!(runtime.state, "switched");
+        assert_eq!(runtime.active_profile, 3);
+        let writes = fake.writes.lock().unwrap().clone();
+        assert_eq!(writes.iter().filter(|f| f[5] == 0x05).count(), 1);
+        assert_eq!(writes.iter().filter(|f| f[5] == 0x85).count(), 1);
+
+        // Confirmed acknowledgement but mismatching readback: error, no retry.
+        fake.actions.lock().unwrap().push_back(FakeAction::UnconfirmedReadback);
+        let err = service.switch_oyrein_profile_manual_checked(2, OYREIN_DEVICE_ID).unwrap_err();
+        assert!(err.contains("未确认"));
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 2);
+        let state = service.live_state();
+        let view = state.runtime.devices.iter().find(|v| v.device_id == OYREIN_DEVICE_ID).unwrap();
+        assert_eq!(view.state, "error");
+        assert!(view.error.as_deref().unwrap_or("").contains("未确认"));
+        assert!(!state.activity.is_empty());
+    }
+
+    #[test]
+    fn oyrein_auto_debounces_writes_once_restores_and_acknowledges_manual_takeover() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0086);
+        let service = real_service(temp.path(), &fake);
+        service.refresh_oyrein_presence();
+        assert!(service.select_device(OYREIN_DEVICE_ID).is_ok());
+        service.upsert_scene(scene_for("game.exe", TargetSpec::Onboard { slot: 2 })).unwrap();
+        let mut tick = OyreinLoop::new();
+        let mut settings = service.store.settings();
+        settings.debounce_ms = 60;
+        let scenes = service.store.scenes();
+        let game = fake_app("game.exe");
+        let other = fake_app("notes.exe");
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&other), false, &mut tick);
+        let after_unrelated = fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count();
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        // First evaluation only starts the debounce at current time.
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), after_unrelated, "first target evaluation must only arm the debounce");
+        assert_eq!(tick.state.view.state, "candidate");
+        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(50));
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1);
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, Some(0));
+        let snapshot = service.oyrein_snapshot();
+        assert_eq!(snapshot.active_profile, Some(2));
+        let mut runtime = AutoRuntime::default();
+        oyrein_runtime_project(&mut runtime, &snapshot, &service.oyrein_auto, Some(&tick));
+        assert_eq!(runtime.devices[0].state, "switched");
+        assert_eq!(runtime.devices[0].active_profile, 2);
+        assert!(service.store.activity().iter().any(|e| e.source == "auto" && e.kind == "auto" && e.profile == Some(2) && e.title.contains("由刃")), "confirmed automatic switch must be recorded");
+        // Repeated tick on the same foreground must not write again.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1);
+        // Leaving the target restores exactly once to original slot 1.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&other), false, &mut tick);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(1));
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, None);
+        assert_eq!(tick.state.view.state, "restored");
+        assert!(service.store.activity().iter().any(|e| e.source == "auto" && e.kind == "auto" && e.profile == Some(1)), "restore must be recorded");
+
+        // Again target game.exe; tick starts a fresh candidate and switches.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(50));
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
+        let before_page = fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count();
+        // Original page SET through the raw bridge sets manual epoch on its ack.
+        let token = service.oyrein_bridge_open("373e:0086:fake").unwrap();
+        let mut lease = [0u8; 64]; lease[2] = 2; lease[3] = 1; lease[5] = 0x05; lease[6] = 3;
+        service.oyrein_bridge_send(token, &lease).unwrap();
+        let ack = service.oyrein_bridge_receive(token).unwrap();
+        assert_eq!(ack[0], 0xA1);
+        assert_eq!(service.oyrein_snapshot().manual_epoch, 1);
+        service.oyrein_bridge_close(token);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), before_page + 1);
+        // Same application: manual page choice is the new baseline, no overwrite.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), before_page + 1);
+        assert_eq!(tick.state.view.active_profile, 3);
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, None);
+        // Manual takeover cleared the old restore point; leaving doesn't restore.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&other), false, &mut tick);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(3));
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), before_page + 1);
+        // A new foreground application resumes normal rule behavior.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(50));
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, Some(2));
+    }
+
+    #[test]
+    fn unconfirmed_auto_backs_off_and_records_error_until_one_bounded_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0086);
+        let service = real_service(temp.path(), &fake);
+        service.refresh_oyrein_presence();
+        service.upsert_scene(scene_for("game.exe", TargetSpec::Onboard { slot: 2 })).unwrap();
+        let settings = service.store.settings();
+        let scenes = service.store.scenes();
+        let game = fake_app("game.exe");
+        let mut tick = OyreinLoop::new();
+        fake.actions.lock().unwrap().push_back(FakeAction::UnconfirmedReadback);
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1);
+        assert_eq!(tick.state.view.state, "error");
+        assert!(tick.state.view.error.as_deref().is_some_and(|e| !e.is_empty()));
+        assert!(service.store.activity().iter().any(|e| e.source == "auto" && e.kind == "error"));
+        // The foreground is unchanged. Only the elapsed retry window unlocks
+        // another evaluation; no immediate tight-loop SET is emitted.
+        tick.state.last_failure = Some(("expired-for-test".into(), Instant::now() - Duration::from_secs(4)));
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 2);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
+        assert_eq!(tick.state.view.state, "switched");
+    }
+
+    #[test]
+    fn unconfirmed_manual_holds_current_app_and_fresh_probe_resolves_the_slot() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0085);
+        let service = real_service(temp.path(), &fake);
+        service.refresh_oyrein_presence();
+        service.select_device(OYREIN_DEVICE_ID).unwrap();
+        assert!(service.switch_oyrein_profile_manual_checked(3, OYREIN_DEVICE_ID).is_ok());
+        fake.writes.lock().unwrap().clear();
+        // Acknowledged, but independent readback returns slot 1.
+        fake.actions.lock().unwrap().push_back(FakeAction::UnconfirmedReadback);
+        assert!(service.switch_oyrein_profile_manual_checked(2, OYREIN_DEVICE_ID).is_err());
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1);
+        assert!(service.live_state().runtime.devices.iter().find(|v| v.device_id == OYREIN_DEVICE_ID).unwrap().error.is_some());
+        service.upsert_scene(scene_for("game.exe", TargetSpec::Onboard { slot: 2 })).unwrap();
+        let settings = service.store.settings();
+        let scenes = service.store.scenes();
+        let game = fake_app("game.exe");
+        let mut tick = OyreinLoop::new();
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1, "same app must not automatically resend the uncertain manual SET");
+        assert_eq!(tick.state.view.state, "error", "uncertain outcome is held until an independent read succeeds");
+        assert_eq!(tick.state.view.active_profile, 3, "last confirmed slot stays distinct from the unknown outcome");
+        assert!(tick.state.view.error.is_some());
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, None);
+        // The background read-only probe is the independent evidence. It
+        // learns the actual slot without sending any SET.
+        service.refresh_oyrein_presence();
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(1));
+        assert!(service.oyrein_snapshot().error.is_none());
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1, "resolved slot is a baseline, not an automatic rule target");
+        assert_eq!(tick.state.view.state, "observing");
+        assert_eq!(tick.state.view.active_profile, 1, "fresh independent readback reports actual slot");
+        assert!(tick.state.view.error.is_none());
+        let live = service.live_state();
+        let view = live.runtime.devices.iter().find(|v| v.device_id == OYREIN_DEVICE_ID).unwrap();
+        assert_eq!(view.state, "observing");
+        assert_eq!(view.active_profile, 1);
+        assert!(view.error.is_none());
+        // Old app leaves; the failed attempt does not leave a restore target.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&fake_app("notes.exe")), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(1));
+        // A new app can use normal automatic rules and save the observed
+        // slot 1 as its origin for a later restore.
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 2);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, Some(0));
     }
 
     #[test]

@@ -1433,7 +1433,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "huan-core"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "encoding_rs",
  "hidapi",
@@ -1443,12 +1443,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "time",
+ "windows-sys 0.61.2",
  "winreg 0.55.0",
 ]
 
 [[package]]
 name = "huan-hub-local"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "huan-core",
  "serde",

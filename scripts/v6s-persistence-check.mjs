@@ -126,7 +126,11 @@ assert.match(uiSource, /closeDisabled\?: boolean/, "Modal must support closeDisa
 assert.match(uiSource, /closeDisabled=\{busy\}/, "ConfirmDialog must pass closeDisabled={busy}");
 
 const serviceSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/service.rs"), "utf8");
-assert.match(serviceSource, /struct V6sAutoShared/, "service.rs must coordinate V6S manual/auto switch via V6sAutoShared");
+assert.match(
+  serviceSource,
+  /(?:struct V6sAutoShared\b|type V6sAutoShared\s*=\s*ExternalShared\s*;)/,
+  "service.rs must coordinate V6S manual/auto switch via V6sAutoShared (shared engine alias is allowed)",
+);
 assert.match(serviceSource, /wait_timeout\(guard, remaining\)/, "ScyroxSingleFlightSlot::wait must bound wait time");
 
 const storeSource = fs.readFileSync(path.join(repoRoot, "crates/huan-core/src/store.rs"), "utf8");

@@ -160,6 +160,7 @@ export function AutoPage({
   const [simulating, setSimulating] = useState<string | null>(null);
   const [newLocalName, setNewLocalName] = useState("");
   const [savingLocal, setSavingLocal] = useState(false);
+  const [manualSlotBusy, setManualSlotBusy] = useState<number | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickDock, setQuickDock] = useState<QuickDock>(readQuickDock);
   const [quickTop, setQuickTop] = useState(142);
@@ -180,6 +181,23 @@ export function AutoPage({
   const presentation = statePresentation(pausedAtRest ? "disabled" : runtimeState);
   const RuntimeIcon = presentation.Icon;
   const selectedLocals = localProfiles.filter((profile) => profile.deviceId === selectedDevice?.id);
+  const selectedIsOyrein = selectedDevice?.modelKey === "oyrein-pong-zero";
+  const selectedCanLocal = Boolean(selectedDevice && !selectedIsOyrein);
+  const switchOyreinSlot = async (slot: number) => {
+    if (!selectedDevice || selectedIsOyrein === false || manualSlotBusy !== null) return;
+    setManualSlotBusy(slot);
+    try {
+      const next = await api.switchProfile(slot, selectedDevice.id);
+      onLive(next);
+      notify(`已切换到配置 ${slot}，回读一致`, "success");
+    } catch (error) {
+      // The backend never retries a possibly delivered SET. Re-read snapshot
+      // before asking the user whether to retry a failed confirmation.
+      notify(errorMessage(error), "error");
+    } finally {
+      setManualSlotBusy(null);
+    }
+  };
   const dockSide = quickDock.endsWith("left") ? "left" : "right";
   const matchedSceneLabel = (id?: string | null) => {
     if (!id) return null;
@@ -350,7 +368,7 @@ export function AutoPage({
   };
 
   const saveCurrentAsLocal = async () => {
-    if (!selectedDevice || !live.device || savingLocalRef.current) return;
+    if (!selectedDevice || !selectedCanLocal || !live.device || savingLocalRef.current) return;
     const name = newLocalName.trim();
     if (!name) {
       notify("请先填写本地配置名称，例如“修图 1600”", "error");
@@ -524,7 +542,7 @@ export function AutoPage({
           <div className="v2-runtime-grid">
             {live.devices.map((device) => {
               const view = live.runtime.devices.find((item) => item.deviceId === device.id);
-              const localActive = localProfiles.find(
+              const localActive = device.modelKey === "oyrein-pong-zero" ? undefined : localProfiles.find(
                 (profile) => profile.id === (view?.activeLocalProfileId ?? device.activeLocalProfileId),
               );
               const rawState = device.connected ? (view?.state ?? "idle") : "offline";
@@ -688,7 +706,25 @@ export function AutoPage({
         </section>
 
         <aside className="v2-auto-side">
-          <section className="panel v2-local-panel">
+          {selectedIsOyrein && <section className="panel v2-local-panel">
+            <div className="v2-side-head">
+              <div><h2>手动选择板载配置</h2></div>
+            </div>
+            <div className="v2-local-list">
+              {[1, 2, 3].map((slot) => (
+                <div key={slot} className={`v2-local-row ${selectedDevice?.activeProfile === slot ? "is-active" : ""}`}>
+                  <div className="v2-local-main"><b>配置 {slot}</b></div>
+                  <Button
+                    variant={selectedDevice?.activeProfile === slot ? "primary" : "secondary"}
+                    loading={manualSlotBusy === slot}
+                    disabled={!selectedDevice?.connected || manualSlotBusy !== null}
+                    onClick={() => void switchOyreinSlot(slot)}
+                  >切换</Button>
+                </div>
+              ))}
+            </div>
+          </section>}
+          {selectedCanLocal && <section className="panel v2-local-panel">
             <div className="v2-side-head">
               <div>
                 <h2>本地软件配置</h2>
@@ -739,6 +775,7 @@ export function AutoPage({
               </div>
             )}
           </section>
+          }
         </aside>
       </div>
 

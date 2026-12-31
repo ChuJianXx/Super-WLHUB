@@ -8,6 +8,7 @@ import { DevicePage } from "./pages/DevicePage";
 import { ProfilesPage, type PendingProfileSwitch } from "./pages/ProfilesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { V6sProviderPage } from "./components/V6sProviderPage";
+import { OyreinProviderPage } from "./components/OyreinProviderPage";
 import type {
   ActivityEvent,
   BackupInfo,
@@ -143,7 +144,7 @@ function HubApp() {
       await api.refreshDevice();
       const data = await api.bootstrap();
       applyBootstrap(data);
-      notify(data.connected ? "设备状态已刷新" : "已重新扫描，等待兼容的万灵设备", data.connected ? "success" : "info");
+      notify(data.connected ? "设备状态已刷新" : "已重新扫描，等待兼容设备", data.connected ? "success" : "info");
     } catch (error) {
       notify(errorMessage(error), "error");
     } finally {
@@ -391,10 +392,12 @@ function HubApp() {
       ? `${selectedInfo.displayName} · ${selectedInfo.connectionLabel} · 固件 ${selectedInfo.firmware}`
       : onlineCount > 0
         ? `${onlineCount} 台万灵设备在线`
-        : "等待万灵设备连接";
+        : "等待兼容设备连接";
   const statusTone = demo || sleeping ? "amber" : live.connected ? "mint" : "red";
   const changeScenes = (next: SceneRule[]) => setScenes(next);
   const selectedProviderIsScyrox = Boolean(live.selectedDeviceId?.startsWith("scyrox-v6s-"));
+  const selectedProviderIsOyrein = selectedInfo?.modelKey === "oyrein-pong-zero";
+  const hasOyreinDevice = live.devices.some((item) => item.modelKey === "oyrein-pong-zero");
   const hasScyroxDevice = live.devices.some((item) => item.id.startsWith("scyrox-v6s-"));
   const retainV6sPage = hasScyroxDevice || selectedProviderIsScyrox;
   if (page === "device") {
@@ -444,7 +447,7 @@ function HubApp() {
             </div>
           )}
           <RetainedDevicePage
-              active={page === "device" && !selectedProviderIsScyrox}
+              active={page === "device" && !selectedProviderIsScyrox && !selectedProviderIsOyrein}
               live={live}
               profileMeta={profileMeta}
               activity={activity}
@@ -466,6 +469,17 @@ function HubApp() {
               onLive={(next) => applyLive(next as LiveState)}
             />
           )}
+          {(selectedProviderIsOyrein || hasOyreinDevice) && (
+            <div
+              className="retained-oyrein-page"
+              style={{ display: selectedProviderIsOyrein && (page === "device" || page === "profiles") ? "block" : "none" }}
+              aria-hidden={!(selectedProviderIsOyrein && (page === "device" || page === "profiles"))}
+            >
+              <OyreinProviderPage
+                active={selectedProviderIsOyrein && (page === "device" || page === "profiles")}
+              />
+            </div>
+          )}
           {page === "auto" && (
             <AutoPage
               live={live}
@@ -477,7 +491,7 @@ function HubApp() {
               onNavigate={(next) => void navigate(next)}
             />
           )}
-          {page === "profiles" && !selectedProviderIsScyrox && (
+          {page === "profiles" && !selectedProviderIsScyrox && !selectedProviderIsOyrein && (
             <ProfilesPage
               key={live.selectedDeviceId ?? "none"}
               live={live}

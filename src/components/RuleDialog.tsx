@@ -325,7 +325,9 @@ export function RuleDialog({
           <div className="scene-target-table">
             {devices.map((device) => {
               const visible = scope === "all" || selectedDevices.includes(device.id);
-              const profiles = localProfiles.filter((profile) => profile.deviceId === device.id);
+              const profiles = device.modelKey === "oyrein-pong-zero"
+                ? []
+                : localProfiles.filter((profile) => profile.deviceId === device.id);
               const value = deviceTargets[device.id] ?? "";
               return (
                 <div key={device.id} className={`scene-target-row ${visible ? "" : "is-muted"}`}>

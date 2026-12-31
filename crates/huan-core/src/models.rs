@@ -1081,13 +1081,31 @@ impl SceneRule {
                     .is_some_and(|v| {
                         crate::catalog::find_by_key(v).is_some()
                             || v == crate::scyrox::V6S_MODEL_KEY
+                            || v == crate::oyrein::OYREIN_MODEL_KEY
                     });
             if !valid {
                 return Err(format!("场景目标键无效：{key}"));
             }
         }
-        for target in self.targets.values() {
+        for (key, target) in &self.targets {
             target.validate()?;
+            let default_applies_oyrein = self.scope == "all"
+                || (self.scope == "devices"
+                    && self.device_ids.iter().any(|id| id == crate::oyrein::OYREIN_DEVICE_ID));
+            let identity_is_oyrein = key.as_str() == format!("device:{}", crate::oyrein::OYREIN_DEVICE_ID).as_str()
+                || key.as_str() == format!("model:{}", crate::oyrein::OYREIN_MODEL_KEY).as_str()
+                || (key == "default" && default_applies_oyrein);
+            if !identity_is_oyrein {
+                continue;
+            }
+            if let TargetSpec::Local { .. } = target {
+                return Err("由刃场景目标不支持软件本地配置".into());
+            }
+            if let TargetSpec::Onboard { slot } = target {
+                if !(1..=crate::oyrein::OYREIN_PROFILE_COUNT).contains(slot) {
+                    return Err("由刃场景目标仅支持板载配置 1..3".into());
+                }
+            }
         }
         Ok(())
     }
@@ -1685,5 +1703,66 @@ mod v2_profile_persistence_tests {
         assert!(extended.validate_and_normalize().is_ok());
         curve_changed.beast_x_v2.as_mut().unwrap().dynamic_dpi.points[0].ratio_hundredths = 801;
         assert!(curve_changed.validate_and_normalize().is_err());
+    }
+}
+
+#[cfg(test)]
+mod oyrein_target_policy_tests {
+    use super::*;
+
+    fn scene(scope: &str, ids: &[&str], targets: &[(&str, TargetSpec)]) -> SceneRule {
+        SceneRule {
+            id: "oyrein-policy".into(),
+            process_name: "game.exe".into(),
+            window_title_contains: String::new(),
+            enabled: true,
+            scope: scope.into(),
+            device_ids: ids.iter().map(|id| (*id).to_string()).collect(),
+            targets: targets.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect(),
+            note: String::new(),
+            created_at: now_iso(),
+        }
+    }
+
+    fn rejects(mut value: SceneRule) -> bool {
+        value.validate().is_err()
+    }
+
+    #[test]
+    fn oyrein_accepts_only_onboard_one_to_three_and_keep_for_each_identity() {
+        let device = "device:oyrein-pong-zero";
+        let model = "model:oyrein-pong-zero";
+        for slot in 1..=3 {
+            assert!(scene("devices", &["oyrein-pong-zero"], &[(device, TargetSpec::Onboard { slot })]).validate().is_ok());
+            assert!(scene("all", &[], &[(model, TargetSpec::Onboard { slot })]).validate().is_ok());
+            assert!(scene("all", &[], &[("default", TargetSpec::Onboard { slot })]).validate().is_ok());
+        }
+        for key in [device, model, "default"] {
+            assert!(scene("all", &[], &[(key, TargetSpec::Keep)]).validate().is_ok());
+            assert!(rejects(scene("all", &[], &[(key, TargetSpec::Local { profile_id: "local-1".into() })])), "{key}");
+            assert!(rejects(scene("all", &[], &[(key, TargetSpec::Onboard { slot: 4 })])), "{key}");
+            assert!(rejects(scene("all", &[], &[(key, TargetSpec::Onboard { slot: 0 })])), "{key}");
+        }
+        assert!(rejects(scene("devices", &["oyrein-pong-zero"], &[("default", TargetSpec::Onboard { slot: 4 })])));
+        assert!(rejects(scene("devices", &["oyrein-pong-zero", "demo-huan"], &[("default", TargetSpec::Onboard { slot: 4 })])));
+    }
+
+    #[test]
+    fn shared_default_check_does_not_restrict_explicit_non_oyrein_targets() {
+        // An Oyrein-scoped scene can still carry explicit Huan/V6S targets.
+        let mut mixed = scene("devices", &["oyrein-pong-zero"], &[
+            ("device:oyrein-pong-zero", TargetSpec::Onboard { slot: 3 }),
+            ("device:scyrox-v6s-receiver", TargetSpec::Onboard { slot: 4 }),
+            ("model:huan", TargetSpec::Onboard { slot: 4 }),
+        ]);
+        assert!(mixed.validate().is_ok(), "{:?}", mixed.validate());
+        // The "all devices" default is shared with Oyrein and therefore may
+        // not target slot 4 or a software profile. This is a deliberate
+        // compatibility constraint on a new global fallback.
+        assert!(rejects(scene("all", &[], &[("default", TargetSpec::Onboard { slot: 4 })])));
+        // A Huan-only device scope does not reach Oyrein.
+        assert!(scene("devices", &["demo-huan"], &[("default", TargetSpec::Onboard { slot: 4 })]).validate().is_ok());
+        assert!(scene("all", &[], &[("model:scyrox-v6s", TargetSpec::Onboard { slot: 4 })]).validate().is_ok());
+        assert!(scene("all", &[], &[("model:huan", TargetSpec::Onboard { slot: 4 })]).validate().is_ok());
     }
 }
