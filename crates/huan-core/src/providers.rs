@@ -7,6 +7,7 @@
 pub enum ProviderKind {
     Huan,
     Scyrox,
+    Oyrein,
 }
 
 pub trait DeviceProvider: Send + Sync {
@@ -21,7 +22,7 @@ pub trait DeviceProvider: Send + Sync {
 pub struct HuanProvider;
 impl DeviceProvider for HuanProvider {
     fn kind(&self) -> ProviderKind { ProviderKind::Huan }
-    fn owns_device_id(&self, id: &str) -> bool { !id.starts_with("scyrox-v6s-") }
+    fn owns_device_id(&self, id: &str) -> bool { !id.starts_with("scyrox-v6s-") && !id.starts_with("oyrein-") }
     fn owns_model_key(&self, key: &str) -> bool { crate::catalog::find_by_key(key).is_some() }
     fn profile_slots(&self) -> u8 { crate::models::PROFILE_COUNT }
 }
@@ -34,9 +35,17 @@ impl DeviceProvider for ScyroxProvider {
     fn profile_slots(&self) -> u8 { 4 }
 }
 
+pub struct OyreinProvider;
+impl DeviceProvider for OyreinProvider {
+    fn kind(&self) -> ProviderKind { ProviderKind::Oyrein }
+    fn owns_device_id(&self, id: &str) -> bool { id == crate::oyrein::OYREIN_DEVICE_ID }
+    fn owns_model_key(&self, key: &str) -> bool { key == crate::oyrein::OYREIN_MODEL_KEY }
+    fn profile_slots(&self) -> u8 { crate::oyrein::OYREIN_PROFILE_COUNT }
+}
+
 /// Registration is explicit and ordered; brand-specific providers precede the
 /// legacy Huan fallback. Adding a brand adds one implementation and entry here.
-pub static PROVIDERS: &[&dyn DeviceProvider] = &[&ScyroxProvider, &HuanProvider];
+pub static PROVIDERS: &[&dyn DeviceProvider] = &[&OyreinProvider, &ScyroxProvider, &HuanProvider];
 
 /// Runtime-enumerated devices of non-Huan providers are not copied into the
 /// persisted Huan catalog. Scene validation uses this allowlist so rules may
@@ -73,5 +82,8 @@ mod tests {
         assert_eq!(provider_for_model_key("scyrox-v6s").unwrap().profile_slots(), 4);
         assert_eq!(provider_for_model_key("huan").unwrap().profile_slots(), 3);
         assert!(provider_for_model_key("unknown-vendor").is_none());
+        assert_eq!(provider_for_device_id("oyrein-pong-zero").unwrap().kind(), ProviderKind::Oyrein);
+        assert_eq!(provider_for_model_key("oyrein-pong-zero").unwrap().profile_slots(), 3);
+        assert!(!is_registered_external_device_id("oyrein-pong-zero-other"));
     }
 }

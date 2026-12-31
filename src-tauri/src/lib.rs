@@ -60,6 +60,10 @@ async fn cmd_switch_profile(
             let id = device_id.as_deref().ok_or_else(|| "缺少设备标识".to_string())?;
             service.switch_scyrox_profile_manual_checked(profile, id)
         }
+        Some(ProviderKind::Oyrein) => {
+            let id = device_id.as_deref().ok_or_else(|| "缺少设备标识".to_string())?;
+            service.switch_oyrein_profile_manual_checked(profile, id)
+        }
         Some(ProviderKind::Huan) | None => {
             service.switch_profile_manual(profile, device_id.as_deref())
         }
@@ -417,6 +421,78 @@ async fn cmd_clear_receiver_image_expressions(state: HubState<'_>, device_id: Op
 }
 
 #[tauri::command]
+async fn cmd_oyrein_interfaces(
+    state: HubState<'_>,
+) -> Result<Vec<huan_core::oyrein::OyreinInterface>, String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.oyrein_interfaces())
+        .await
+        .map_err(|error| format!("由刃接口枚举任务异常：{error}"))?
+}
+
+#[tauri::command]
+fn cmd_oyrein_page_active(state: HubState<'_>, active: bool) {
+    state.oyrein_set_page_active(active);
+}
+
+#[tauri::command]
+fn cmd_oyrein_open_external(url: String) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    let allowed_prefix = lower.starts_with("https://github.com/")
+        || lower.starts_with("https://api.github.com/")
+        || lower.starts_with("https://wwbwg.lanzouv.com/");
+    if !allowed_prefix || url.chars().any(|c| c.is_control() || c == ' ' || c == '"') {
+        return Err("不支持的由刃外部链接".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("打开由刃外部链接失败：{error}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = &url;
+        Err("当前系统未配置外部链接打开方式".into())
+    }
+}
+
+#[tauri::command]
+async fn cmd_oyrein_open(state: HubState<'_>, id: String) -> Result<u64, String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.oyrein_bridge_open(&id))
+        .await
+        .map_err(|error| format!("由刃通道打开任务异常：{error}"))?
+}
+
+#[tauri::command]
+fn cmd_oyrein_close(state: HubState<'_>, token: u64) {
+    state.oyrein_bridge_close(token);
+}
+
+#[tauri::command]
+async fn cmd_oyrein_send(
+    state: HubState<'_>,
+    token: u64,
+    report: Vec<u8>,
+) -> Result<(), String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.oyrein_bridge_send(token, &report))
+        .await
+        .map_err(|error| format!("由刃报告发送任务异常：{error}"))?
+}
+
+#[tauri::command]
+async fn cmd_oyrein_receive(state: HubState<'_>, token: u64) -> Result<Vec<u8>, String> {
+    let service = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || service.oyrein_bridge_receive(token).map(|reply| reply.to_vec()))
+        .await
+        .map_err(|error| format!("由刃报告接收任务异常：{error}"))?
+}
+
+#[tauri::command]
 fn cmd_select_device(state: HubState<'_>, id: String) -> Result<LiveState, String> {
     state.select_device(&id)
 }
@@ -757,6 +833,13 @@ pub fn run() {
             cmd_restore_receiver_images_from_latest_export,
             cmd_clear_receiver_image_expressions,
             cmd_select_device,
+            cmd_oyrein_interfaces,
+            cmd_oyrein_page_active,
+            cmd_oyrein_open_external,
+            cmd_oyrein_open,
+            cmd_oyrein_close,
+            cmd_oyrein_send,
+            cmd_oyrein_receive,
             cmd_upsert_scene,
             cmd_delete_scene,
             cmd_reorder_scenes,
@@ -786,9 +869,40 @@ pub fn run() {
             let start_minimized = args.iter().any(|arg| arg == "--minimized")
                 || service_for_setup.live_state().settings.start_minimized;
             let force_show = args.iter().any(|arg| arg == "--show");
-            let window = app
-                .get_webview_window("main")
-                .ok_or_else(|| "主窗口未创建".to_string())?;
+            // The main window is created in code (tauri.conf: create=false) so
+            // navigation can be checked in WebView2. A link inside the embedded
+            // Oyrein page must never replace that page with a remote site; the
+            // original cloud-drive handler uses location.assign() after copying
+            // its code, which bypasses an anchor click preventDefault. Allow
+            // app-local/protocol navigations; for the documented upstream
+            // https destinations, hand off to the system browser instead.
+            let window_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+                .ok_or_else(|| "主窗口配置不存在".to_string())?;
+            let main_window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)
+                .map_err(|error| format!("创建主窗口失败：{error}"))?
+                .on_navigation(|url| {
+                    if url.scheme() == "https" {
+                        let host = url.host_str().unwrap_or("");
+                        if matches!(host, "github.com" | "api.github.com" | "wwbwg.lanzouv.com") {
+                            let target = url.as_str().to_string();
+                            if let Err(error) = cmd_oyrein_open_external(target) {
+                                eprintln!("无法打开由刃外部链接：{error}");
+                            }
+                            return false;
+                        }
+                        return false;
+                    }
+                    true
+                })
+                .build()
+                .map_err(|error| format!("创建主窗口失败：{error}"))?;
+            let window = main_window;
             if !start_minimized || force_show {
                 let _ = window.show();
                 let _ = window.set_focus();

@@ -143,6 +143,11 @@ pub fn policy_for_key(model_key: &str) -> Option<&'static ModelAdapterPolicy> {
 }
 
 pub fn real_writes_allowed(model_key: &str) -> bool {
+    // Oyrein uses its own provider/bridge and must never be opened by the
+    // Huan mutation commands, even if a compatible record were injected.
+    if model_key == crate::oyrein::OYREIN_MODEL_KEY {
+        return false;
+    }
     matches!(
         policy_for_key(model_key).map(|policy| policy.write_rollout),
         Some(WriteRollout::VerifiedHuanOnly | WriteRollout::ProtocolSupported)

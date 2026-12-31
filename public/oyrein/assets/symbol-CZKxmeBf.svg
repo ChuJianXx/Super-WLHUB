@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="#252a2f">
+  <style>@media (prefers-color-scheme: dark) { svg { fill: #bddd8e } }</style>
+  <g id="half">
+    <path d="M11 7.85a32 32 0 0 1 42 0l-8.2 9.7a19.25 19.25 0 0 0-25.6 0Z"/>
+    <path d="M7.16 11.83A32 32 0 0 0 .57 38H25l8-12H13.71a19.25 19.25 0 0 1 1.69-4.1Z"/>
+  </g>
+  <use href="#half" transform="rotate(180 32 32)"/>
+</svg>

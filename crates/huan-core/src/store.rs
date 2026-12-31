@@ -1060,7 +1060,7 @@ impl Store {
             .map(|device| device.id.clone())
             .collect::<HashSet<_>>();
         let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
-            crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() == crate::providers::ProviderKind::Scyrox)
+            crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() != crate::providers::ProviderKind::Huan)
         });
         if !external_real_selected && !state
             .selected_device_id
@@ -1216,7 +1216,7 @@ fn ensure_mode_seed(state: &mut PersistedState, demo_mode: bool) {
         .and_then(|id| state.devices.iter().find(|device| &device.id == id))
         .is_some_and(|device| device.demo == demo_mode);
     let external_real_selected = !demo_mode && state.selected_device_id.as_deref().is_some_and(|id| {
-        crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() == crate::providers::ProviderKind::Scyrox)
+        crate::providers::provider_for_device_id(id).is_some_and(|p| p.kind() != crate::providers::ProviderKind::Huan)
     });
     if !mode_has_selected && !external_real_selected {
         state.selected_device_id = state
@@ -1427,8 +1427,32 @@ fn validate_scene_references(state: &PersistedState, scene: &SceneRule) -> Resul
                     ));
                 }
             }
+            if device_id == crate::oyrein::OYREIN_DEVICE_ID {
+                if matches!(target, TargetSpec::Local { .. }) {
+                    return Err("由刃设备不支持本地软件配置目标".into());
+                }
+                if let TargetSpec::Onboard { slot } = target {
+                    if !(1..=crate::oyrein::OYREIN_PROFILE_COUNT).contains(slot) {
+                        return Err("由刃场景目标仅支持板载配置 1..3".into());
+                    }
+                }
+            }
         } else if key == "model:" || key.starts_with("model:") || key == "default" {
-            if matches!(target, TargetSpec::Local { .. }) {
+            let default_applies_oyrein = scene.scope == "all"
+                || (scene.scope == "devices"
+                    && scene.device_ids.iter().any(|id| id == crate::oyrein::OYREIN_DEVICE_ID));
+            let key_is_oyrein = key.as_str() == format!("model:{}", crate::oyrein::OYREIN_MODEL_KEY).as_str()
+                || (key == "default" && default_applies_oyrein);
+            if key_is_oyrein {
+                if matches!(target, TargetSpec::Local { .. }) {
+                    return Err("由刃设备不支持本地软件配置目标".into());
+                }
+                if let TargetSpec::Onboard { slot } = target {
+                    if !(1..=crate::oyrein::OYREIN_PROFILE_COUNT).contains(slot) {
+                        return Err("由刃场景目标仅支持板载配置 1..3".into());
+                    }
+                }
+            } else if matches!(target, TargetSpec::Local { .. }) {
                 return Err("default 或型号级目标不能直接引用设备专属的本地配置".into());
             }
         }
@@ -1752,6 +1776,45 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.debounce_ms = 5000;
         assert!(store.update_settings(settings).is_err());
+    }
+
+    #[test]
+    fn oyrein_scene_validation_is_enforced_on_persistence_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.ensure_mode_seed(true).unwrap();
+        let seeded = store.scenes().len();
+        let mut valid = sample_scene("oyrein-valid", "game.exe", TargetSpec::Onboard { slot: 3 });
+        valid.scope = "devices".into();
+        valid.device_ids = vec![crate::oyrein::OYREIN_DEVICE_ID.into()];
+        valid.targets = BTreeMap::from([
+            ("device:oyrein-pong-zero".into(), TargetSpec::Onboard { slot: 3 }),
+            ("default".into(), TargetSpec::Onboard { slot: 2 }),
+        ]);
+        store.upsert_scene(valid.clone()).unwrap();
+        assert_eq!(store.scenes().len(), seeded + 1);
+        let saved = store.scenes().into_iter().find(|scene| scene.id == "oyrein-valid").unwrap();
+        assert_eq!(saved.targets["device:oyrein-pong-zero"], TargetSpec::Onboard { slot: 3 });
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(reopened.scenes(), store.scenes());
+
+        for key in ["device:oyrein-pong-zero", "model:oyrein-pong-zero", "default"] {
+            for bad in [TargetSpec::Onboard { slot: 4 }, TargetSpec::Local { profile_id: "local-1".into() }] {
+                let mut invalid = valid.clone();
+                invalid.id = format!("oyrein-bad-{key}-{bad:?}");
+                invalid.targets.insert(key.into(), bad);
+                assert!(store.upsert_scene(invalid).is_err(), "{key}");
+            }
+        }
+        // A global default is consumed by Oyrein too, regardless of which
+        // device the user was viewing when it was authored.
+        let mut global_bad = sample_scene("global-bad", "other.exe", TargetSpec::Onboard { slot: 1 });
+        global_bad.targets.insert("default".into(), TargetSpec::Onboard { slot: 4 });
+        assert!(store.upsert_scene(global_bad).is_err());
+        let mut global_ok = sample_scene("global-ok", "other.exe", TargetSpec::Onboard { slot: 1 });
+        global_ok.targets.insert("default".into(), TargetSpec::Onboard { slot: 3 });
+        assert!(store.upsert_scene(global_ok).is_ok());
+        assert_eq!(store.scenes().len(), seeded + 2, "rejected drafts must not replace the valid persisted scene");
     }
 
     #[test]

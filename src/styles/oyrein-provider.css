@@ -1,0 +1,66 @@
+/* Minimal host/embed layout only. The embedded SuperOyrein UI owns all of its
+   own theme, spacing, typography, panels and interactions. */
+
+/* On the Oyrein device/config pages the shell becomes a single flex column:
+   the device switcher keeps its natural height and the host frame takes the
+   remaining space. This avoids a second, nested scroll region between the
+   WLHUB shell and the original page. */
+.app-main:has(> .retained-oyrein-page:not([aria-hidden="true"])) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.retained-oyrein-page {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  padding: 0;
+}
+
+.retained-oyrein-page:not([aria-hidden="true"]) {
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+.oyrein-provider-page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 14px;
+}
+
+.oyrein-provider-page iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: inherit;
+  background: #252a2f;
+}
+
+.oyrein-provider-choice-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(18, 29, 26, 0.46);
+}
+
+.oyrein-provider-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, 100%);
+  padding: 24px;
+}
+
+.oyrein-provider-choice h2 {
+  margin: 0 0 2px;
+}

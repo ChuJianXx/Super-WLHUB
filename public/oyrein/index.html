@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#25292d" />
+    <link rel="icon" type="image/svg+xml" href="/oyrein/assets/symbol-CZKxmeBf.svg" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/oyrein/assets/GrandBold-B8lHulGN.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/oyrein/assets/MiSans-Bold-BTissguK.woff2" />
+    <link rel="preload" as="image" href="/oyrein/assets/pongzero-BMIq97A5.webp" />
+    <style>
+      html { background: #252a2f; }
+      #boot { position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; color: #252a2f; }
+      .boot-sheet { position: absolute; inset: 0; background: #bddd8e; }
+      .boot-mark { position: relative; width: min(104px, 21vmin); aspect-ratio: 1; }
+      .boot-mark i { position: absolute; inset: 0; background: currentColor; mask: url('/oyrein/assets/symbol-CZKxmeBf.svg') center / contain no-repeat; }
+      .boot-mark i:nth-child(1) { clip-path: polygon(0 0,100% 0,100% 34%,29% 34%); }
+      .boot-mark i:nth-child(2) { clip-path: polygon(60% 34%,100% 34%,100% 100%,71% 66%,40% 66%); }
+      .boot-mark i:nth-child(3) { clip-path: polygon(0 66%,71% 66%,100% 100%,0 100%); }
+      .boot-mark i:nth-child(4) { clip-path: polygon(0 0,29% 34%,60% 34%,40% 66%,0 66%); }
+      @media (prefers-reduced-motion: no-preference) {
+        .boot-mark i { animation: assemble .65s cubic-bezier(.16,.8,.25,1) both; }
+        .boot-mark i:nth-child(1) { --x: 0%; --y: -52%; }
+        .boot-mark i:nth-child(2) { --x: 52%; --y: 0%; animation-delay: .06s; }
+        .boot-mark i:nth-child(3) { --x: 0%; --y: 52%; animation-delay: .12s; }
+        .boot-mark i:nth-child(4) { --x: -52%; --y: 0%; animation-delay: .18s; }
+        @keyframes assemble { from { opacity: 0; transform: translate(var(--x),var(--y)) rotate(-18deg); } }
+      }
+      .boot-progress { display: none; }
+    </style>
+    <title>超级由刃驱动 | 破荒·零</title>
+    <script src="/oyrein/bridge.js"></script>
+    <script type="module" crossorigin src="/oyrein/assets/index-DP1afpFZ.js"></script>
+    <link rel="stylesheet" crossorigin href="/oyrein/assets/index-tBx8LZNf.css">
+  </head>
+  <body>
+    <div id="boot" role="progressbar" aria-label="SuperOyrein" aria-valuemin="0" aria-valuemax="100">
+      <div class="boot-sheet"></div>
+      <div class="boot-mark"><i></i><i></i><i></i><i></i></div>
+      <div class="boot-progress"><strong>PONG ZERO</strong><div><i></i></div><b>0%</b></div>
+    </div>
+    <div id="app" inert></div>
+  </body>
+</html>
