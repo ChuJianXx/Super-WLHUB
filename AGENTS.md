@@ -2,7 +2,7 @@
 
 ## 当前任务：v0.9.9 正式发布（由刃 PONG ZERO 适配）与开放的接收器写入适配
 
-当前正式基线为 v0.9.9：在 v0.9.8 的赛洛斯 V6S DPI 与万灵系 UI 基础上，新增由刃 PONG ZERO（原厂 / SUPER）支持，内嵌超级由刃（SuperOyrein）原站前端并接入本地唯一 HID 管理；验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.9.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
+当前正式基线为 v0.9.9：在 v0.9.8 的赛洛斯 V6S DPI 与万灵系 UI 基础上，新增由刃 PONG ZERO（原厂 / SUPER）支持，内嵌超级由刃（SuperOyrein）原站前端并接入本地唯一 HID 管理；项目所有者已完成整套真机测试并确认全部跑通（2026-12-31 晚）。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.9.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
 
 ## 接收器图片模块：v0.9.8 运行时只读，适配权限向所有贡献者开放
 

@@ -5,17 +5,17 @@
 面向万灵鼠标的本地配置中心。把板载配置、灯效、按键映射和宏录制放到一个桌面界面里，并可按前台应用自动切换配置。完全本地运行，无云端依赖。
 
 > [!IMPORTANT]
-> **当前正式版：v0.9.9。** 本版在 v0.9.8 基础上新增由刃 PONG ZERO（原厂 / SUPER）支持：内嵌超级由刃（SuperOyrein）原站前端并接入本地唯一 HID 管理，提供板载配置 1..3 的手动与自动切换规则、真实状态投影与活动记录；同时保留 v0.9.8 的赛洛斯 V6S DPI 与万灵系 UI。**接收器图片写入仍只读**，研究、适配、修改和提交PR的权限向所有贡献者开放，详情见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md)、[v0.9.8 发布说明](docs/RELEASE_NOTES_v0.9.8.md) 与 [协作者规则](AGENTS.md)。
+> **当前正式版：v0.9.9（真实由刃 PONG ZERO 硬件整套测试已通过）。** 本版在 v0.9.8 基础上新增由刃 PONG ZERO（原厂 / SUPER）支持：内嵌超级由刃（SuperOyrein）原站前端并接入本地唯一 HID 管理，提供板载配置 1..3 的手动与自动切换规则、真实状态投影与活动记录；同时保留 v0.9.8 的赛洛斯 V6S DPI 与万灵系 UI。**接收器图片写入仍只读**，研究、适配、修改和提交PR的权限向所有贡献者开放，详情见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md)、[v0.9.8 发布说明](docs/RELEASE_NOTES_v0.9.8.md) 与 [协作者规则](AGENTS.md)。
 
 > [!NOTE]
-> **由刃 PONG ZERO 支持范围（v0.9.9 正式发布）：** 真实硬件已验证 USB 有线 `373E:0085` 与 2.4 GHz 接收器 `373E:0086` 的只读状态、容量、原站页面渲染与按键映射读取；SUPER 0.4.11 接收器真机只读确认生产固件 `0.0.4.11`，并通过两次可逆单次 SET 抓帧确认 `0x05` 回显 ack 与独立回读（`1→2→1` 已恢复）。修复覆盖 `0x05` 回显确认、本地 target-0 版本读取、页面可见时后台让出 HID，以及 GitHub / Releases / 云盘入口经系统浏览器打开并保留原站提示。**最终应用内完整手动/自动切换、原站编辑保存、失败恢复与完整 UI 写入结算尚未在真机完成；** 详情、证据与待复核项见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md) 与 [发布后验收清单](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
+> **由刃 PONG ZERO 支持范围（v0.9.9 正式发布）：** **项目所有者已完成整套真机测试并确认全部跑通**，覆盖只读、写入与恢复、自动切换/接管/恢复及既有功能回归。真实硬件已验 USB 有线 `373E:0085` 与 2.4 GHz 接收器 `373E:0086` 的只读状态、容量、原站页面渲染与按键映射读取；SUPER 0.4.11 接收器真机确认生产固件 `0.0.4.11`，`0x05` 回显 ack 与独立回读确认、本地 target-0 版本读取、页面可见时后台让出 HID，以及 GitHub / Releases / 云盘入口经系统浏览器打开并保留原站提示均已验证。完整验收记录、证据与回归项见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
 
 ## 超级由刃（SuperOyrein）相关链接
 
 - **上游项目首页（原站前端与协议实现）**：[Nuitfanee/superoyrein](https://github.com/Nuitfanee/superoyrein)
 - **上游 Releases（SUPER 固件与版本发布）**：[Nuitfanee/superoyrein Releases](https://github.com/Nuitfanee/superoyrein/releases)
 - **上游云端固件下载**：[蓝奏云下载页](https://wwbwg.lanzouv.com/b0szcm9he)（提取码：`1234`；嵌入页面点击该入口时会复制提取码并显示原站提示）
-- **本项目的由刃适配文档**：[由刃 PONG ZERO 适配说明](docs/OYREIN_ADAPTATION.md) · [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md) · [发布后验收清单](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)
+- **本项目的由刃适配文档**：[由刃 PONG ZERO 适配说明](docs/OYREIN_ADAPTATION.md) · [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md) · [真机验收记录（v0.9.9）](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)
 
 > 超级由刃原站前端按上游 MIT 许可随本项目分发；由刃固件、厂商升级器与刷写程序不随本项目提供，Hub 本身不下载或刷写固件。来源与许可见 [第三方材料说明](THIRD-PARTY-NOTICES.md)。
 
@@ -39,7 +39,7 @@
 | 官方 HUB 目录其余11款（含影 YING、BEAST G、花•兽 Mini 等） | 已启用发现、普通配置与宏；依据官方能力表、公开 WLMouse 生产客户端与本地固件静态交叉，非本项目逐型号实机验收 |
 | BEAST X V2（有线 `36A7:A857` / 8K 接收器 `36A7:A856`） | 基础配置、专属精确LOD/BHop/传感器位置/动态DPI已接入并通过协议测试与Mock界面验证；非本项目实体验收，512B扩展屏幕仅协议解析基础 |
 | 赛洛斯 Scyrox V6S（有线/接收器 `395A:000C`） | 独立 Provider：配置、精确 LOD、赛场模式、改键与宏的真机往返验证；v0.9.8 加入 DPI 100–50000 / 步进 1 / 5 档（PAWNext1 类规格）并按万灵设计系统重做页面 |
-| 由刃 PONG ZERO（原厂/SUPER；USB 有线 `373E:0085` / 2.4 GHz 接收器 `373E:0086`） | v0.9.9 正式发布：内嵌原站前端并接入本地唯一 HID 管理；真实硬件已验只读状态、容量、原站渲染与按键映射，SUPER 接收器 target-0 固件版本 `0.0.4.11`，以及诊断工具单次 `0x05` SET 回读往返（`1→2→1`）；最终 UI 的完整手动/自动切换、原站编辑保存与恢复待按 [发布后验收清单](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md) 真机复核 |
+| 由刃 PONG ZERO（原厂/SUPER；USB 有线 `373E:0085` / 2.4 GHz 接收器 `373E:0086`） | v0.9.9 正式发布：内嵌原站前端并接入本地唯一 HID 管理；**项目所有者已完成整套真机测试并全部跑通**（只读、写入与恢复、自动切换与既有功能回归）；已验 SUPER 接收器 target-0 固件版本 `0.0.4.11` 与单次 `0x05` SET 回读往返（`1→2→1`），详见 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md) |
 | 键盘 | 暂不支持 |
 
 HUAN 8K 基础设置在本项目完成真机验证；其余目录型号与 V2 依据官方配置、公开生产客户端及本地固件静态证据启用。v0.9.9 不开放任何型号的接收器图片写入；贡献者可依照开放的适配规则补充证据和实现。
@@ -59,7 +59,7 @@ HUAN 8K 基础设置在本项目完成真机验证；其余目录型号与 V2 �
 3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.9.9_x64-setup.exe` 安装（也可在 GitHub Release 下载安装器 / 便携 ZIP，并用 `SHA256SUMS.txt` 校验）。接收器图片在本版只读。
 4. 在“我的设备”查看状态；在“配置”修改板载设置；在“自动切换”添加应用规则。
 
-v0.9.9 的由刃 PONG ZERO 适配随本版正式发布，安装包与便携版均包含原站前端资源及 `LICENSE-SuperOyrein-MIT.txt` / `NOTICE-SuperOyrein.md`。硬件验证范围与仍待真机复核的写入/恢复项目见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md) 与 [发布后验收清单](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)；开始写入验收前请先阅读清单第 0 节。
+v0.9.9 的由刃 PONG ZERO 适配随本版正式发布，安装包与便携版均包含原站前端资源及 `LICENSE-SuperOyrein-MIT.txt` / `NOTICE-SuperOyrein.md`。项目所有者已完成整套真机测试并确认全部跑通，验证范围与记录见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
 
 鼠标休眠时会保留最后读取的状态并显示“睡眠中 · 移动鼠标唤醒”，唤醒后自动刷新。首次启动或连接时自动备份当前配置；旧版数据目录继续沿用，已有设置和备份会保留并按新策略轮转。
 
