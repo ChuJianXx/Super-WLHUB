@@ -13,7 +13,7 @@ SHA-256（独立 exe）：`bf9a5c381df4e399467ea21d75926880afa8c189ec27adb38e0aa
 - [ ] 为验收使用独立数据目录，避免影响日常规则/备份。PowerShell 示例：
 
   ```powershell
-  $env:HUAN_HUB_DATA_DIR = 'E:\DSHP\逆向分析类\oyrein-native-evidence\acceptance-data-v1'
+  $env:HUAN_HUB_DATA_DIR = 'E:\DSHP\逆向分析类\oyrein-artifacts\evidence\native\acceptance-data-v1'
   & '<解压或发布目录>\Super-WLHUB.exe' --show
   ```
 

@@ -82,7 +82,7 @@
 - 真机只读记录：
   - 早期连接 USB 有线 `373e:0085`：`Online/Mouse`，活动配置 1，固件 `0.0.0.7`，电量 100%；原站页面成功读取按键映射与配置页。
   - 2026-12-31 15:20 接收器 `373e:0086`（SUPER 0.4.11）：只读探测 `active_profile=1`、`profile_count=3`；本地 target 0 的 `0x81` 返回 `0.0.4.11`；绑定 `0x8B` 显示已绑定鼠标 `373e:0085`；SUPER 扩展 GET 读得鼠标 `0.0.4.2`、接收器 `0.0.4.2`，不支持能力时不会阻断。此阶段前一轮固件字段为空是 target 选择错误。
-  - 2026-12-31 15:20 切换 SET 抓帧（接收器 target 2）：第一次写槽 2 的第 0 帧为 `A0` pending，第 1 帧起为 `A1/0x05/02` 回显；停止后独立 `read_active` 返回 `Ok(2)`；随后单次 SET 槽 1 并独立回读 `Ok(1)` 恢复。该次临时诊断脚本仅执行上述两次单次 SET+恢复，随后删除；日志 `oyrein-native-evidence/switch-timing-probe-1.log`、`receiver-super-readonly-diagnostic-2.log`、`local-firmware-probe.log`（只读 target 0 版本）。
+   - 2026-12-31 15:20 切换 SET 抓帧（接收器 target 2）：第一次写槽 2 的第 0 帧为 `A0` pending，第 1 帧起为 `A1/0x05/02` 回显；停止后独立 `read_active` 返回 `Ok(2)`；随后单次 SET 槽 1 并独立回读 `Ok(1)` 恢复。该次临时诊断脚本仅执行上述两次单次 SET+恢复，随后删除；日志位于 `oyrein-artifacts/evidence/native/`：`switch-timing-probe-1.log`、`receiver-super-readonly-diagnostic-2.log`、`local-firmware-probe.log`（只读 target 0 版本）。
    - 2026-12-31 15:59 测试候选在真实 Tauri 启动：当真实接收器处于“尚未绑定由刃鼠标”（NotLinked）时，由刃卡片仍显示，选中时给出真实错误“接收器尚未绑定由刃鼠标”，没有伪造在线设备。这是因为用户此刻在切换/充电鼠标导致绑定暂不可用，不是固件版本读取失败；此前已绑定的 2.4 GHz 与有线 100% 状态截图仍保留。
    - 2026-12-31 18:25 用户在日常数据目录中启动测试候选，并由原站页面成功手动切换配置 `2 → 1 → 2 → 1 → 3`（活动记录 `10:25:55Z`–`10:26:17Z`）；这属于原站页面发起的真实手动切换，不等同于 Hub 自动切换或最终正式 exe 的完整 UI 写入结算。正式 exe 由同一源码在 18:30 以 `--bundles nsis` 重新构建（`tauri.conf.json` 正式版描述变更），本适配层代码与测试候选一致。
 
@@ -134,7 +134,7 @@ frame-ancestors 'self'
 - 已绑定时真实硬件枚举为 `373e:0086` 接收器；原站页显示“8K 接收器 在线 100%”，进入后显示真实按键映射、导航与配置 `01 / 04`（标准）或带 SUPER 页的 `01 / 05`。修复后真机只读 `0x81` target0 返回接收器自身版本 `0.0.4.11`；原厂仅功能正常、版本字段不可读的旧现象已定位并修复。
 - 这些操作只触发读取与连接；没有执行配置切换、映射修改、参数写入、固件升级或宏写入。
 
-证据位于仓库外的 `oyrein-native-evidence/`：`EVIDENCE.md`、`profile-count-readonly-probe.log`、`final-candidate-0.9.9-oyrein-device-list.webp`、`final-candidate-0.9.9-oyrein-receiver-keymap.webp` 等；更早有线 `0085` 的截图/日志也保留在该目录。
+证据位于仓库外的 `oyrein-artifacts/evidence/native/`：`EVIDENCE.md`、`profile-count-readonly-probe.log`、`final-candidate-0.9.9-oyrein-device-list.webp`、`final-candidate-0.9.9-oyrein-receiver-keymap.webp` 等；更早有线 `0085` 的截图/日志也保留在该目录。构建/测试/发布日志在 `oyrein-artifacts/logs/v0.9.9/`，旧候选快照、上游参考与整理前备份分别在 `oyrein-artifacts/candidates/`、`upstream/`、`backups/`。
 
 ### 7.3 真机全量验收与剩余边界
 
@@ -146,7 +146,7 @@ frame-ancestors 'self'
 
 ## 8. 正式发布产物
 
-发布目录：仓库内 `release/`（gitignored；旧版 0.9.7 / 0.9.8 产物保留）；GitHub Release：[v0.9.9](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.9)。
+发布目录：仓库内 `release/`（gitignored；仅当前 v0.9.9 正式文件放在顶层，旧版 0.9.7 / 0.9.8 安装包、便携包与预览构建移入 `release/archive/` 保留）；GitHub Release：[v0.9.9](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.9)。
 
 - `Super-WLHUB.exe`（独立单文件）：16,381,440 字节；FileVersion/ProductVersion：0.9.9；构建时间 2026-12-31 18:30:43（+08:00）；SHA-256 `bf9a5c381df4e399467ea21d75926880afa8c189ec27adb38e0aa0e5c4a490d2`。
 - `Super-WLHUB_0.9.9_x64-setup.exe`（NSIS 安装器，本地与 GitHub 资产统一为连字符命名；GitHub 上传名以发布页资产列表为准）：9,165,510 字节；ProductVersion 0.9.9；SHA-256 `fdfcd1948798a60351eb69a5495ddcae676495be2c00abcb96d6a7ef495940d5`。

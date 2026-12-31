@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EVIDENCE = process.env.OYREIN_EVIDENCE_DIR || "E:\\DSHP\\逆向分析类\\oyrein-ui-evidence";
+const EVIDENCE = process.env.OYREIN_EVIDENCE_DIR || "E:\\DSHP\\逆向分析类\\oyrein-artifacts\\evidence\\ui";
 const PORT = Number(process.env.OYREIN_UI_PORT || 1437);
 const BASE = `http://127.0.0.1:${PORT}`;
 const EDGE = process.env.HUAN_EDGE || "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";

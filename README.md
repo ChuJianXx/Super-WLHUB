@@ -59,7 +59,7 @@ HUAN 8K 基础设置在本项目完成真机验证；其余目录型号与 V2 �
 3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.9.9_x64-setup.exe` 安装（也可在 GitHub Release 下载安装器 / 便携 ZIP，并用 `SHA256SUMS.txt` 校验）。接收器图片在本版只读。
 4. 在“我的设备”查看状态；在“配置”修改板载设置；在“自动切换”添加应用规则。
 
-v0.9.9 的由刃 PONG ZERO 适配随本版正式发布，安装包与便携版均包含原站前端资源及 `LICENSE-SuperOyrein-MIT.txt` / `NOTICE-SuperOyrein.md`。项目所有者已完成整套真机测试并确认全部跑通，验证范围与记录见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
+本地 `release/` 顶层只保留当前 v0.9.9 正式单文件 exe、安装器、便携 ZIP、许可与校验清单；旧版 0.9.7 / 0.9.8 安装包与便携包收在 `release/archive/`，整理前备份、旧候选、证据与日志在仓库外 `oyrein-artifacts/`（不随发行或提交）。v0.9.9 的由刃 PONG ZERO 适配随本版正式发布，安装包与便携版均包含原站前端资源及 `LICENSE-SuperOyrein-MIT.txt` / `NOTICE-SuperOyrein.md`。项目所有者已完成整套真机测试并确认全部跑通，验证范围与记录见 [v0.9.9 发布说明](docs/RELEASE_NOTES_v0.9.9.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
 
 鼠标休眠时会保留最后读取的状态并显示“睡眠中 · 移动鼠标唤醒”，唤醒后自动刷新。首次启动或连接时自动备份当前配置；旧版数据目录继续沿用，已有设置和备份会保留并按新策略轮转。
 
