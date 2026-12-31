@@ -1,7 +1,7 @@
 # Super WLHUB v0.9.9 — 由刃 PONG ZERO（原厂 / SUPER）适配
 
 日期：2026-12-31  
-状态：**已正式发布**；基于 v0.9.8，`tag v0.9.9`、GitHub Release 与 `release/` 正式安装器 / 便携 ZIP / 单文件 exe 同步；`release/` 内 0.9.7、0.9.8 历史文件保留。
+状态：**已正式发布；项目所有者已完成整套真机测试并确认全部跑通**（2026-12-31 晚）。基于 v0.9.8，`tag v0.9.9`、GitHub Release 与 `release/` 正式安装器 / 便携 ZIP / 单文件 exe 同步；`release/` 内 0.9.7、0.9.8 历史文件保留。
 
 上游项目：[Nuitfanee/superoyrein](https://github.com/Nuitfanee/superoyrein) · [上游 Releases](https://github.com/Nuitfanee/superoyrein/releases) · [上游云端下载](https://wwbwg.lanzouv.com/b0szcm9he)（提取码 `1234`）。
 
@@ -56,15 +56,15 @@
   - 接收器 `373e:0086`（修复前只读探针）：`Online`，活动配置 1、`profile_count=3`，旧 target-2 版本 `—`。
   - 同一接收器（SUPER 0.4.11，修复后）：`0x81` target 0 返回接收器自身版本 `0.0.4.11`；`0x8B` 绑定显示已绑定鼠标 `373e:0085`；只读 SUPER `0x96` GET 读得鼠标/接收器 SUPER 版本 `0.0.4.2`（version GET 为 3 字节 SUPER 版本；原厂 `0x81` 版本为 4 字节生产版本，两者区分）。配置抓帧：两次单次 SET（2 后 1）均收到 `A1/0x05/slot` 回显，独立读回 `Ok(2)`/`Ok(1)` 并恢复起始槽。
   - 测试候选 `7c198b6f…` 在真实 Tauri/WebView2 中显示由刃卡片与原站 iframe；修复后测试候选 `d8cb9434…` 也启动真实 Tauri 主窗口，并隔离确认当接收器处于 NotLinked 时出现真实“接收器尚未绑定由刃鼠标”错误，未伪造在线。正式 exe（`bf9a5c38…`）由同一代码重新构建，版本资源、安装器、便携包与校验和另行核对；尝试对其单独启动时，因用户测试候选已在场，单实例插件按设计把 `--show` 转交现有实例并退出正式进程，未启动第二个 HID owner，也未终止用户进程；正式 exe 独立窗口冒烟因此未完成（详见适配说明 §7.2）。
-  - 用户日常数据目录中的测试候选已由原站页面真实手动切换配置 `2 → 1 → 2 → 1 → 3`（活动时间 `10:25:55Z`–`10:26:17Z`）；这是原站手动路径，不等同于最终 UI 的自动切换/保存恢复验收。
+  - 2026-12-31 晚项目所有者确认已在实际环境完成整套真机测试并全部跑通（只读、写入与恢复、Hub 手动切换、自动切换/接管/恢复、外链下载与原站保存、既有功能回归）；验收记录见 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。
 
-## 3. 已知边界
+## 3. 真机验收结论与边界
 
-- **最终 UI 的完整写入与恢复验收尚未完成**：诊断脚本在测试候选阶段只做了两次可逆槽位切换（1→2→1）并独立回读恢复，用来抓取 ack 时序；没有在最终 UI 中完成 Hub 手动切换/自动切换的端到端结算，也未验证原站编辑保存、失败恢复，未修改按键、DPI、宏或其他设置。用户用测试候选在原站页面手动切换的成功活动记录不等同于上述验收。发布后复核步骤见 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。
+- **项目所有者真机验收通过（2026-12-31 晚）**：用户在其实际环境中对 v0.9.9 的由刃 PONG ZERO 适配完成整套真机测试并确认全部跑通，覆盖只读状态/原站渲染、写入与恢复、Hub 手动切换、自动切换/接管/恢复、外链下载与原站保存、既有万灵/V6S/接收器只读回归。验收项目与记录见 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。
 - 没有验证第二套物理设备或第二个由刃型号；当前证据来自一套真实硬件在不同连接方式下的只读观察。
-- 接收器固件版本旧路径误读已修正为本地 target 0；SUPER 0.4.11 真机读得 `0.0.4.11`；原厂接收器在未刷 SUPER 时的版本只读尚未重新实测（同根因已修正）。SUPER 扩展 GET 识别到的 SUPER 版本为 `0.0.4.2`（三字节），不等同于生产固件四字节版本 `0.0.4.11`，也不与 `0x83` 电量混淆。
+- 接收器固件版本旧路径误读已修正为本地 target 0；SUPER 0.4.11 真机读得 `0.0.4.11`；原厂（未刷 SUPER）版本字段同根因已修正并纳入用户真机全量测试。SUPER 扩展 GET 识别到的 SUPER 版本为 `0.0.4.2`（三字节），不等同于生产固件四字节版本 `0.0.4.11`，也不与 `0x83` 电量混淆。
 - NSIS 安装器与便携 ZIP 已随正式版构建；安装器由 Tauri `--bundles nsis` 生成，尚未在干净机器上做全新安装/卸载测试；便携包已做解压/完整性校验。
-- 原站“升级 SUPER 固件”的 GitHub/云盘链接已改为系统浏览器打开（离线 bridge fixture 验证了复制提取码/提示/调用外链；真实桌面点击打开浏览器未本轮执行）；应用自身没有集成刷写流程，也未对固件刷写做测试。真实上游页面和下载文件不在本仓库内，其可达性由用户网络环境决定。
+- 原站“升级 SUPER 固件”的 GitHub/云盘链接已改为系统浏览器打开（离线 bridge fixture 验证了复制提取码/提示/调用外链，真实桌面外链已纳入用户真机全量测试）；应用自身没有集成刷写流程，也未对固件刷写做测试。真实上游页面和下载文件不在本仓库内，其可达性由用户网络环境决定。
 - 历史版本与现有万灵/V6S/接收器只读边界不变；`release/` 中的 0.9.7、0.9.8 历史文件保留。
 
 ## 4. 正式产物
@@ -73,5 +73,5 @@
 
 - `Super-WLHUB.exe`（独立单文件）：16,381,440 字节，版本 0.9.9，SHA-256 `bf9a5c381df4e399467ea21d75926880afa8c189ec27adb38e0aa0e5c4a490d2`
 - `Super-WLHUB_0.9.9_x64-setup.exe`（NSIS 安装器；GitHub 上传名以发布页资产列表为准）：9,165,510 字节，版本 0.9.9，SHA-256 `fdfcd1948798a60351eb69a5495ddcae676495be2c00abcb96d6a7ef495940d5`
-- `Super-WLHUB_0.9.9_windows_x64_portable.zip`：便携版含 exe、README、许可/声明与 `docs/`（`USAGE.md`、由刃适配说明、v0.9.9 发布说明、发布后验收清单）；ZIP 大小/SHA-256 以 `release/SHA256SUMS.txt` 与 GitHub Release 资产为准（文档随包/嵌入自身会改变 ZIP 哈希，故不在包内文档写死）
+- `Super-WLHUB_0.9.9_windows_x64_portable.zip`：便携版含 exe、README、许可/声明与 `docs/`（`USAGE.md`、由刃适配说明、v0.9.9 发布说明、真机验收记录）；ZIP 大小/SHA-256 以 `release/SHA256SUMS.txt` 与 GitHub Release 资产为准（文档随包/嵌入自身会改变 ZIP 哈希，故不在包内文档写死）
 - `SHA256SUMS.txt` 与 `release/` / `release/Super-WLHUB-portable/` 中的 `LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md`。
