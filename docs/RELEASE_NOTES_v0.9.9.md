@@ -1,7 +1,7 @@
 # Super WLHUB v0.9.9 — 由刃 PONG ZERO（原厂 / SUPER）适配
 
 日期：2026-12-31  
-状态：**已正式发布；项目所有者已完成整套真机测试并确认全部跑通**（2026-12-31 晚）。基于 v0.9.8，`tag v0.9.9`、GitHub Release 与 `release/` 正式安装器 / 便携 ZIP / 单文件 exe 同步；`release/` 内 0.9.7、0.9.8 历史文件保留。
+状态：**已正式发布；项目所有者已完成整套真机测试并确认全部跑通**（2026-12-31 晚）。基于 v0.9.8，`tag v0.9.9`、GitHub Release 与 `release/` 正式安装器 / 便携 ZIP / 单文件 exe 同步；当前发行文件位于 `release/` 顶层，0.9.7、0.9.8 历史安装包和便携包移入 `release/archive/` 保留（哈希不变）。
 
 上游项目：[Nuitfanee/superoyrein](https://github.com/Nuitfanee/superoyrein) · [上游 Releases](https://github.com/Nuitfanee/superoyrein/releases) · [上游云端下载](https://wwbwg.lanzouv.com/b0szcm9he)（提取码 `1234`）。
 
@@ -65,7 +65,7 @@
 - 接收器固件版本旧路径误读已修正为本地 target 0；SUPER 0.4.11 真机读得 `0.0.4.11`；原厂（未刷 SUPER）版本字段同根因已修正并纳入用户真机全量测试。SUPER 扩展 GET 识别到的 SUPER 版本为 `0.0.4.2`（三字节），不等同于生产固件四字节版本 `0.0.4.11`，也不与 `0x83` 电量混淆。
 - NSIS 安装器与便携 ZIP 已随正式版构建；安装器由 Tauri `--bundles nsis` 生成，尚未在干净机器上做全新安装/卸载测试；便携包已做解压/完整性校验。
 - 原站“升级 SUPER 固件”的 GitHub/云盘链接已改为系统浏览器打开（离线 bridge fixture 验证了复制提取码/提示/调用外链，真实桌面外链已纳入用户真机全量测试）；应用自身没有集成刷写流程，也未对固件刷写做测试。真实上游页面和下载文件不在本仓库内，其可达性由用户网络环境决定。
-- 历史版本与现有万灵/V6S/接收器只读边界不变；`release/` 中的 0.9.7、0.9.8 历史文件保留。
+- 历史版本与现有万灵/V6S/接收器只读边界不变；`release/` 中的 0.9.7、0.9.8 历史文件移入 `release/archive/` 保留，原件与哈希未变。
 
 ## 4. 正式产物
 
