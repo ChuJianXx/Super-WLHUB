@@ -5,17 +5,17 @@
 面向万灵鼠标的本地配置中心。把板载配置、灯效、按键映射和宏录制放到一个桌面界面里，并可按前台应用自动切换配置。完全本地运行，无云端依赖。
 
 > [!IMPORTANT]
-> **当前正式版：v0.9.11（由刃 PONG ZERO 真机整套测试通过；修复切页后由刃读取失败）。** 本版在 v0.9.10 基础上修复 v0.9.10 引入的桥接租约回归：切到“自动切换”页或隐藏/最小化窗口时不再撤销仍在运行的超级由刃 iframe 的桥接会话，返回设备/配置页后原站不再显示“读取失败”，自动切换在页面让出通道（自动切换页、窗口隐藏、非由刃页）后恢复正常。同时保留 v0.9.9 的由刃 PONG ZERO 支持、v0.9.8 的赛洛斯 V6S DPI 与万灵系 UI，以及 v0.9.10 的隐藏启动与万灵断电刷新修复。**接收器图片写入仍只读**，研究、适配、修改和提交PR的权限向所有贡献者开放，详情见 [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md)、[v0.9.10 发布说明](docs/RELEASE_NOTES_v0.9.10.md) 与 [协作者规则](AGENTS.md)。
+> **当前正式版：v0.9.12（由刃 PONG ZERO 真机整套测试通过；配置切换即时显示与回读误报修复）。** 本版在 v0.9.11 基础上：超级由刃配置切换点击后立即乐观显示目标标签，原站仍完整读取配置并在加载完成前保持编辑禁止；修复 SUPER 接收器切换后约半秒内 `0x85` 回读返回 `0xA4` 导致 Hub 手动/自动切换误报“切换后回读结果无效”的问题（有界重试回读，从不重发 SET）。同时保留 v0.9.11 的切页读取修复、v0.9.10 的隐藏启动与万灵断电刷新修复、v0.9.9 的由刃 PONG ZERO 支持、v0.9.8 的赛洛斯 V6S DPI 与万灵系 UI。**接收器图片写入仍只读**，详情见 [v0.9.12 发布说明](docs/RELEASE_NOTES_v0.9.12.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md)、[v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md) 与 [协作者规则](AGENTS.md)。
 
 > [!NOTE]
-> **由刃 PONG ZERO 支持范围（v0.9.11 正式发布）：** **项目所有者已完成整套真机测试并确认全部跑通**，覆盖只读、写入与恢复、自动切换/接管/恢复及既有功能回归。v0.9.10 修复了隐藏启动/托盘后台监控和万灵鼠标关机后的刷新阻塞；v0.9.11 修复其引入的回归：切页/隐藏只让出 HID 通道而不撤销存活 iframe 的桥接 token，返回设备/配置页后原站会话不再“读取失败”，自动切换在页面让出通道后恢复。完整记录见 [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
+> **由刃 PONG ZERO 支持范围（v0.9.12 正式发布）：** **项目所有者已完成整套真机测试并确认全部跑通**，覆盖只读、写入与恢复、自动切换/接管/恢复及既有功能回归。v0.9.12 优化配置切换体验：点击后页脚目标配置标签即时显示（原站 `switchProfile` 本地补丁，仅 UI 顺序；`busy`/SUPER 写保护与完整 `load()` 不变），并修复 SUPER 0.4.11 接收器切换后短暂 `0xA4` 导致 Hub 回读误报的问题（真机帧日志验证；不重发 SET）。完整记录见 [v0.9.12 发布说明](docs/RELEASE_NOTES_v0.9.12.md)、[由刃适配说明](docs/OYREIN_ADAPTATION.md)、[本地补丁记录](public/oyrein/LOCAL_PATCHES.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
 
 ## 超级由刃（SuperOyrein）相关链接
 
 - **上游项目首页（原站前端与协议实现）**：[Nuitfanee/superoyrein](https://github.com/Nuitfanee/superoyrein)
 - **上游 Releases（SUPER 固件与版本发布）**：[Nuitfanee/superoyrein Releases](https://github.com/Nuitfanee/superoyrein/releases)
 - **上游云端固件下载**：[蓝奏云下载页](https://wwbwg.lanzouv.com/b0szcm9he)（提取码：`1234`；嵌入页面点击该入口时会复制提取码并显示原站提示）
-- **本项目的由刃适配文档**：[由刃 PONG ZERO 适配说明](docs/OYREIN_ADAPTATION.md) · [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md) · [真机验收记录（v0.9.9）](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)
+- **本项目的由刃适配文档**：[由刃 PONG ZERO 适配说明](docs/OYREIN_ADAPTATION.md) · [v0.9.12 发布说明](docs/RELEASE_NOTES_v0.9.12.md) · [本地补丁记录](public/oyrein/LOCAL_PATCHES.md) · [真机验收记录（v0.9.9）](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)
 
 > 超级由刃原站前端按上游 MIT 许可随本项目分发；由刃固件、厂商升级器与刷写程序不随本项目提供，Hub 本身不下载或刷写固件。来源与许可见 [第三方材料说明](THIRD-PARTY-NOTICES.md)。
 
@@ -39,7 +39,7 @@
 | 官方 HUB 目录其余11款（含影 YING、BEAST G、花•兽 Mini 等） | 已启用发现、普通配置与宏；依据官方能力表、公开 WLMouse 生产客户端与本地固件静态交叉，非本项目逐型号实机验收 |
 | BEAST X V2（有线 `36A7:A857` / 8K 接收器 `36A7:A856`） | 基础配置、专属精确LOD/BHop/传感器位置/动态DPI已接入并通过协议测试与Mock界面验证；非本项目实体验收，512B扩展屏幕仅协议解析基础 |
 | 赛洛斯 Scyrox V6S（有线/接收器 `395A:000C`） | 独立 Provider：配置、精确 LOD、赛场模式、改键与宏的真机往返验证；v0.9.8 加入 DPI 100–50000 / 步进 1 / 5 档（PAWNext1 类规格）并按万灵设计系统重做页面 |
-| 由刃 PONG ZERO（原厂/SUPER；USB 有线 `373E:0085` / 2.4 GHz 接收器 `373E:0086`） | v0.9.11 正式发布：内嵌原站前端并接入本地唯一 HID 管理；**项目所有者已完成整套真机测试并全部跑通**（只读、写入与恢复、自动切换与既有功能回归）；v0.9.11 修复切页/隐藏后返回由刃页面读取失败与自动切换失效，详见 [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md) |
+| 由刃 PONG ZERO（原厂/SUPER；USB 有线 `373E:0085` / 2.4 GHz 接收器 `373E:0086`） | v0.9.12 正式发布：内嵌原站前端并接入本地唯一 HID 管理；**项目所有者已完成整套真机测试并全部跑通**（只读、写入与恢复、自动切换与既有功能回归）；v0.9.12 配置切换点击即显示目标、修复回读误报，详见 [v0.9.12 发布说明](docs/RELEASE_NOTES_v0.9.12.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md) |
 | 键盘 | 暂不支持 |
 
 HUAN 8K 基础设置在本项目完成真机验证；其余目录型号与 V2 依据官方配置、公开生产客户端及本地固件静态证据启用。v0.9.9 不开放任何型号的接收器图片写入；贡献者可依照开放的适配规则补充证据和实现。
@@ -56,21 +56,21 @@ HUAN 8K 基础设置在本项目完成真机验证；其余目录型号与 V2 �
 
 1. 关闭其它正在占用鼠标的配置工具。
 2. 使用数据线直连鼠标，或插入已配对的兼容接收器并打开鼠标；一次优先只连接一只待配置设备。
-3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.9.11_x64-setup.exe` 安装（也可在 GitHub Release 下载安装器 / 便携 ZIP，并用 `SHA256SUMS.txt` 校验）。接收器图片在本版只读。
+3. 运行 `release/Super-WLHUB.exe`，或使用 `release/Super-WLHUB_0.9.12_x64-setup.exe` 安装（也可在 GitHub Release 下载安装器 / 便携 ZIP，并用 `SHA256SUMS.txt` 校验）。接收器图片在本版只读。
 4. 在“我的设备”查看状态；在“配置”修改板载设置；在“自动切换”添加应用规则。
 
-本地 `release/` 顶层只保留当前 v0.9.11 正式单文件 exe、安装器、便携 ZIP、许可与校验清单；旧版 0.9.7 / 0.9.8 / 0.9.9 / 0.9.10 安装包与便携包收在 `release/archive/`，整理前备份、旧候选、证据与日志在仓库外 `oyrein-artifacts/`（不随发行或提交）。v0.9.11 包含由刃 PONG ZERO 支持与切页读取失败修复，安装包与便携版均包含原站前端资源及 `LICENSE-SuperOyrein-MIT.txt` / `NOTICE-SuperOyrein.md`。v0.9.9 已完成整套真机测试，v0.9.11 为运行态补丁，验证范围与记录见 [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
+本地 `release/` 顶层只保留当前 v0.9.12 正式单文件 exe、安装器、便携 ZIP、许可与校验清单；旧版 0.9.7 / 0.9.8 / 0.9.9 / 0.9.10 / 0.9.11 安装包与便携包收在 `release/archive/`，整理前备份、旧候选、证据与日志在仓库外 `oyrein-artifacts/`（不随发行或提交）。v0.9.12 包含由刃 PONG ZERO 支持、配置切换即时标签与回读误报修复；安装包与便携版均包含原站前端资源（含 `public/oyrein/LOCAL_PATCHES.md` 记录的本地补丁）及 `LICENSE-SuperOyrein-MIT.txt` / `NOTICE-SuperOyrein.md`。v0.9.9 已完成整套真机测试，v0.9.12 为运行态补丁，验证范围与记录见 [v0.9.12 发布说明](docs/RELEASE_NOTES_v0.9.12.md) 与 [真机验收记录](docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md)。
 
 鼠标休眠时会保留最后读取的状态并显示“睡眠中 · 移动鼠标唤醒”，唤醒后自动刷新。首次启动或连接时自动备份当前配置；旧版数据目录继续沿用，已有设置和备份会保留并按新策略轮转。
 
-详细操作见 [使用指南](docs/USAGE.md)。当前正式版本见 [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md) 与 [由刃适配说明](docs/OYREIN_ADAPTATION.md)；上一版见 [v0.9.10 发布说明](docs/RELEASE_NOTES_v0.9.10.md)；[v0.9.1 发布说明](docs/RELEASE_NOTES_v0.9.1.md) 保留为回退前基线。v0.23.0–v0.9.9 的历史发布说明与事故证据保留在 `docs/`，不用于推断当前接收器写入范围或型号支持。
+详细操作见 [使用指南](docs/USAGE.md)。当前正式版本见 [v0.9.12 发布说明](docs/RELEASE_NOTES_v0.9.12.md) 与 [由刃适配说明](docs/OYREIN_ADAPTATION.md)；上一版见 [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md)；[v0.9.1 发布说明](docs/RELEASE_NOTES_v0.9.1.md) 保留为回退前基线。v0.23.0–v0.9.9 的历史发布说明与事故证据保留在 `docs/`，不用于推断当前接收器写入范围或型号支持。
 
 ## UI 设计交接
 
 - 接手入口：[docs/UI_DESIGN_HANDOFF.md](docs/UI_DESIGN_HANDOFF.md) — 技术栈、Mock 启动、页面/组件地图、设计令牌、截图、状态覆盖、测试方法与第一轮任务建议。
 - 协作边界与当前状态：[AGENTS.md](AGENTS.md) — 接收器写入门禁、证据要求、型号适配约定、UI规范与发布规则。
 - 初始交接压缩包：`handoff/Super-WLHUB-UI-Handoff-v0.23.5.zip`，包含当时的设计手册与基线截图，保留为交接快照。
-- 历史交付：[UI_HANDOFF_FOLLOWUP.md](docs/UI_HANDOFF_FOLLOWUP.md) 保留早期界面验收记录。v0.27.2 的传感器卡片重排与提示见其发布说明；v0.27.3 的无线图片修复、全型号静态启用、V2扩展与字段契约测试见该版发布说明；v0.9.0 的实机抓包适配、通道能力门禁、Busy恢复与完整发布验证见 [v0.9.0 发布说明](docs/RELEASE_NOTES_v0.9.0.md)，当前基线见 [v0.9.11 发布说明](docs/RELEASE_NOTES_v0.9.11.md)。
+- 历史交付：[UI_HANDOFF_FOLLOWUP.md](docs/UI_HANDOFF_FOLLOWUP.md) 保留早期界面验收记录。v0.27.2 的传感器卡片重排与提示见其发布说明；v0.27.3 的无线图片修复、全型号静态启用、V2扩展与字段契约测试见该版发布说明；v0.9.0 的实机抓包适配、通道能力门禁、Busy恢复与完整发布验证见 [v0.9.0 发布说明](docs/RELEASE_NOTES_v0.9.0.md)，当前基线见 [v0.9.12 发布说明](docs/RELEASE_NOTES_v0.9.12.md)。
 - 界面内指引：“设置 → 官方 HUB”位于左列底部，支持自动检测、手动路径、保存与启动外部官方程序；“我的设备 → 接收器屏幕”在v0.9.8仅保留只读预览和状态控制。
 
 ## 开发与验证

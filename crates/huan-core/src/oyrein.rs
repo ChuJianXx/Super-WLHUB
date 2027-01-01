@@ -639,6 +639,43 @@ pub fn read_active_profile_for<I: FeatureIo>(
     Err(OyreinError::Timeout("读取活动配置"))
 }
 
+/// Readback immediately after an accepted switch acknowledgement. The real
+/// SUPER 0.4.11 receiver can answer the first `0x85` readbacks with `0xA4`
+/// (not linked) for a few hundred milliseconds while the newly selected
+/// profile settles, then answers `0xA1` with the new slot. Treat only that
+/// transitional `NotLinked` as "not ready yet" and keep polling with a bounded
+/// window; the SET is never re-sent. Other protocol errors remain fatal.
+fn read_active_profile_after_switch<I: FeatureIo>(
+    io: &mut I,
+    endpoint: OyreinEndpoint,
+    mut wait: impl FnMut(u64),
+) -> Result<u8, OyreinError> {
+    let request = profile_read_request_for(endpoint)?;
+    io.send_report(&request)?;
+    wait(20);
+    for attempt in 0..40 {
+        if attempt == 9 || attempt == 18 || attempt == 27 {
+            io.send_report(&request)?;
+        }
+        let reply = match io.read_report() {
+            Ok(reply) => reply,
+            Err(OyreinError::Timeout(_)) => {
+                wait(50);
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        match read_profile_reply(&request, &reply) {
+            Ok(ProfileReply::Active(slot)) => return Ok(slot),
+            Ok(ProfileReply::Pending | ProfileReply::Stale) => {}
+            Err(OyreinError::NotLinked) => {}
+            Err(error) => return Err(error),
+        }
+        wait(50);
+    }
+    Err(OyreinError::Timeout("读取活动配置"))
+}
+
 /// Submit a switch exactly once, then require both an acknowledgement and a
 /// fresh active-profile read. A missing acknowledgment is never retried here.
 pub fn switch_active_profile<I: FeatureIo>(
@@ -687,7 +724,7 @@ pub fn switch_active_profile_for<I: FeatureIo>(
         return Err(OyreinError::Unconfirmed("切换应答未到达"));
     }
     // A separate read; a failed read never causes another SET to be sent.
-    let current = read_active_profile_for(io, endpoint, &mut wait).map_err(|err| {
+    let current = read_active_profile_after_switch(io, endpoint, &mut wait).map_err(|err| {
         OyreinError::Unconfirmed(match err {
             OyreinError::Timeout(_) => "切换后回读超时",
             OyreinError::Transport(_) => "切换后回读通信失败",
@@ -1052,6 +1089,41 @@ mod tests {
             Err(OyreinError::Unconfirmed(_))
         ));
         assert_eq!(io.sent.iter().filter(|r| r[5] == 0x05).count(), 1);
+    }
+
+    #[test]
+    fn switch_readback_tolerates_transitional_not_linked_after_set_echo() {
+        // Real SUPER 0.4.11 observation: SET echo accepted, immediate 0x85
+        // readbacks answer 0xA4 for a short settling window, then A1/slot.
+        let mut io = fake([
+            report(0xA1, 2, 0x05, &[2]),
+            report(0xA4, 2, 0x85, &[]),
+            report(0xA4, 2, 0x85, &[]),
+            report(0xA1, 2, 0x85, &[2]),
+        ]);
+        assert_eq!(
+            switch_active_profile_for(&mut io, OyreinEndpoint::Receiver, 2, |_| {}),
+            Ok(2)
+        );
+        assert_eq!(io.sent.iter().filter(|frame| frame[5] == 0x05).count(), 1);
+        assert!(io.sent.iter().any(|frame| frame[5] == 0x85 && frame[2] == 2));
+    }
+
+    #[test]
+    fn switch_readback_gives_up_after_the_bounded_settling_window() {
+        // An unlinked receiver that never recovers still fails as unconfirmed,
+        // with no second SET. (The wait is a no-op so the 40 attempts are fast.)
+        let mut replies = Vec::new();
+        replies.push(report(0xA1, 2, 0x05, &[2]));
+        for _ in 0..45 {
+            replies.push(report(0xA4, 2, 0x85, &[]));
+        }
+        let mut io = fake(replies);
+        assert!(matches!(
+            switch_active_profile_for(&mut io, OyreinEndpoint::Receiver, 2, |_| {}),
+            Err(OyreinError::Unconfirmed(_))
+        ));
+        assert_eq!(io.sent.iter().filter(|frame| frame[5] == 0x05).count(), 1);
     }
 
     #[test]
