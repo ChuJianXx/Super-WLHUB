@@ -446,6 +446,11 @@ fn cmd_oyrein_window_visible_state(state: HubState<'_>) -> bool {
 }
 
 #[tauri::command]
+fn cmd_oyrein_page_reset(state: HubState<'_>) {
+    state.oyrein_reset_page_session();
+}
+
+#[tauri::command]
 fn cmd_oyrein_open_external(url: String) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
     let allowed_prefix = lower.starts_with("https://github.com/")
@@ -863,6 +868,7 @@ pub fn run() {
             cmd_oyrein_page_active,
             cmd_oyrein_window_visible,
             cmd_oyrein_window_visible_state,
+            cmd_oyrein_page_reset,
             cmd_oyrein_open_external,
             cmd_oyrein_open,
             cmd_oyrein_close,

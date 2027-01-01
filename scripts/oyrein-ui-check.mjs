@@ -477,6 +477,7 @@ function fixtureInitScript() {
         F.windowVisible = safeArgs.visible === true;
         return null;
       }
+      case "cmd_oyrein_page_reset": return null;
       case "cmd_oyrein_open_external": {
         F.openedExternal = [...(F.openedExternal ?? []), safeArgs.url];
         return null;

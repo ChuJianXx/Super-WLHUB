@@ -1,8 +1,8 @@
 # Super WLHUB — 接手规则（GPT / 其他协作者先读）
 
-## 当前任务：v0.9.10 正式发布（隐藏启动与断电刷新修复）与开放的接收器写入适配
+## 当前任务：v0.9.11 正式发布（由刃切页读取失败修复）与开放的接收器写入适配
 
-当前正式基线为 v0.9.10：在 v0.9.9 的由刃 PONG ZERO（原厂 / SUPER）整套真机通过基础上，修复自启动/托盘隐藏时由刃后台监控门控，以及万灵鼠标关机后 Windows HID Feature 读取无限阻塞 `hid_lock` 导致自动切换页仍显示在线、刷新永久转圈的问题。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.10.md`、`docs/RELEASE_NOTES_v0.9.9.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
+当前正式基线为 v0.9.11：在 v0.9.10 的隐藏启动后台监控与万灵 Feature Report 有界 I/O 修复基础上，修复 v0.9.10 引入的由刃桥接租约生命周期回归——切到自动切换页或最小化/托盘隐藏时只让出 HID 通道、不再撤销仍在运行的超级由刃 iframe 的桥接 token，返回设备/配置页后原站不再“读取失败”，自动切换在页面让出通道后恢复；新增 iframe 实例卸载/重载时的 `cmd_oyrein_page_reset`。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.11.md`、`docs/RELEASE_NOTES_v0.9.10.md`、`docs/RELEASE_NOTES_v0.9.9.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
 
 ## 接收器图片模块：v0.9.8 运行时只读，适配权限向所有贡献者开放
 
@@ -55,7 +55,7 @@ npm run test:ui
 ## 协作约定
 
 - 默认中文界面与中文交付说明。代码标识、命令、日志保持原样。
-- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.10：在 v0.9.9 的由刃 PONG ZERO（原厂 / SUPER）适配基础上，原生窗口可见性参与由刃页面活动门控，隐藏启动/托盘隐藏不再挂起后台探测；万灵 Feature Report 使用有界重叠 I/O，鼠标断电后及时释放 `hid_lock` 并在自动切换页显示“休眠或离线”。验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.10.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
+- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.11：在 v0.9.9 的由刃 PONG ZERO（原厂 / SUPER）适配、v0.9.10 的原生窗口可见性门控与万灵有界 Feature I/O 基础上，切页/隐藏只让出 HID 而不撤销存活 iframe 的桥接会话（仅显式关闭、iframe 实例 reset、演示隔离释放租约），返回设备/配置页后原站读取恢复，自动切换在页面让出通道后恢复；鼠标断电后仍按 600 ms 有界 I/O 及时释放 `hid_lock` 并显示“休眠或离线”。验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.11.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
 - 发版版本约定：除项目所有者另有明确要求外，每次普通发版只递增补丁位（最后一位），例如 `0.27.0 → 0.27.1 → 0.27.2`，不要自行提升次版本或主版本。
 - 视觉改动优先落在 `src/pages`、`src/components`、`src/styles/user-*.css`。保留 `src/types.ts` 与 `src/lib/api.ts` 的数据契约；确需前端派生字段时只在页面层处理。
 - 不创建 Git commit、不推送、不发布，除非项目所有者明确要求。不要覆盖他人同时修改的文件。
