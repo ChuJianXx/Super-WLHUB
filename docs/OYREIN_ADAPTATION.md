@@ -1,7 +1,7 @@
 # 由刃 PONG ZERO（原厂 / SUPER）适配说明
 
-状态：**v0.9.9 正式发布；项目所有者已完成整套真机测试并确认全部跑通**（2026-12-31 晚）。`release/` 与 GitHub Release `v0.9.9` 提供正式单文件 exe、NSIS 安装器与便携 ZIP，旧版 `release/` 产物仍保留。  
-基线：v0.9.8；`tag v0.9.9` 对应发布提交，随 `main` 与 `feat/oyrein-adapter-0.9.9` 分支发布。
+状态：**v0.9.10 正式发布；项目所有者已完成整套真机测试并确认全部跑通**（2026-12-31 晚），v0.9.10 修复隐藏启动后台监控与万灵断电刷新阻塞（2027-01-01）。`release/` 与 GitHub Release `v0.9.10` 提供正式单文件 exe、NSIS 安装器与便携 ZIP，旧版 `release/` 产物收于 `release/archive/`。  
+基线：v0.9.8；v0.9.9 为首次由刃正式发布，v0.9.10 为运行态补丁发布，`tag v0.9.10` 对应发布提交。
 
 上游项目：[Nuitfanee/superoyrein](https://github.com/Nuitfanee/superoyrein) · [上游 Releases](https://github.com/Nuitfanee/superoyrein/releases) · [上游云端下载](https://wwbwg.lanzouv.com/b0szcm9he)（提取码 `1234`）。本项目 GitHub 首页与本说明均明确链接上游；固件、升级器与刷写程序不随本项目分发。
 
@@ -104,6 +104,12 @@
 - 原站桥 `cmd_oyrein_receive` 的超时返回全零 64 字节帧（与 WebHID pending 轮询语义一致），不等同于硬件失败；没有用假数据冒充真实设备读取。演示模式下真实由刃 HID 通道被禁用，且不会把模拟数据伪装成外部真实设备卡片。
 - **外部链接**：原站 GitHub 项目/发布/更新说明链接（`target="_blank"`）由 `bridge.js` 捕获，通过同源 RPC `open-external` 交给 Rust `cmd_oyrein_open_external` 以 Windows 系统默认浏览器打开，不在 WebView 里新开窗口。云盘下载用同一通道：`bridge.js` 在嵌入模式中阻止该 anchor 的默认导航，按原站 UX 复制提取码 `1234` 到系统剪贴板并显示与页面语言对应的原文提示（中文“云盘提取码 1234 已复制到剪贴板。”；英文“Access code 1234 was copied to your clipboard.”），然后调用系统浏览器打开 `https://wwbwg.lanzouv.com/b0szcm9he`；若剪贴板失败，则显示原文错误提示且不打开。Rust 命令只放行 `github.com`、`api.github.com`、`wwbwg.lanzouv.com` 的 HTTPS URL，拒绝引号/空白/控制字符；不下载、不执行任何固件文件。父壳仍保留白名单命令校验。Tauri 主窗口改由 `WebviewWindowBuilder::from_config` 创建并带 top-level `on_navigation`：任何非本地 https 顶层导航被取消并转交系统浏览器，避免误导航。
 
+### 5.1 v0.9.10 原生窗口可见性与有界 HID 修复
+
+- 原生窗口可见性由 Tauri 在启动隐藏/最小化/托盘隐藏/恢复时同步到 `OyreinManager`，页面活动门控为 React `active` 与原生窗口可见的合取；隐藏时释放遗留桥接租约，后台 `probe()` 不再被隐藏 iframe 锁死。
+- 万灵 `HuanHid` 在 Windows 改用 600 ms 有界 `OVERLAPPED DeviceIoControl` Feature Report 读写（超时后 `CancelIoEx` 并按有界窗口排空），避免 `hidapi` 无限等待导致 `hid_lock` 永久占用、自动切换页仍显示在线与刷新转圈。
+- 自动切换页按 `sleeping` 显示“休眠或离线”；详见 `docs/RELEASE_NOTES_v0.9.10.md`。
+
 ## 6. CSP 与原生宿主
 
 Tauri 2 会把配置中的 CSP 作为响应头附加到内嵌 HTML 资源。原配置的 `frame-ancestors 'none'` 会阻止同源父壳嵌入 `/oyrein/index.html`，表现为 WebView2 错误页。本适配将其改为：
@@ -119,6 +125,7 @@ frame-ancestors 'self'
 ### 7.1 离线自动检查（最终代码）
 
 - `cargo test --workspace --offline`：**191 passed / 0 failed / 3 ignored**（新增 page-active 门控、`0x05` 回显 ack、本地 target 0 版本与错误长度/错误 PID 回归）。
+- v0.9.10：`cargo test --workspace --offline`：**194 passed / 0 failed / 3 ignored**（新增隐藏窗口门控、遗留桥接租约释放、服务层隐藏启动恢复三组回归）；UI 21/21、bridge 18/18、V6S persistence guard 通过。
 - `cargo check --manifest-path src-tauri/Cargo.toml --offline`：通过。
 - `npm run typecheck`：通过。
 - `npm run build`：通过（仅有既有 chunk 大于 500 kB 的 Rollup 提示）。
@@ -146,10 +153,10 @@ frame-ancestors 'self'
 
 ## 8. 正式发布产物
 
-发布目录：仓库内 `release/`（gitignored；仅当前 v0.9.9 正式文件放在顶层，旧版 0.9.7 / 0.9.8 安装包、便携包与预览构建移入 `release/archive/` 保留）；GitHub Release：[v0.9.9](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.9)。
+发布目录：仓库内 `release/`（gitignored；仅当前 v0.9.10 正式文件放在顶层，旧版 0.9.7 / 0.9.8 / 0.9.9 安装包、便携包与预览构建移入 `release/archive/` 保留）；GitHub Release：[v0.9.10](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.10)，历史版本见 [v0.9.9](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.9)。
 
-- `Super-WLHUB.exe`（独立单文件）：16,381,440 字节；FileVersion/ProductVersion：0.9.9；构建时间 2026-12-31 18:30:43（+08:00）；SHA-256 `bf9a5c381df4e399467ea21d75926880afa8c189ec27adb38e0aa0e5c4a490d2`。
-- `Super-WLHUB_0.9.9_x64-setup.exe`（NSIS 安装器，本地与 GitHub 资产统一为连字符命名；GitHub 上传名以发布页资产列表为准）：9,165,510 字节；ProductVersion 0.9.9；SHA-256 `fdfcd1948798a60351eb69a5495ddcae676495be2c00abcb96d6a7ef495940d5`。
-- `Super-WLHUB_0.9.9_windows_x64_portable.zip`：便携包，含 `Super-WLHUB.exe`、`README.md`、`LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `docs/`（`USAGE.md`、`OYREIN_ADAPTATION.md`、`RELEASE_NOTES_v0.9.9.md`、`OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`）；ZIP 的大小与 SHA-256 见 `release/SHA256SUMS.txt` 和 GitHub Release 资产（文档随 ZIP 分发，写入自身哈希会造成循环变化）。
+- `Super-WLHUB.exe`（独立单文件）：FileVersion/ProductVersion 0.9.10；大小与 SHA-256 见 `release/SHA256SUMS.txt` 与 GitHub Release 资产。
+- `Super-WLHUB_0.9.10_x64-setup.exe`（NSIS 安装器，本地与 GitHub 资产统一为连字符命名）：ProductVersion 0.9.10；大小与 SHA-256 见 `release/SHA256SUMS.txt`。
+- `Super-WLHUB_0.9.10_windows_x64_portable.zip`：便携包，含 `Super-WLHUB.exe`、`README.md`、`LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `docs/`（`USAGE.md`、`OYREIN_ADAPTATION.md`、`RELEASE_NOTES_v0.9.10.md`、`OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`）；ZIP 的大小与 SHA-256 见 `release/SHA256SUMS.txt` 和 GitHub Release 资产。
 - `release/SHA256SUMS.txt`：正式发行文件 SHA-256 清单；同目录 `LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `release/Super-WLHUB-portable/` 同步。
 - 构建命令：`node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis`（使用项目 `beforeBuildCommand` 完成 `npm run typecheck` 与 `npm run build`；未修改版本号）。

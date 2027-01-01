@@ -1,8 +1,8 @@
 # Super WLHUB — 接手规则（GPT / 其他协作者先读）
 
-## 当前任务：v0.9.9 正式发布（由刃 PONG ZERO 适配）与开放的接收器写入适配
+## 当前任务：v0.9.10 正式发布（隐藏启动与断电刷新修复）与开放的接收器写入适配
 
-当前正式基线为 v0.9.9：在 v0.9.8 的赛洛斯 V6S DPI 与万灵系 UI 基础上，新增由刃 PONG ZERO（原厂 / SUPER）支持，内嵌超级由刃（SuperOyrein）原站前端并接入本地唯一 HID 管理；项目所有者已完成整套真机测试并确认全部跑通（2026-12-31 晚）。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.9.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
+当前正式基线为 v0.9.10：在 v0.9.9 的由刃 PONG ZERO（原厂 / SUPER）整套真机通过基础上，修复自启动/托盘隐藏时由刃后台监控门控，以及万灵鼠标关机后 Windows HID Feature 读取无限阻塞 `hid_lock` 导致自动切换页仍显示在线、刷新永久转圈的问题。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.10.md`、`docs/RELEASE_NOTES_v0.9.9.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
 
 ## 接收器图片模块：v0.9.8 运行时只读，适配权限向所有贡献者开放
 
@@ -55,7 +55,7 @@ npm run test:ui
 ## 协作约定
 
 - 默认中文界面与中文交付说明。代码标识、命令、日志保持原样。
-- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.9：在 v0.9.8 的赛洛斯 V6S DPI（100–50000 / 步进 1 / 5 档）与万灵系 UI 基础上，加入由刃 PONG ZERO（原厂 / SUPER）支持，内嵌超级由刃原站前端并经本地唯一 HID 管理提供读取、手动/自动切换规则与活动记录；由刃入口沿用原站页，其余万灵与 V6S 的页面布局、诊断边界、空宏/握手行为及接收器图片只读规则保持。验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.9.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
+- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.10：在 v0.9.9 的由刃 PONG ZERO（原厂 / SUPER）适配基础上，原生窗口可见性参与由刃页面活动门控，隐藏启动/托盘隐藏不再挂起后台探测；万灵 Feature Report 使用有界重叠 I/O，鼠标断电后及时释放 `hid_lock` 并在自动切换页显示“休眠或离线”。验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.10.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
 - 发版版本约定：除项目所有者另有明确要求外，每次普通发版只递增补丁位（最后一位），例如 `0.27.0 → 0.27.1 → 0.27.2`，不要自行提升次版本或主版本。
 - 视觉改动优先落在 `src/pages`、`src/components`、`src/styles/user-*.css`。保留 `src/types.ts` 与 `src/lib/api.ts` 的数据契约；确需前端派生字段时只在页面层处理。
 - 不创建 Git commit、不推送、不发布，除非项目所有者明确要求。不要覆盖他人同时修改的文件。

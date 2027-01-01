@@ -50,7 +50,7 @@ Copy-Item -LiteralPath $exe -Destination (Join-Path $portable 'Super-WLHUB.exe')
 foreach ($name in $releaseFiles) {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $portable $name) -Force
 }
-foreach ($name in @('USAGE.md', 'OYREIN_ADAPTATION.md', "RELEASE_NOTES_v${packageVersion}.md", "OYREIN_ACCEPTANCE_CHECKLIST_v${packageVersion}.md")) {
+foreach ($name in @('USAGE.md', 'OYREIN_ADAPTATION.md', 'OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md', "RELEASE_NOTES_v${packageVersion}.md")) {
     $path = Join-Path $root "docs\$name"
     if (-not (Test-Path -LiteralPath $path)) { throw "Required portable doc not found: $path" }
     Copy-Item -LiteralPath $path -Destination (Join-Path $portable "docs\$name") -Force
