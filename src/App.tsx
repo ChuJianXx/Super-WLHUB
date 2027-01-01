@@ -1,7 +1,7 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { memo, startTransition, useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { AppHeader, TitleBar, ToastProvider, useToast } from "./components/ui";
-import { api, errorMessage } from "./lib/api";
+import { api, errorMessage, isTauriRuntime } from "./lib/api";
 import { ActivityPage } from "./pages/ActivityPage";
 import { AutoPage } from "./pages/AutoPage";
 import { DevicePage } from "./pages/DevicePage";
@@ -69,6 +69,13 @@ function HubApp() {
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [page, setPage] = useState<PageKey>("device");
+  // Native window visibility is pushed by Rust on show/hide/minimize; browser
+  // fixtures start visible. The iframe must not think it owns the Oyrein HID
+  // lane while the native window is hidden (startup-to-tray / tray hide).
+  // Browser/dev fixtures have no native window and start visible. In Tauri
+  // start hidden until Rust reports the actual state, so a hidden startup
+  // never briefly activates the embedded HID page.
+  const [nativeWindowVisible, setNativeWindowVisible] = useState(() => !isTauriRuntime());
   const [refreshing, setRefreshing] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [pendingProfileSwitch, setPendingProfileSwitch] = useState<PendingProfileSwitch | null>(null);
@@ -157,6 +164,50 @@ function HubApp() {
     liveSignatureRef.current = JSON.stringify(next);
     setLive(next);
     applyTheme(next.settings.theme);
+  }, []);
+
+  // Native window visibility (minimized/tray-hidden) cannot be inferred from
+  // DOM visibilityState in a hidden WebView. Rust emits these events at the
+  // exact hide/show points, and the Oyrein lane gate releases immediately on
+  // hide so background probes continue while the window is not shown.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const applyVisible = (visible: boolean) => {
+      if (disposed) return;
+      setNativeWindowVisible(visible);
+      void api.oyreinWindowVisible(visible).catch(() => {});
+    };
+    const attach = async () => {
+      // Rust owns the native visibility state (startup hidden, tray hide,
+      // minimize button, restore). Read it once and subscribe to changes.
+      const initial = await api.oyreinWindowVisibleState();
+      applyVisible(initial);
+      const [{ listen }, { getCurrentWindow }] = await Promise.all([
+        import("@tauri-apps/api/event"),
+        import("@tauri-apps/api/window"),
+      ]);
+      const offShow = await listen("oyrein-window-visible", () => applyVisible(true));
+      const offHide = await listen("oyrein-window-hidden", () => applyVisible(false));
+      if (disposed) {
+        offShow();
+        offHide();
+        return;
+      }
+      unlisteners.push(offShow, offHide);
+      // Fallback for window managers where the native event is delayed or
+      // coalesced: focus implies the window was shown/restored.
+      const unlistenFocus = await getCurrentWindow().onFocusChanged(({ payload }) => {
+        if (payload) applyVisible(true);
+      });
+      unlisteners.push(unlistenFocus);
+    };
+    void attach().catch(() => {});
+    return () => {
+      disposed = true;
+      for (const off of unlisteners) off();
+    };
   }, []);
 
   const toggleAutoSwitch = useCallback(
@@ -472,11 +523,11 @@ function HubApp() {
           {(selectedProviderIsOyrein || hasOyreinDevice) && (
             <div
               className="retained-oyrein-page"
-              style={{ display: selectedProviderIsOyrein && (page === "device" || page === "profiles") ? "block" : "none" }}
-              aria-hidden={!(selectedProviderIsOyrein && (page === "device" || page === "profiles"))}
+              style={{ display: nativeWindowVisible && selectedProviderIsOyrein && (page === "device" || page === "profiles") ? "block" : "none" }}
+              aria-hidden={!(nativeWindowVisible && selectedProviderIsOyrein && (page === "device" || page === "profiles"))}
             >
               <OyreinProviderPage
-                active={selectedProviderIsOyrein && (page === "device" || page === "profiles")}
+                active={nativeWindowVisible && selectedProviderIsOyrein && (page === "device" || page === "profiles")}
               />
             </div>
           )}

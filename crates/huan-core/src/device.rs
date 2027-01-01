@@ -24,7 +24,9 @@ use crate::receiver_protocol::{
 };
 use crate::{PID_RECEIVER, PID_WIRED, VENDOR_ID};
 use encoding_rs::{GBK, UTF_16LE};
-use hidapi::{HidApi, HidDevice};
+use hidapi::HidApi;
+#[cfg(not(windows))]
+use hidapi::HidDevice;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -42,6 +44,199 @@ const BUSY_RECOVERY_BACKOFF_MS: [u64; 6] = [120, 250, 500, 1000, 2000, 3000];
 /// resend for a stale queued reply) is enough for both wired (A3/Unavailable)
 /// and wireless (A2/A4/Busy) links.
 const MACRO_EMPTY_PROBE_ATTEMPTS: usize = 2;
+/// Windows hidapi 2.6.7 waits indefinitely inside IOCTL_HID_GET_FEATURE, so a
+/// powered-off wireless mouse could pin the monitor thread (and `hid_lock`)
+/// forever. Keep every Feature Report transfer bounded instead. Normal replies
+/// arrive far inside this window; only a missing/stuck device waits it out.
+#[cfg(windows)]
+const FEATURE_IO_TIMEOUT_MS: u32 = 600;
+
+/// Bounded replacement for the two feature-report methods used by `HuanHid`.
+/// It keeps the exact `hidapi` wire framing (report-ID byte included) while
+/// using overlapped Win32 I/O with an explicit timeout and cancellation drain.
+struct FeatureDevice {
+    #[cfg(windows)]
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(windows)]
+    event: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(not(windows))]
+    device: HidDevice,
+}
+
+// The HID handle is thread-agnostic on Windows; the raw handle type is not
+// automatically marked Send. The service serializes all access.
+#[cfg(windows)]
+unsafe impl Send for FeatureDevice {}
+
+#[cfg(windows)]
+impl Drop for FeatureDevice {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            if !self.handle.is_null() {
+                CloseHandle(self.handle);
+            }
+            if !self.event.is_null() {
+                CloseHandle(self.event);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl FeatureDevice {
+    fn overlapped_io(&self, ioctl: u32, buf: &mut [u8], timeout_ms: u32) -> Result<usize, hidapi::HidError> {
+        use std::mem::zeroed;
+        use windows_sys::Win32::Foundation::{
+            GetLastError, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, ERROR_TIMEOUT,
+        };
+        use windows_sys::Win32::System::IO::{
+            CancelIoEx, DeviceIoControl, GetOverlappedResultEx, OVERLAPPED,
+        };
+        use windows_sys::Win32::System::Threading::ResetEvent;
+        let io_error = |message: String| hidapi::HidError::HidApiError { message };
+        if buf.is_empty() {
+            return Err(hidapi::HidError::InvalidZeroSizeData);
+        }
+        unsafe { ResetEvent(self.event) };
+        let mut raw: Box<OVERLAPPED> = Box::new(unsafe { zeroed() });
+        raw.hEvent = self.event;
+        let overlap = Box::into_raw(raw);
+        let mut transferred: u32 = 0;
+        let ok = unsafe {
+            DeviceIoControl(
+                self.handle,
+                ioctl,
+                buf.as_ptr().cast(),
+                buf.len() as u32,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut transferred,
+                overlap,
+            )
+        };
+        if ok != 0 {
+            unsafe { drop(Box::from_raw(overlap)) };
+            return Ok(transferred as usize);
+        }
+        let initial = unsafe { GetLastError() };
+        if initial != ERROR_IO_PENDING {
+            unsafe { drop(Box::from_raw(overlap)) };
+            return Err(io_error(format!("DeviceIoControl failed: {initial}")));
+        }
+        let ok =
+            unsafe { GetOverlappedResultEx(self.handle, overlap, &mut transferred, timeout_ms, 0) };
+        if ok != 0 {
+            unsafe { drop(Box::from_raw(overlap)) };
+            return Ok(transferred as usize);
+        }
+        let failure = unsafe { GetLastError() };
+        unsafe { CancelIoEx(self.handle, overlap) };
+        let drained =
+            unsafe { GetOverlappedResultEx(self.handle, overlap, &mut transferred, 1500, 0) };
+        if drained != 0 || unsafe { GetLastError() } == ERROR_OPERATION_ABORTED {
+            unsafe { drop(Box::from_raw(overlap)) };
+        }
+        // If cancellation does not complete inside the bounded drain window,
+        // leak the OVERLAPPED rather than freeing memory the kernel may still
+        // write to. WAIT_TIMEOUT (258) and ERROR_TIMEOUT (1460) both mean the
+        // bounded transfer expired, not that the device was removed.
+        if failure == 258 || failure == ERROR_TIMEOUT || failure == ERROR_OPERATION_ABORTED {
+            Err(io_error("HID feature transfer timed out".into()))
+        } else {
+            Err(io_error(format!("GetOverlappedResultEx failed: {failure}")))
+        }
+    }
+
+    fn send_feature_report(&self, data: &[u8]) -> Result<(), hidapi::HidError> {
+        if data.is_empty() {
+            return Err(hidapi::HidError::InvalidZeroSizeData);
+        }
+        let mut wire = data.to_vec();
+        // IOCTL_HID_SET_FEATURE = HID_IN_CTL_CODE(100) = 0xB0191.
+        const IOCTL_HID_SET_FEATURE: u32 = (0xB << 16) | (100 << 2) | 1;
+        self.overlapped_io(IOCTL_HID_SET_FEATURE, &mut wire, FEATURE_IO_TIMEOUT_MS)?;
+        Ok(())
+    }
+
+    /// Read one Feature Report with an explicit timeout. Mirrors the layout
+    /// returned by hidapi: the zero report ID stays at index 0 and the count
+    /// includes it (the writable returned count is `transferred + 1` when the
+    /// driver left the report ID at the front).
+    fn get_feature_report(&self, buf: &mut [u8]) -> Result<usize, hidapi::HidError> {
+        if buf.is_empty() {
+            return Err(hidapi::HidError::InvalidZeroSizeData);
+        }
+        // IOCTL_HID_GET_FEATURE = HID_OUT_CTL_CODE(100) = 0xB0192.
+        const IOCTL_HID_GET_FEATURE: u32 = (0xB << 16) | (100 << 2) | 2;
+        let transferred = self.overlapped_io(IOCTL_HID_GET_FEATURE, buf, FEATURE_IO_TIMEOUT_MS)?;
+        let mut read = transferred;
+        if !buf.is_empty() && buf[0] == 0 {
+            read += 1;
+        }
+        Ok(read.min(buf.len()))
+    }
+}
+
+#[cfg(not(windows))]
+impl FeatureDevice {
+    fn send_feature_report(&self, data: &[u8]) -> Result<(), hidapi::HidError> {
+        self.device.send_feature_report(data)
+    }
+
+    fn get_feature_report(&self, buf: &mut [u8]) -> Result<usize, hidapi::HidError> {
+        self.device.get_feature_report(buf)
+    }
+}
+
+#[cfg(windows)]
+fn open_feature_device(_api: &HidApi, info: &hidapi::DeviceInfo) -> Result<FeatureDevice, hidapi::HidError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::Threading::CreateEventW;
+    let path = std::ffi::OsStr::new(info.path().to_string_lossy().as_ref())
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<u16>>();
+    let open = |access: u32| unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            std::ptr::null_mut(),
+        )
+    };
+    let mut handle = open(GENERIC_READ | GENERIC_WRITE);
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        // System devices such as keyboards/mice reject R/W access; feature
+        // reports still work with query-only access (mirrors hidapi).
+        handle = open(0);
+    }
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        return Err(hidapi::HidError::HidApiError {
+            message: "无法打开 HID 特征报告接口（可能被占用）".into(),
+        });
+    }
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if event.is_null() {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+        return Err(hidapi::HidError::HidApiError {
+            message: "无法创建 HID 有界 I/O 事件".into(),
+        });
+    }
+    Ok(FeatureDevice { handle, event })
+}
+
+#[cfg(not(windows))]
+fn open_feature_device(info: &hidapi::DeviceInfo, api: &HidApi) -> Result<FeatureDevice, hidapi::HidError> {
+    Ok(FeatureDevice { device: info.open_device(api)? })
+}
 
 #[derive(Debug, Error)]
 pub enum DeviceError {
@@ -88,7 +283,7 @@ struct Handshake {
 }
 
 pub struct HuanHid {
-    device: HidDevice,
+    device: FeatureDevice,
     report_type: u8,
     transport_pid: u16,
     firmware: String,
@@ -119,7 +314,7 @@ pub struct WireFrame {
 }
 
 impl HuanHid {
-    fn new(device: HidDevice, transport_pid: u16, interface_description: String, wire_trace_enabled: bool) -> Self {
+    fn new(device: FeatureDevice, transport_pid: u16, interface_description: String, wire_trace_enabled: bool) -> Self {
         Self {
             device,
             report_type: 2,
@@ -239,7 +434,7 @@ impl HuanHid {
         let mut receiver_firmware: Option<String> = None;
 
         for info in candidates {
-            let dev = match info.open_device(&api) {
+            let dev = match open_feature_device(&api, &info) {
                 Ok(dev) => dev,
                 Err(_) => continue,
             };
@@ -333,7 +528,7 @@ impl HuanHid {
         }) {
             let pid = info.product_id();
             if (pid == PID_WIRED && wired.is_some()) || (pid == PID_RECEIVER && receiver.is_some()) { continue; }
-            let dev = match info.open_device(&api) { Ok(dev) => dev, Err(_) => continue };
+            let dev = match open_feature_device(&api, &info) { Ok(dev) => dev, Err(_) => continue };
             let description = format!("{}:{:04X} / interface {} / pairing", info.vendor_id(), pid, info.interface_number());
         let link = Self::new(dev, pid, description, false);
             if pid == PID_WIRED { wired = Some(link); } else { receiver = Some(link); }
@@ -355,7 +550,7 @@ impl HuanHid {
                 && info.usage_page() == 0xFFFF
                 && info.usage() == 0
         }) {
-            if let Ok(dev) = info.open_device(&api) {
+            if let Ok(dev) = open_feature_device(&api, &info) {
             return Ok(Self::new(dev, PID_RECEIVER, format!("36A7:A863 / interface {} / pairing reopen", info.interface_number()), false));
             }
         }
@@ -1100,7 +1295,7 @@ impl HuanHid {
                 && info.usage_page() == 0xFFFF
                 && info.usage() == 0
         }).ok_or(DeviceError::NoDevice)?;
-        self.device = info.open_device(&api)?;
+        self.device = open_feature_device(&api, &info)?;
         Ok(())
     }
 

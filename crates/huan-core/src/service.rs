@@ -1354,6 +1354,34 @@ impl HubService {
         }
     }
 
+    /// Native-window visibility reported by the Tauri host. The embedded page
+    /// is considered the HID owner only while the window is visible and the
+    /// page is on a device/config view. A minimized startup or tray hide must
+    /// never leave background presence polling permanently gated.
+    pub fn oyrein_set_window_visible(&self, visible: bool) {
+        if self.store.settings().demo_mode {
+            return;
+        }
+        // Never probe synchronously here: this is called from native window
+        // event handlers on the UI thread. Hiding releases any stale page
+        // lease; the background monitor picks up presence on its next tick.
+        self.oyrein.set_window_visible(visible);
+        if !visible {
+            // The JS listener also reports hidden, but the native path must
+            // work even if the WebView is throttled and never delivers it.
+            self.oyrein.set_page_active(false);
+        }
+    }
+
+    pub fn oyrein_window_visible(&self) -> bool {
+        self.oyrein.is_window_visible()
+    }
+
+    #[cfg(test)]
+    fn oyrein_page_active_for_test(&self) -> bool {
+        self.oyrein.is_page_active()
+    }
+
     pub fn oyrein_bridge_open(&self, id: &str) -> Result<u64, String> {
         if self.store.settings().demo_mode {
             return Err("演示模式下不能打开由刃真实 HID 通道".into());
@@ -6383,6 +6411,32 @@ mod tests {
         assert!(service.live_state().devices.iter().all(|d| d.id != OYREIN_DEVICE_ID));
         assert!(service.set_demo_mode(false).is_ok());
         assert!(service.oyrein_bridge_open("373e:0086:fake").is_ok());
+    }
+
+    #[test]
+    fn hidden_window_releases_oyrein_page_lane_and_background_probe_updates_presence() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0086);
+        let service = real_service(temp.path(), &fake);
+        // Simulate minimized startup: the page reports itself active while
+        // the native window is hidden. Background probing must still work.
+        service.oyrein_set_window_visible(false);
+        service.oyrein_set_page_active(true);
+        assert!(!service.oyrein_page_active_for_test());
+        service.refresh_oyrein_presence();
+        let live = service.live_state();
+        assert!(live.devices.iter().any(|d| d.id == OYREIN_DEVICE_ID && d.connected));
+        // Window shown with page still on the device view: lane is owned by page.
+        service.oyrein_set_window_visible(true);
+        assert!(service.oyrein_page_active_for_test());
+        let writes_before = fake.writes.lock().unwrap().len();
+        service.refresh_oyrein_presence();
+        assert_eq!(fake.writes.lock().unwrap().len(), writes_before);
+        // Tray hide (native event) releases the lane without waiting for JS.
+        service.oyrein_set_window_visible(false);
+        assert!(!service.oyrein_page_active_for_test());
+        service.refresh_oyrein_presence();
+        assert!(fake.writes.lock().unwrap().len() > writes_before);
     }
 
     #[test]

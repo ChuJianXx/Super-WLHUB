@@ -88,6 +88,8 @@ function statePresentation(state: string) {
     case "no_device":
     case "offline":
       return { title: "设备离线", tone: "red", Icon: AlertTriangle };
+    case "sleeping":
+      return { title: "设备休眠或离线", tone: "amber", Icon: Clock };
     case "error":
       return { title: "切换需要处理", tone: "red", Icon: XCircle };
     case "observing":
@@ -545,7 +547,7 @@ export function AutoPage({
               const localActive = device.modelKey === "oyrein-pong-zero" ? undefined : localProfiles.find(
                 (profile) => profile.id === (view?.activeLocalProfileId ?? device.activeLocalProfileId),
               );
-              const rawState = device.connected ? (view?.state ?? "idle") : "offline";
+              const rawState = device.sleeping ? "sleeping" : device.connected ? (view?.state ?? "idle") : "offline";
               const state = deviceStatePresentation(rawState, live.settings.autoSwitchEnabled);
               const StateIcon = state.Icon;
               const lastSource = view?.lastSwitch?.source === "auto"
@@ -583,7 +585,7 @@ export function AutoPage({
                     </div>
                   </div>
                   <footer>
-                    <span><span className={`device-dot ${device.connected ? "" : "is-offline"}`} /> {device.connected ? "在线" : "离线"}</span>
+                    <span><span className={`device-dot ${device.sleeping ? "is-sleeping" : device.connected ? "" : "is-offline"}`} /> {device.sleeping ? "休眠或离线" : device.connected ? "在线" : "离线"}</span>
                     <span key={footerDetail ?? "idle"} className={footerDetail ? "ua-value-swap" : undefined} aria-hidden={!footerDetail}>{footerDetail ?? ""}</span>
                   </footer>
                 </article>

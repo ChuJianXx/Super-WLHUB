@@ -45,6 +45,8 @@ export const api = {
   bootstrap: () => call<BootstrapState>("cmd_bootstrap"),
   liveState: () => call<LiveState>("cmd_live_state"),
   refreshDevice: () => call<LiveState>("cmd_refresh_device"),
+  oyreinWindowVisible: (visible: boolean) => call<null>("cmd_oyrein_window_visible", { visible }),
+  oyreinWindowVisibleState: () => call<boolean>("cmd_oyrein_window_visible_state"),
   setDemoMode: (enabled: boolean) => call<LiveState>("cmd_set_demo_mode", { enabled }),
   switchProfile: (profile: number, deviceId?: string | null) =>
     call<LiveState>("cmd_switch_profile", { profile, deviceId: deviceId ?? null }),

@@ -472,6 +472,11 @@ function fixtureInitScript() {
       case "cmd_quit_app": return null;
       case "cmd_oyrein_interfaces": return F.interfaces.map((item) => ({ ...item }));
       case "cmd_oyrein_page_active": return null;
+      case "cmd_oyrein_window_visible_state": return F.windowVisible !== false;
+      case "cmd_oyrein_window_visible": {
+        F.windowVisible = safeArgs.visible === true;
+        return null;
+      }
       case "cmd_oyrein_open_external": {
         F.openedExternal = [...(F.openedExternal ?? []), safeArgs.url];
         return null;
