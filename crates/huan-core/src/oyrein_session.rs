@@ -21,6 +21,13 @@ const BRIDGE_RECEIVE_BUDGET_MS: u64 = 140;
 /// background switching from interleaving with that write until the page has
 /// either seen its acknowledgement or certainly timed out.
 const BRIDGE_WRITE_GRACE: Duration = Duration::from_secs(11);
+/// Real SUPER 0.4.11 receiver: after an accepted SET echo, the first `0x85`
+/// readbacks can answer `0xA4` (not linked) for roughly half a second while
+/// the selected profile settles. During this bounded window, hide that
+/// transitional reply from the page's pending readback and keep polling;
+/// re-send the read once the window has aged. Never re-sends the SET.
+const BRIDGE_SWITCH_SETTLE: Duration = Duration::from_millis(1200);
+const BRIDGE_SETTLE_RESEND_AFTER: Duration = Duration::from_millis(350);
 
 struct TransportIo<'a>(&'a mut dyn OyreinTransport);
 impl crate::oyrein::FeatureIo for TransportIo<'_> {
@@ -131,6 +138,8 @@ struct BridgeLease {
     in_flight: u32,
     pending_read: Option<OyreinReport>,
     pending_switch: Option<(OyreinEndpoint, u8, Instant)>,
+    switch_settle_until: Option<Instant>,
+    settle_resend_at: Option<Instant>,
 }
 
 /// Whether the cached metadata still lacks a device-reported profile count.
@@ -651,6 +660,8 @@ impl OyreinManager {
                 in_flight: 1,
                 pending_read: None,
                 pending_switch: None,
+                switch_settle_until: None,
+                settle_resend_at: None,
             });
             (token, cancel)
         };
@@ -772,6 +783,8 @@ impl OyreinManager {
                     {
                         lease.pending_switch = Some((endpoint, frame[6], Instant::now()));
                         lease.pending_read = None;
+                        lease.switch_settle_until = None;
+                        lease.settle_resend_at = None;
                     }
                 }
                 drop(leases);
@@ -814,6 +827,42 @@ impl OyreinManager {
             let endpoint = handle.interface().endpoint;
             match handle.receive_raw() {
                 Ok(reply) => {
+                    let (shield, resend) = {
+                        let mut leases =
+                            self.leases.lock().unwrap_or_else(|err| err.into_inner());
+                        if let Some(lease) = leases.lease.as_mut().filter(|lease| lease.token == token)
+                        {
+                            let now = Instant::now();
+                            let settling = lease.pending_read.is_some()
+                                && lease
+                                    .switch_settle_until
+                                    .is_some_and(|until| now < until);
+                            if settling && reply[0] == 0xA4 && reply[2] == endpoint.target() {
+                                let resend = if lease.settle_resend_at.is_some_and(|at| now >= at) {
+                                    lease.settle_resend_at = Some(now + BRIDGE_SETTLE_RESEND_AFTER);
+                                    lease.pending_read
+                                } else {
+                                    None
+                                };
+                                (true, resend)
+                            } else {
+                                (false, None)
+                            }
+                        } else {
+                            (false, None)
+                        }
+                    };
+                    if shield {
+                        if let (Some(request), Some(handle)) = (resend, gate.as_mut()) {
+                            let _ = handle.send_raw(&request);
+                        }
+                        if Instant::now() >= deadline {
+                            guard.finish();
+                            return Ok([0u8; OYREIN_REPORT_LEN]);
+                        }
+                        sleep(Duration::from_millis(15));
+                        continue;
+                    }
                     self.observe_bridge_reply(token, endpoint, &reply);
                     guard.finish();
                     return Ok(reply);
@@ -860,6 +909,9 @@ impl OyreinManager {
                     slot = Some(intended_slot);
                     manual = true;
                     lease.pending_switch = None;
+                    let now = Instant::now();
+                    lease.switch_settle_until = Some(now + BRIDGE_SWITCH_SETTLE);
+                    lease.settle_resend_at = Some(now + BRIDGE_SETTLE_RESEND_AFTER);
                 } else if matches!(reply[0], 0xA2 | 0xA3 | 0xA4)
                     && reply[2] == intended_endpoint.target()
                 {
@@ -1308,6 +1360,95 @@ mod tests {
         let reopened = manager.bridge_open(&iface.id).unwrap();
         assert_ne!(reopened, token);
         manager.bridge_close(reopened);
+    }
+
+    #[test]
+    fn bridge_readback_shields_transitional_not_linked_after_switch_ack() {
+        struct SettlingDevice {
+            interface: OyreinInterface,
+            writes: Arc<Mutex<Vec<[u8; 64]>>>,
+            replies: Arc<Mutex<VecDeque<Result<OyreinReport, OyreinError>>>>,
+        }
+        impl OyreinTransport for SettlingDevice {
+            fn send_raw(&mut self, report: &[u8]) -> Result<(), OyreinError> {
+                let mut frame = [0u8; 64];
+                frame.copy_from_slice(report);
+                self.writes.lock().unwrap().push(frame);
+                Ok(())
+            }
+            fn receive_raw(&mut self) -> Result<OyreinReport, OyreinError> {
+                self.replies
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(Err(OyreinError::Timeout("settling fixture")))
+            }
+            fn interface(&self) -> &OyreinInterface {
+                &self.interface
+            }
+        }
+        let iface = OyreinInterface {
+            id: "373e:0086:settling".into(),
+            vendor_id: 0x373E,
+            product_id: OYREIN_RECEIVER_PID,
+            endpoint: OyreinEndpoint::Receiver,
+        };
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let replies: Arc<Mutex<VecDeque<Result<OyreinReport, OyreinError>>>> =
+            Arc::new(Mutex::new(VecDeque::from([
+                Ok(ack(2, 0x05, 3)),
+                Ok(status_payload(0xA4, 2, 0, 0x85, &[0])),
+                Ok(ack(2, 0x85, 3)),
+            ])));
+        let list_iface = iface.clone();
+        let open_iface = iface.clone();
+        let open_writes = Arc::clone(&writes);
+        let open_replies = Arc::clone(&replies);
+        let manager = OyreinManager::with_transport(
+            Arc::new(move || Ok(vec![list_iface.clone()])),
+            Arc::new(move |id: &str| {
+                Ok(Box::new(SettlingDevice {
+                    interface: OyreinInterface {
+                        id: id.into(),
+                        ..open_iface.clone()
+                    },
+                    writes: Arc::clone(&open_writes),
+                    replies: Arc::clone(&open_replies),
+                }) as Box<dyn OyreinTransport>)
+            }),
+        );
+        let token = manager.bridge_open(&iface.id).unwrap();
+        let mut set = [0u8; 64];
+        set[..7].copy_from_slice(&[0, 0, 2, 1, 0, 0x05, 3]);
+        manager.bridge_send(token, &set).unwrap();
+        let echo = manager
+            .bridge_receive_for(token, Duration::from_millis(80))
+            .unwrap();
+        assert_eq!(&echo[..7], &[0xA1, 0, 2, 1, 0, 0x05, 3]);
+        assert_eq!(manager.snapshot().active_profile, Some(3));
+        // The page now reads back the active profile (0x85). The first reply
+        // is the real-hardware transitional 0xA4; the bridge must hide it
+        // from the page and keep polling instead of letting Ql throw.
+        let mut read = [0u8; 64];
+        read[..7].copy_from_slice(&[0, 0, 2, 1, 0, 0x85, 3]);
+        manager.bridge_send(token, &read).unwrap();
+        let reply = manager
+            .bridge_receive_for(token, Duration::from_millis(90))
+            .unwrap();
+        assert_eq!(reply[0], 0xA1);
+        assert_eq!(reply[5], 0x85);
+        assert_eq!(reply[6], 3);
+        assert_eq!(
+            writes
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|frame| frame[5] == 0x05)
+                .count(),
+            1,
+            "the shield must never re-send the SET"
+        );
+        manager.bridge_close(token);
     }
 
     #[test]

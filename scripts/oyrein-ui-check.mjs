@@ -494,10 +494,12 @@ function fixtureInitScript() {
         if (!Array.isArray(safeArgs.report) || safeArgs.report.length !== 64) {
           throw new Error("fixture：report 必须是 64 字节");
         }
+        if (F.oyreinDelayMs) await new Promise((resolve) => setTimeout(resolve, F.oyreinDelayMs));
         F.queue.push(buildReply(safeArgs.report));
         return null;
       }
       case "cmd_oyrein_receive": {
+        if (F.oyreinDelayMs) await new Promise((resolve) => setTimeout(resolve, F.oyreinDelayMs));
         return F.queue.length ? F.queue.shift() : new Array(64).fill(0);
       }
       default:
@@ -736,6 +738,74 @@ try {
     };
   });
   check("原站 DOM 中可见当前配置 01 与配置切换入口", profileUi.hasProfile01 && profileUi.hasSwitchLabel, profileUi);
+
+  // (3b) optimistic profile label. Delaying fake HID replies emulates the
+  // real ~1 s full load so we can prove the footer switches to the target
+  // right after the SET/ack while the original busy/inert write gate stays
+  // in force until the full load completes. Fixture-only, no real hardware.
+  let optimistic = { covered: false };
+  try {
+    await frame.evaluate(() => {
+      const F = window.parent.__FIXTURE__;
+      F.oyreinDelayMs = 15;
+      window.__FIXTURE_PROFILE_TEST__ = (async () => {
+        const t0 = performance.now();
+        const control = () => document.querySelector('[aria-label="切换配置"]');
+        const labelText = () => {
+          const el = control();
+          return el ? (el.textContent || el.value || "").replace(/\s+/g, " ").trim() : "";
+        };
+        const ctrl = control();
+        if (!ctrl) return { error: "no profile control" };
+        const startLabel = labelText();
+        if (ctrl.tagName === "SELECT") {
+          ctrl.value = "2";
+          ctrl.dispatchEvent(new Event("change", { bubbles: true }));
+        } else {
+          ctrl.click();
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          const list = [...document.querySelectorAll(".dropdown-list button")];
+          const opt = list.find((button) => (button.textContent || "").includes("配置 02"));
+          if (!opt) return { error: "no option 02", options: list.map((button) => button.textContent) };
+          opt.click();
+        }
+        let labelT = null;
+        let idleT = null;
+        let sawBusy = false;
+        let busyWhileNew = false;
+        for (let i = 0; i < 900; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          const now = performance.now() - t0;
+          const deviceEl = document.querySelector("footer .device");
+          const busy = Boolean(deviceEl && deviceEl.hasAttribute("inert"));
+          if (busy) sawBusy = true;
+          const label = labelText();
+          if (labelT === null && /配置\s*0?2/.test(label)) labelT = now;
+          if (labelT !== null && busy) busyWhileNew = true;
+          if (labelT !== null && !busy) {
+            idleT = now;
+            break;
+          }
+        }
+        F.oyreinDelayMs = 0;
+        return { startLabel, endLabel: labelText(), labelT, idleT, sawBusy, busyWhileNew };
+      })();
+    });
+    optimistic = await frame.evaluate(() => window.__FIXTURE_PROFILE_TEST__);
+    check("原站配置切换：点击后立即乐观显示目标标签，SET/全量 load 期间保持 busy/inert，完成后才释放",
+      !optimistic.error
+        && /配置\s*0?1/.test(optimistic.startLabel || "")
+        && /配置\s*0?2/.test(optimistic.endLabel || "")
+        && optimistic.labelT !== null
+        && optimistic.idleT !== null
+        && optimistic.idleT - optimistic.labelT >= 150
+        && optimistic.busyWhileNew === true,
+      optimistic);
+  } catch (error) {
+    optimistic = { error: String(error) };
+    check("原站配置切换：点击后立即乐观显示目标标签，SET/全量 load 期间保持 busy/inert，完成后才释放", false, String(error));
+  }
+  result.frames.optimisticSwitch = optimistic;
 
   // (4) auto page sidebar
   const nav = async (label) => {
