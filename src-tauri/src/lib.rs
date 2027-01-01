@@ -7,7 +7,7 @@ use huan_core::providers::{provider_for_device_id, ProviderKind};
 use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent};
 
 type HubState<'a> = State<'a, Arc<HubService>>;
 
@@ -436,6 +436,16 @@ fn cmd_oyrein_page_active(state: HubState<'_>, active: bool) {
 }
 
 #[tauri::command]
+fn cmd_oyrein_window_visible(state: HubState<'_>, visible: bool) {
+    state.oyrein_set_window_visible(visible);
+}
+
+#[tauri::command]
+fn cmd_oyrein_window_visible_state(state: HubState<'_>) -> bool {
+    state.oyrein_window_visible()
+}
+
+#[tauri::command]
 fn cmd_oyrein_open_external(url: String) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
     let allowed_prefix = lower.starts_with("https://github.com/")
@@ -644,8 +654,10 @@ fn cmd_open_data_dir(state: HubState<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn cmd_window_minimize(window: WebviewWindow) -> Result<(), String> {
-    window.minimize().map_err(|err| err.to_string())
+fn cmd_window_minimize(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let result = window.minimize().map_err(|err| err.to_string());
+    note_main_window_visibility(&app, false);
+    result
 }
 
 #[tauri::command]
@@ -671,7 +683,9 @@ fn cmd_window_close(
     state: HubState<'_>,
 ) -> Result<(), String> {
     if state.live_state().settings.minimize_to_tray {
-        window.hide().map_err(|err| err.to_string())
+        let result = window.hide().map_err(|err| err.to_string());
+        note_main_window_visibility(&app, false);
+        result
     } else {
         quit_app(&app);
         Ok(())
@@ -689,6 +703,18 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+    note_main_window_visibility(app, true);
+}
+
+/// Notify the frontend and the Oyrein manager about native window visibility.
+/// The WebView may keep its document visible while the native window is
+/// minimized/hidden to tray, so React cannot infer this from DOM events alone.
+fn note_main_window_visibility(app: &AppHandle, visible: bool) {
+    if let Some(service) = app.try_state::<Arc<HubService>>() {
+        service.oyrein_set_window_visible(visible);
+    }
+    let event = if visible { "oyrein-window-visible" } else { "oyrein-window-hidden" };
+    let _ = app.emit(event, ());
 }
 
 /// Native tray handle for the auto-switch setting. Windows draws the check
@@ -835,6 +861,8 @@ pub fn run() {
             cmd_select_device,
             cmd_oyrein_interfaces,
             cmd_oyrein_page_active,
+            cmd_oyrein_window_visible,
+            cmd_oyrein_window_visible_state,
             cmd_oyrein_open_external,
             cmd_oyrein_open,
             cmd_oyrein_close,
@@ -903,6 +931,10 @@ pub fn run() {
                 .build()
                 .map_err(|error| format!("创建主窗口失败：{error}"))?;
             let window = main_window;
+            // The webview may be created hidden for startup-to-tray. Do not
+            // let the embedded page assume it owns the HID lane until the
+            // native window is actually shown.
+            service_for_setup.oyrein_set_window_visible(!start_minimized || force_show);
             if !start_minimized || force_show {
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -910,16 +942,31 @@ pub fn run() {
 
             let app_handle = app.handle().clone();
             let close_window = window.clone();
+            let visibility_app = app_handle.clone();
             window.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let service = app_handle.state::<Arc<HubService>>();
-                    if service.live_state().settings.minimize_to_tray {
-                        api.prevent_close();
-                        let _ = close_window.hide();
-                    } else {
-                        api.prevent_close();
-                        quit_app(&app_handle);
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        let service = app_handle.state::<Arc<HubService>>();
+                        if service.live_state().settings.minimize_to_tray {
+                            api.prevent_close();
+                            let _ = close_window.hide();
+                            note_main_window_visibility(&app_handle, false);
+                        } else {
+                            api.prevent_close();
+                            quit_app(&app_handle);
+                        }
                     }
+                    WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                        if let Some(window) = visibility_app.get_webview_window("main") {
+                            let visible = window.is_visible().unwrap_or(false)
+                                && !window.is_minimized().unwrap_or(false);
+                            note_main_window_visibility(&visibility_app, visible);
+                        }
+                    }
+                    WindowEvent::Destroyed => {
+                        note_main_window_visibility(&app_handle, false);
+                    }
+    _ => {}
                 }
             });
             setup_tray(app)?;

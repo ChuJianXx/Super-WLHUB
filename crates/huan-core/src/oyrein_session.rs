@@ -162,6 +162,9 @@ pub struct OyreinManager {
     /// false on navigation); background probe yields the HID lane so it
     /// cannot read and discard the page's pending acknowledgement.
     page_active: AtomicBool,
+    /// Whether the native window is visible and page_active was requested by
+    /// the React shell. Effective gating is the conjunction of both.
+    window_visible: AtomicBool,
 }
 
 impl OyreinManager {
@@ -182,6 +185,7 @@ impl OyreinManager {
             leases: Mutex::new(BridgeLeases::default()),
             meta: Mutex::new(ManagerMeta::default()),
             page_active: AtomicBool::new(false),
+            window_visible: AtomicBool::new(true),
         }
     }
 
@@ -190,11 +194,54 @@ impl OyreinManager {
     /// snapshot without touching HID, and typed auto/manual actions report
     /// Busy instead of interleaving with the page's own exchange.
     pub fn set_page_active(&self, active: bool) {
+        let was_active = self.effective_page_active();
         self.page_active.store(active, Ordering::SeqCst);
+        let now_active = self.effective_page_active();
+        if now_active {
+            // While the page owns the lane, only it may hold a session.
+            return;
+        }
+        if was_active || !active {
+            // The page has just yielded the exchange lane. Any lease that is
+            // still held is an abandoned iframe session on a hidden window
+            // (minimized startup, tray hide): background monitoring must not
+            // stay permanently gated behind it.
+            let mut leases = self.leases.lock().unwrap_or_else(|err| err.into_inner());
+            if let Some(lease) = leases.lease.take() {
+                lease.cancel.store(true, Ordering::SeqCst);
+            }
+        }
     }
 
     pub fn is_page_active(&self) -> bool {
-        self.page_active.load(Ordering::SeqCst)
+        self.effective_page_active()
+    }
+
+    fn effective_page_active(&self) -> bool {
+        self.page_active.load(Ordering::SeqCst) && self.window_visible.load(Ordering::SeqCst)
+    }
+
+    /// Set native window visibility. Returns true only when the value changed.
+    /// Hiding releases the page lease and unblocks background probes; showing
+    /// re-enables the page's ownership only if React marked it active and the
+    /// page is actually on a device/config view.
+    pub fn set_window_visible(&self, visible: bool) -> bool {
+        let was_visible = self.window_visible.swap(visible, Ordering::SeqCst);
+        if was_visible == visible {
+            return false;
+        }
+        let now_active = self.effective_page_active();
+        if !visible || !now_active {
+            let mut leases = self.leases.lock().unwrap_or_else(|err| err.into_inner());
+            if let Some(lease) = leases.lease.take() {
+                lease.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+        true
+    }
+
+    pub fn is_window_visible(&self) -> bool {
+        self.window_visible.load(Ordering::SeqCst)
     }
 
     pub fn snapshot(&self) -> OyreinSnapshot {
@@ -240,7 +287,7 @@ impl OyreinManager {
     ) -> Result<std::sync::MutexGuard<'_, Option<Box<dyn OyreinTransport>>>, OyreinError> {
         let guard = self.gate.try_lock().map_err(|_| OyreinError::Busy)?;
         let leases = self.leases.lock().unwrap_or_else(|err| err.into_inner());
-        if self.page_active.load(Ordering::SeqCst) {
+        if self.effective_page_active() {
             return Err(OyreinError::Busy);
         }
         if let Some(lease) = &leases.lease {
@@ -266,7 +313,7 @@ impl OyreinManager {
         // owned handle. It must still refuse to interleave with an open page.
         let guard = self.gate.lock().unwrap_or_else(|err| err.into_inner());
         let leases = self.leases.lock().unwrap_or_else(|err| err.into_inner());
-        if self.page_active.load(Ordering::SeqCst) {
+        if self.effective_page_active() {
             return Err(OyreinError::Busy);
         }
         if let Some(lease) = &leases.lease {
@@ -412,7 +459,7 @@ impl OyreinManager {
     /// send anything. HID is touched by background code only here and on an
     /// automatic/manual action.
     pub fn probe(&self, with_firmware: bool) -> OyreinSnapshot {
-        if self.page_active.load(Ordering::SeqCst) {
+        if self.effective_page_active() {
             // The page polls its own replies across a 10 s window and can
             // leave gaps longer than AUTO_QUIET_MS between a write and its
             // read. Any unsolicited probe in that gap consumes the page's
@@ -1150,6 +1197,49 @@ mod tests {
         assert_eq!(resumed.availability, OyreinAvailability::Online);
         assert_eq!(resumed.firmware.as_deref(), Some("0.0.4.11"));
         assert!(writes.lock().unwrap().iter().any(|f| f[5] == 0x81));
+    }
+
+    #[test]
+    fn hidden_native_window_never_lets_page_gate_background_and_releases_stale_lease() {
+        let (manager, writes, _) = fixture(OYREIN_RECEIVER_PID);
+        // Startup-to-tray/ minimized: React can still mark the page active
+        // while the native window is hidden.
+        manager.set_window_visible(false);
+        manager.set_page_active(true);
+        assert!(!manager.is_page_active());
+        let probed = manager.probe(true);
+        assert_eq!(probed.availability, OyreinAvailability::Online);
+        assert!(writes.lock().unwrap().iter().any(|f| f[5] == 0x81));
+
+        // Showing the window with React still on the device view hands the
+        // lane to the page; hiding releases it again and permits probing.
+        assert!(manager.set_window_visible(true));
+        assert!(manager.is_page_active());
+        let before_hide = writes.lock().unwrap().len();
+        assert_eq!(manager.probe(true).availability, OyreinAvailability::Online);
+        assert_eq!(writes.lock().unwrap().len(), before_hide);
+        manager.set_window_visible(false);
+        assert!(!manager.is_page_active());
+        manager.probe(true);
+        assert!(writes.lock().unwrap().len() > before_hide);
+    }
+
+    #[test]
+    fn hiding_window_releases_abandoned_bridge_lease_for_background_monitoring() {
+        let (manager, _, _) = fixture(OYREIN_RECEIVER_PID);
+        manager.set_window_visible(true);
+        let iface = manager.probe(false).interface.unwrap();
+        manager.set_page_active(true);
+        let token = manager.bridge_open(&iface.id).unwrap();
+        // A hidden/minimized WebView must not keep the page's lease alive.
+        manager.set_window_visible(false);
+        assert_eq!(
+            manager.bridge_receive_for(token, Duration::from_millis(20)).unwrap_err(),
+            OyreinError::Transport("由刃会话已关闭".into())
+        );
+        // Background probe can reclaim the lane immediately.
+        let recovered = manager.probe(true);
+        assert_eq!(recovered.availability, OyreinAvailability::Online);
     }
 
     #[test]
