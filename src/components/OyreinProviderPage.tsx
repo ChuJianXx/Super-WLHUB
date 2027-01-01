@@ -189,6 +189,21 @@ export function OyreinProviderPage({ active }: Props) {
     };
   }, [active]);
 
+  // The host owns the iframe instance lifetime. A Hub view switch keeps the
+  // iframe mounted (and its HID session/token valid). An actual unmount or
+  // remount means the previous page instance is gone, so release any bridge
+  // token it left behind before a fresh page tries to open the device.
+  useEffect(() => {
+    const invoke = (window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (command: string, args?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke !== "function") return;
+    void invoke("cmd_oyrein_page_reset").catch(() => {});
+    return () => {
+      void invoke("cmd_oyrein_page_reset").catch(() => {});
+    };
+  }, []);
+
   const pick = (id: string | null) => {
     const resolve = choiceResolverRef.current;
     choiceResolverRef.current = null;

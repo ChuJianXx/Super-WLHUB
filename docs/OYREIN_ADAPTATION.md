@@ -1,7 +1,7 @@
 # 由刃 PONG ZERO（原厂 / SUPER）适配说明
 
-状态：**v0.9.10 正式发布；项目所有者已完成整套真机测试并确认全部跑通**（2026-12-31 晚），v0.9.10 修复隐藏启动后台监控与万灵断电刷新阻塞（2027-01-01）。`release/` 与 GitHub Release `v0.9.10` 提供正式单文件 exe、NSIS 安装器与便携 ZIP，旧版 `release/` 产物收于 `release/archive/`。  
-基线：v0.9.8；v0.9.9 为首次由刃正式发布，v0.9.10 为运行态补丁发布，`tag v0.9.10` 对应发布提交。
+状态：**v0.9.11 正式发布；项目所有者已完成整套真机测试并确认全部跑通**（2026-12-31 晚），v0.9.10 修复隐藏启动后台监控与万灵断电刷新阻塞（2027-01-01），v0.9.11 修复切页/隐藏后返回由刃页面读取失败与自动切换失效（2027-01-01）。`release/` 与 GitHub Release `v0.9.11` 提供正式单文件 exe、NSIS 安装器与便携 ZIP，旧版 `release/` 产物收于 `release/archive/`。  
+基线：v0.9.8；v0.9.9 为首次由刃正式发布，v0.9.10 与 v0.9.11 为运行态补丁发布，`tag v0.9.11` 对应发布提交。
 
 上游项目：[Nuitfanee/superoyrein](https://github.com/Nuitfanee/superoyrein) · [上游 Releases](https://github.com/Nuitfanee/superoyrein/releases) · [上游云端下载](https://wwbwg.lanzouv.com/b0szcm9he)（提取码 `1234`）。本项目 GitHub 首页与本说明均明确链接上游；固件、升级器与刷写程序不随本项目分发。
 
@@ -106,9 +106,16 @@
 
 ### 5.1 v0.9.10 原生窗口可见性与有界 HID 修复
 
-- 原生窗口可见性由 Tauri 在启动隐藏/最小化/托盘隐藏/恢复时同步到 `OyreinManager`，页面活动门控为 React `active` 与原生窗口可见的合取；隐藏时释放遗留桥接租约，后台 `probe()` 不再被隐藏 iframe 锁死。
+- 原生窗口可见性由 Tauri 在启动隐藏/最小化/托盘隐藏/恢复时同步到 `OyreinManager`，页面活动门控为 React `active` 与原生窗口可见的合取；隐藏时让出通道，后台 `probe()` 不再被隐藏 iframe 锁死（v0.9.11 起隐藏只让出通道并保留存活 iframe 的桥接 token，见 §5.2）。
 - 万灵 `HuanHid` 在 Windows 改用 600 ms 有界 `OVERLAPPED DeviceIoControl` Feature Report 读写（超时后 `CancelIoEx` 并按有界窗口排空），避免 `hidapi` 无限等待导致 `hid_lock` 永久占用、自动切换页仍显示在线与刷新转圈。
 - 自动切换页按 `sleeping` 显示“休眠或离线”；详见 `docs/RELEASE_NOTES_v0.9.10.md`。
+
+### 5.2 v0.9.11 桥接租约生命周期修复
+
+- 修复 v0.9.10 回归：`set_page_active(false)` 与 `set_window_visible(false)` 不再 `lease.take()` + `cancel`。切到自动切换页或其他 WLHUB 页、最小化/托盘隐藏时，iframe 仍挂载且超级由刃会话仍打开，只让出 HID 通道（有效门控为假）并保留桥接 token；后台 `probe()` / `read_active()` / `switch_active()` 按租约静默窗口接管。返回设备/配置页后后台再次让出，原站用同一 token 在 `focus` 时重新探测成功，不再“读取失败”，自动切换在页面让出通道（自动切换页、其他非由刃页、窗口隐藏/最小化/托盘隐藏）后恢复。
+- 新增 `cmd_oyrein_page_reset`（`HubService::oyrein_reset_page_session` → `OyreinManager::disconnect_bridge`）：仅 `OyreinProviderPage` 真正卸载/重新挂载或演示隔离时撤销旧租约，避免新 iframe 的 `cmd_oyrein_open` 被旧 token 以 `Busy` 拒绝；`OyreinProviderPage` 在 mount/unmount 调用，UI 假宿主同步支持。`bridge_open` 的“同一时刻仅一个会话”约束不变。
+- 设计边界不变：设备/配置页（超级由刃原站页面）可见时后台状态探测与自动切换让出 HID（缓存 / `Busy`）；切到自动切换页、其他非由刃页、窗口隐藏/最小化/托盘隐藏后自动切换接管；返回可见页面后再次让出。v0.9.10 的隐藏启动与万灵有界 Feature I/O 修复保留。
+- 回归：`cargo test --workspace --offline` **197 passed / 0 failed / 3 ignored**（新增 view-switch token 保留与自动切换接管、隐藏窗口租约保留、iframe 实例 reset、服务层用户路径）；UI 21/21、bridge 18/18、V6S guard 通过。详见 `docs/RELEASE_NOTES_v0.9.11.md`。
 
 ## 6. CSP 与原生宿主
 
@@ -126,6 +133,7 @@ frame-ancestors 'self'
 
 - `cargo test --workspace --offline`：**191 passed / 0 failed / 3 ignored**（新增 page-active 门控、`0x05` 回显 ack、本地 target 0 版本与错误长度/错误 PID 回归）。
 - v0.9.10：`cargo test --workspace --offline`：**194 passed / 0 failed / 3 ignored**（新增隐藏窗口门控、遗留桥接租约释放、服务层隐藏启动恢复三组回归）；UI 21/21、bridge 18/18、V6S persistence guard 通过。
+- v0.9.11：`cargo test --workspace --offline`：**197 passed / 0 failed / 3 ignored**（新增 view-switch token 保留与自动切换接管、隐藏窗口租约保留、iframe 实例 reset、服务层用户路径回归）；UI 21/21、bridge 18/18、V6S persistence guard 通过。
 - `cargo check --manifest-path src-tauri/Cargo.toml --offline`：通过。
 - `npm run typecheck`：通过。
 - `npm run build`：通过（仅有既有 chunk 大于 500 kB 的 Rollup 提示）。
@@ -153,10 +161,10 @@ frame-ancestors 'self'
 
 ## 8. 正式发布产物
 
-发布目录：仓库内 `release/`（gitignored；仅当前 v0.9.10 正式文件放在顶层，旧版 0.9.7 / 0.9.8 / 0.9.9 安装包、便携包与预览构建移入 `release/archive/` 保留）；GitHub Release：[v0.9.10](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.10)，历史版本见 [v0.9.9](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.9)。
+发布目录：仓库内 `release/`（gitignored；仅当前 v0.9.11 正式文件放在顶层，旧版 0.9.7 / 0.9.8 / 0.9.9 / 0.9.10 安装包、便携包与预览构建移入 `release/archive/` 保留）；GitHub Release：[v0.9.11](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.11)，历史版本见 [v0.9.10](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.10) 与 [v0.9.9](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.9)。
 
-- `Super-WLHUB.exe`（独立单文件）：FileVersion/ProductVersion 0.9.10；大小与 SHA-256 见 `release/SHA256SUMS.txt` 与 GitHub Release 资产。
-- `Super-WLHUB_0.9.10_x64-setup.exe`（NSIS 安装器，本地与 GitHub 资产统一为连字符命名）：ProductVersion 0.9.10；大小与 SHA-256 见 `release/SHA256SUMS.txt`。
-- `Super-WLHUB_0.9.10_windows_x64_portable.zip`：便携包，含 `Super-WLHUB.exe`、`README.md`、`LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `docs/`（`USAGE.md`、`OYREIN_ADAPTATION.md`、`RELEASE_NOTES_v0.9.10.md`、`OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`）；ZIP 的大小与 SHA-256 见 `release/SHA256SUMS.txt` 和 GitHub Release 资产。
+- `Super-WLHUB.exe`（独立单文件）：FileVersion/ProductVersion 0.9.11；大小与 SHA-256 见 `release/SHA256SUMS.txt` 与 GitHub Release 资产。
+- `Super-WLHUB_0.9.11_x64-setup.exe`（NSIS 安装器，本地与 GitHub 资产统一为连字符命名）：ProductVersion 0.9.11；大小与 SHA-256 见 `release/SHA256SUMS.txt`。
+- `Super-WLHUB_0.9.11_windows_x64_portable.zip`：便携包，含 `Super-WLHUB.exe`、`README.md`、`LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `docs/`（`USAGE.md`、`OYREIN_ADAPTATION.md`、`RELEASE_NOTES_v0.9.11.md`、`OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`）；ZIP 的大小与 SHA-256 见 `release/SHA256SUMS.txt` 和 GitHub Release 资产。
 - `release/SHA256SUMS.txt`：正式发行文件 SHA-256 清单；同目录 `LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `release/Super-WLHUB-portable/` 同步。
 - 构建命令：`node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis`（使用项目 `beforeBuildCommand` 完成 `npm run typecheck` 与 `npm run build`；未修改版本号）。

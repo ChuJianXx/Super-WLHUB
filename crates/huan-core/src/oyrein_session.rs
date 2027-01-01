@@ -193,24 +193,18 @@ impl OyreinManager {
     /// the exchange lane. While active, background probe() returns the cached
     /// snapshot without touching HID, and typed auto/manual actions report
     /// Busy instead of interleaving with the page's own exchange.
+    ///
+    /// Yielding the lane is not the end of the page's bridge session. The
+    /// parent keeps the iframe mounted (hidden) across Hub view switches,
+    /// window minimize and tray hide; the original page keeps its opened
+    /// device and token and re-probes with it when it becomes foreground
+    /// again. The bridge lease therefore stays alive here. Background work
+    /// still takes the lane once the lease is quiet (lock_for_auto /
+    /// lock_for_manual), and the token stays valid on return. Only an
+    /// explicit bridge_close, a page-instance reset (iframe remount/unmount)
+    /// or demo isolation drops the lease.
     pub fn set_page_active(&self, active: bool) {
-        let was_active = self.effective_page_active();
         self.page_active.store(active, Ordering::SeqCst);
-        let now_active = self.effective_page_active();
-        if now_active {
-            // While the page owns the lane, only it may hold a session.
-            return;
-        }
-        if was_active || !active {
-            // The page has just yielded the exchange lane. Any lease that is
-            // still held is an abandoned iframe session on a hidden window
-            // (minimized startup, tray hide): background monitoring must not
-            // stay permanently gated behind it.
-            let mut leases = self.leases.lock().unwrap_or_else(|err| err.into_inner());
-            if let Some(lease) = leases.lease.take() {
-                lease.cancel.store(true, Ordering::SeqCst);
-            }
-        }
     }
 
     pub fn is_page_active(&self) -> bool {
@@ -222,22 +216,13 @@ impl OyreinManager {
     }
 
     /// Set native window visibility. Returns true only when the value changed.
-    /// Hiding releases the page lease and unblocks background probes; showing
-    /// re-enables the page's ownership only if React marked it active and the
-    /// page is actually on a device/config view.
+    /// Hiding withdraws the page's lane ownership but keeps the live bridge
+    /// token: the WebView keeps the iframe and its opened device, so the
+    /// original page must be able to resume after the window is restored.
+    /// Background probes take over through the quiet-lease guard.
     pub fn set_window_visible(&self, visible: bool) -> bool {
         let was_visible = self.window_visible.swap(visible, Ordering::SeqCst);
-        if was_visible == visible {
-            return false;
-        }
-        let now_active = self.effective_page_active();
-        if !visible || !now_active {
-            let mut leases = self.leases.lock().unwrap_or_else(|err| err.into_inner());
-            if let Some(lease) = leases.lease.take() {
-                lease.cancel.store(true, Ordering::SeqCst);
-            }
-        }
-        true
+        was_visible != visible
     }
 
     pub fn is_window_visible(&self) -> bool {
@@ -1225,21 +1210,104 @@ mod tests {
     }
 
     #[test]
-    fn hiding_window_releases_abandoned_bridge_lease_for_background_monitoring() {
-        let (manager, _, _) = fixture(OYREIN_RECEIVER_PID);
+    fn hiding_window_yields_lane_but_keeps_live_bridge_session_resumable() {
+        let (manager, writes, _) = fixture(OYREIN_RECEIVER_PID);
         manager.set_window_visible(true);
         let iface = manager.probe(false).interface.unwrap();
         manager.set_page_active(true);
         let token = manager.bridge_open(&iface.id).unwrap();
-        // A hidden/minimized WebView must not keep the page's lease alive.
+        // Minimize / hide to tray: the page is blurred but the iframe and its
+        // opened device are still alive in the WebView.
         manager.set_window_visible(false);
+        assert!(!manager.is_page_active());
+        let pending = manager
+            .bridge_receive_for(token, Duration::from_millis(20))
+            .expect("hiding the window must not revoke the live page session");
+        assert!(pending.iter().all(|byte| *byte == 0));
+        // Background probe takes the quiet lane; the bridge stays usable.
+        sleep(Duration::from_millis(AUTO_QUIET_MS + 60));
+        let before = writes.lock().unwrap().len();
+        assert_eq!(manager.probe(true).availability, OyreinAvailability::Online);
+        assert!(writes.lock().unwrap().len() > before);
+        // Restore: the page owns the lane again; the same token still works.
+        assert!(manager.set_window_visible(true));
+        assert!(manager.is_page_active());
+        let before = writes.lock().unwrap().len();
+        manager.probe(true);
+        assert_eq!(writes.lock().unwrap().len(), before);
+        let mut read = [0u8; 64];
+        read[..7].copy_from_slice(&[0, 0, 2, 1, 0, 0x85, 2]);
+        manager.bridge_send(token, &read).unwrap();
+        let reply = manager
+            .bridge_receive_for(token, Duration::from_millis(30))
+            .unwrap();
+        assert_eq!(reply[0], 0xA1);
+        assert_eq!(reply[5], 0x85);
+        manager.bridge_close(token);
+    }
+
+    #[test]
+    fn view_switch_keeps_live_bridge_token_and_auto_lane_resumes_on_return() {
+        let (manager, writes, _) = fixture(OYREIN_RECEIVER_PID);
+        manager.set_window_visible(true);
+        let iface = manager.probe(false).interface.unwrap();
+        manager.set_page_active(true);
+        let token = manager.bridge_open(&iface.id).unwrap();
+        // Device/config -> Auto switch page: the iframe stays mounted and its
+        // opened device/token is untouched; only lane ownership is yielded.
+        manager.set_page_active(false);
+        assert!(!manager.is_page_active());
+        let pending = manager
+            .bridge_receive_for(token, Duration::from_millis(20))
+            .expect("a Hub view switch must not close the page's bridge session");
+        assert!(pending.iter().all(|byte| *byte == 0));
+        // Background auto/manual access can use the lane once the page is quiet.
+        sleep(Duration::from_millis(AUTO_QUIET_MS + 60));
         assert_eq!(
-            manager.bridge_receive_for(token, Duration::from_millis(20)).unwrap_err(),
-            OyreinError::Transport("由刃会话已关闭".into())
+            manager.read_active().unwrap().availability,
+            OyreinAvailability::Online
         );
-        // Background probe can reclaim the lane immediately.
-        let recovered = manager.probe(true);
-        assert_eq!(recovered.availability, OyreinAvailability::Online);
+        assert_eq!(manager.switch_active(3, true).unwrap().active_profile, Some(3));
+        // Back to device/config: background yields again and the original
+        // page can re-probe through the same token (used to fail with
+        // “由刃会话已关闭”, leaving the original page stuck on 读取失败).
+        manager.set_page_active(true);
+        let before = writes.lock().unwrap().len();
+        manager.probe(true);
+        assert_eq!(writes.lock().unwrap().len(), before);
+        let mut read = [0u8; 64];
+        read[..7].copy_from_slice(&[0, 0, 2, 1, 0, 0x85, 3]);
+        manager.bridge_send(token, &read).unwrap();
+        let reply = manager
+            .bridge_receive_for(token, Duration::from_millis(30))
+            .unwrap();
+        assert_eq!(reply[0], 0xA1);
+        assert_eq!(reply[5], 0x85);
+        assert_eq!(manager.snapshot().active_profile, Some(3));
+        manager.bridge_close(token);
+    }
+
+    #[test]
+    fn page_instance_reset_releases_only_the_old_iframe_session() {
+        let (manager, _, _) = fixture(OYREIN_RECEIVER_PID);
+        let iface = manager.probe(false).interface.unwrap();
+        let token = manager.bridge_open(&iface.id).unwrap();
+        // A still-mounted page's view switch keeps its token...
+        manager.set_page_active(false);
+        manager.set_page_active(true);
+        assert!(manager
+            .bridge_receive_for(token, Duration::from_millis(20))
+            .is_ok());
+        // ...but an iframe unmount/reload drops the old lease so a fresh page
+        // instance can open the device again.
+        manager.disconnect_bridge();
+        assert_eq!(
+            manager.bridge_send(token, &[0u8; 64]),
+            Err(OyreinError::Transport("由刃会话已关闭".into()))
+        );
+        let reopened = manager.bridge_open(&iface.id).unwrap();
+        assert_ne!(reopened, token);
+        manager.bridge_close(reopened);
     }
 
     #[test]

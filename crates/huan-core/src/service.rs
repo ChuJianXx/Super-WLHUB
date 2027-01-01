@@ -1343,13 +1343,18 @@ impl HubService {
     /// The embedded original page is the sole interactive owner of the HID
     /// exchange lane while visible. Notify the manager so background
     /// presence probes yield instead of consuming the page's pending reply.
+    /// This only toggles lane ownership: the still-mounted iframe keeps its
+    /// bridge session/token, so switching to another Hub view and back does
+    /// not break the original page's opened device.
     pub fn oyrein_set_page_active(&self, active: bool) {
         if self.store.settings().demo_mode {
             return;
         }
         self.oyrein.set_page_active(active);
         if !active {
-            // Immediately refresh once the page yields the lane.
+            // Immediately refresh once the page yields the lane. If the page
+            // was just active this returns the cached snapshot (quiet guard)
+            // and the background monitor takes the lane moments later.
             self.refresh_oyrein_presence_with(false);
         }
     }
@@ -1363,8 +1368,10 @@ impl HubService {
             return;
         }
         // Never probe synchronously here: this is called from native window
-        // event handlers on the UI thread. Hiding releases any stale page
-        // lease; the background monitor picks up presence on its next tick.
+        // event handlers on the UI thread. Hiding only withdraws page lane
+        // ownership; the bridge token is preserved so the iframe can resume
+        // after restore. The background monitor takes the quiet lane on its
+        // next tick.
         self.oyrein.set_window_visible(visible);
         if !visible {
             // The JS listener also reports hidden, but the native path must
@@ -1375,6 +1382,18 @@ impl HubService {
 
     pub fn oyrein_window_visible(&self) -> bool {
         self.oyrein.is_window_visible()
+    }
+
+    /// The embedded SuperOyrein iframe instance is gone (React unmount or
+    /// Tauri page reload). Its bridge token must not survive to block a new
+    /// page instance's bridge_open. View switches and window hide/show are
+    /// deliberately NOT routed here: they keep the same iframe alive and its
+    /// token valid.
+    pub fn oyrein_reset_page_session(&self) {
+        if self.store.settings().demo_mode {
+            return;
+        }
+        self.oyrein.disconnect_bridge();
     }
 
     #[cfg(test)]
@@ -6437,6 +6456,73 @@ mod tests {
         assert!(!service.oyrein_page_active_for_test());
         service.refresh_oyrein_presence();
         assert!(fake.writes.lock().unwrap().len() > writes_before);
+    }
+
+    #[test]
+    fn oyrein_view_switch_keeps_bridge_token_and_lets_auto_switch_resume() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0086);
+        let service = real_service(temp.path(), &fake);
+        service.refresh_oyrein_presence();
+        assert!(service.select_device(OYREIN_DEVICE_ID).is_ok());
+        service
+            .upsert_scene(scene_for("game.exe", TargetSpec::Onboard { slot: 2 }))
+            .unwrap();
+        let mut settings = service.store.settings();
+        settings.debounce_ms = 40;
+        let scenes = service.store.scenes();
+        let game = fake_app("game.exe");
+        let mut tick = OyreinLoop::new();
+        let switch_writes = || {
+            fake.writes
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|frame| frame[4] == 0 && frame[5] == 0x05)
+                .count()
+        };
+        // The device/config view owns the lane with a live SuperOyrein session.
+        service.oyrein_set_window_visible(true);
+        service.oyrein_set_page_active(true);
+        let interface = service.oyrein_snapshot().interface.unwrap();
+        let token = service.oyrein_bridge_open(&interface.id).unwrap();
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(switch_writes(), 0, "auto must yield to a visible original page");
+        // Switch to the Auto switch view: same iframe, same token; lane yields.
+        service.oyrein_set_page_active(false);
+        assert!(!service.oyrein_page_active_for_test());
+        let reply = service.oyrein_bridge_receive(token).unwrap();
+        assert!(
+            reply.iter().all(|byte| *byte == 0),
+            "the old page token must survive the view switch"
+        );
+        // Let the bridge quiet window pass, then automatic switching runs.
+        sleep(Duration::from_millis(420));
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(tick.state.view.state, "candidate");
+        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(60));
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
+        assert_eq!(switch_writes(), 1, "automatic switching must take the yielded lane");
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
+        // Back to device/config: the page owns the lane and reuses its token.
+        service.oyrein_set_page_active(true);
+        let before = fake.writes.lock().unwrap().len();
+        service.refresh_oyrein_presence();
+        assert_eq!(
+            fake.writes.lock().unwrap().len(),
+            before,
+            "returned page must gate background probes"
+        );
+        let mut read = [0u8; 64];
+        read[..7].copy_from_slice(&[0, 0, 2, 1, 0, 0x85, 2]);
+        service.oyrein_bridge_send(token, &read).unwrap();
+        let ack = service.oyrein_bridge_receive(token).unwrap();
+        assert_eq!(ack[0], 0xA1);
+        assert_eq!(ack[5], 0x85);
+        // A real iframe remount/reload drops the old session for a fresh page.
+        service.oyrein_bridge_close(token);
+        let reopened = service.oyrein_bridge_open(&interface.id).unwrap();
+        service.oyrein_bridge_close(reopened);
     }
 
     #[test]
