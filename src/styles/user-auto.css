@@ -1669,6 +1669,28 @@
   }
 }
 
+.ua-quick-panel.is-closing {
+  pointer-events: none;
+  animation: uaQuickOut 0.16s ease forwards;
+}
+
+@keyframes uaQuickOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ua-quick-panel.is-closing {
+    animation-duration: 0.01ms;
+  }
+}
+
 /* Layout while the quick panel reserves a side rail ------------------------ */
 
 .v2-auto-page.user-auto.has-quick-panel .v2-auto-hero {

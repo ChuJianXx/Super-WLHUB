@@ -169,12 +169,15 @@ export function AutoPage({
   const [manualSlotBusy, setManualSlotBusy] = useState<number | null>(null);
   const [defaultSavingId, setDefaultSavingId] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickVisible, setQuickVisible] = useState(false);
+  const [quickClosing, setQuickClosing] = useState(false);
   const [quickDock, setQuickDock] = useState<QuickDock>(readQuickDock);
   const [quickTop, setQuickTop] = useState(142);
 
   const pageHeaderRef = useRef<HTMLElement>(null);
   const quickTriggerRef = useRef<HTMLSpanElement>(null);
   const quickPanelRef = useRef<HTMLDivElement>(null);
+  const quickShown = quickOpen || quickVisible;
 
   const demo = live.settings.demoMode;
   const selectedId = live.selectedDeviceId;
@@ -247,6 +250,21 @@ export function AutoPage({
       document.removeEventListener("scroll", syncQuickTop, true);
     };
   }, [quickOpen, quickDock]);
+
+  useEffect(() => {
+    if (quickOpen) {
+      setQuickVisible(true);
+      setQuickClosing(false);
+      return;
+    }
+    if (!quickVisible) return;
+    setQuickClosing(true);
+    const timer = window.setTimeout(() => {
+      setQuickVisible(false);
+      setQuickClosing(false);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [quickOpen, quickVisible]);
 
   useEffect(() => {
     if (!quickOpen) return;
@@ -463,7 +481,7 @@ export function AutoPage({
   }
 
   return (
-    <div className={`page v2-auto-page user-auto${quickOpen ? ` has-quick-panel ua-dock-${dockSide}` : ""}`}>
+    <div className={`page v2-auto-page user-auto${quickShown ? ` has-quick-panel ua-dock-${dockSide}` : ""}`}>
       <header className="ua-page-head" ref={pageHeaderRef}>
         <div className="ua-page-heading">
           <div className="ua-page-title-row">
@@ -860,11 +878,11 @@ export function AutoPage({
         onConfirm={() => void removeLocal()}
       />
 
-      {quickOpen && createPortal(
+      {quickShown && createPortal(
         <aside
           ref={quickPanelRef}
           id="ua-quick-switch-panel"
-          className={`ua-quick-panel dock-${quickDock}`}
+          className={`ua-quick-panel dock-${quickDock}${quickClosing && !quickOpen ? " is-closing" : ""}`}
           role="dialog"
           aria-label="自动切换快速开关"
           tabIndex={-1}

@@ -6136,6 +6136,11 @@ body:has(.modal-overlay) .toast-stack {
   animation: toastIn 0.22s ease both;
 }
 
+.toast.is-closing {
+  pointer-events: none;
+  animation: toastOut 0.18s ease forwards;
+}
+
 .toast-icon {
   display: grid;
   place-items: center;
@@ -6339,6 +6344,23 @@ body:has(.modal-overlay) .toast-stack {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes toastOut {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast.is-closing {
+    animation-duration: 0.01ms;
   }
 }
 

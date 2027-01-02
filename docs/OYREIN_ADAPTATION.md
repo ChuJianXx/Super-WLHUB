@@ -1,7 +1,7 @@
 # 由刃 PONG ZERO（原厂 / SUPER）适配说明
 
-状态：**v0.9.13 正式发布；在 v0.9.12 项目所有者整套真机测试通过的基础上**，v0.9.10 修复隐藏启动后台监控与万灵断电刷新阻塞，v0.9.11 修复切页/隐藏后返回由刃页面读取失败，v0.9.12 优化配置切换为点击即乐观显示目标标签并修复 SUPER 接收器切换后短暂 0xA4 导致的回读误报，v0.9.13 新增每设备默认配置、由刃确认即返回与页面占用暂挂（2027-01-02）。`release/` 与 GitHub Release `v0.9.13` 提供正式单文件 exe、NSIS 安装器与便携 ZIP，旧版 `release/` 产物收于 `release/archive/`。  
-基线：v0.9.8；v0.9.9 为首次由刃正式发布，v0.9.10–v0.9.13 为运行态补丁发布，`tag v0.9.13` 对应发布提交。
+状态：**v0.9.14 正式发布；在 v0.9.12 项目所有者整套真机测试通过的基础上**，v0.9.10 修复隐藏启动后台监控与万灵断电刷新阻塞，v0.9.11 修复切页/隐藏后返回由刃页面读取失败，v0.9.12 优化配置切换为点击即乐观显示目标标签并修复 SUPER 接收器切换后短暂 0xA4 导致的回读误报，v0.9.13 新增每设备默认配置、由刃确认即返回与页面占用暂挂，v0.9.14 补齐自动切换页快速开关、弹窗与提示的退出动画（2027-01-02）。`release/` 与 GitHub Release `v0.9.14` 提供正式单文件 exe、NSIS 安装器与便携 ZIP，旧版 `release/` 产物收于 `release/archive/`。  
+基线：v0.9.8；v0.9.9 为首次由刃正式发布，v0.9.10–v0.9.14 为运行态/界面补丁发布，`tag v0.9.14` 对应发布提交。
 
 上游项目：[Nuitfanee/superoyrein](https://github.com/Nuitfanee/superoyrein) · [上游 Releases](https://github.com/Nuitfanee/superoyrein/releases) · [上游云端下载](https://wwbwg.lanzouv.com/b0szcm9he)（提取码 `1234`）。本项目 GitHub 首页与本说明均明确链接上游；固件、升级器与刷写程序不随本项目分发。
 
@@ -131,6 +131,13 @@
 - **防抖与规则弹窗**：自动切换页切换防抖新增 100 ms / 150 ms 档位，新安装默认 150 ms（已有用户保存值保留）；规则弹窗删除重复说明小字，“默认配置”字段和下拉命名统一。
 - **验证**：`cargo test --workspace --offline` **207 passed / 0 failed / 3 ignored**（新增确认即返回、默认配置解析/持久化/退出恢复、页面占用暂挂测试）；主 UI **142/142**、由刃 UI **22/22**、bridge **18/18**、V6S guard、typecheck/build 通过。由刃真机帧依据仍为 v0.9.12 的 SUPER 0.4.11 捕获（确认回显约 50 ms，过渡 `0xA4` 约 0.4–0.5 s）；本版未新增真机长测。详见 `docs/RELEASE_NOTES_v0.9.13.md`。
 
+### 5.5 v0.9.14 自动切换页关闭过渡动画
+
+- **快速开关面板**：`quickVisible` / `quickClosing` 在关闭后保留 180ms，应用 `uaQuickOut` 后卸载；关闭阶段禁用指针事件，重新打开取消待关闭计时；布局轨道在关闭动画结束后再回弹。
+- **Modal / RuleDialog / ConfirmDialog**：共用 `Modal` 默认 `exitAnimation=true`，关闭阶段保留 DOM 并加 `is-closing`，160ms 后卸载；遮罩 `fadeOut`、卡片 `modalOut`。
+- **Toast**：逐项 `closing` 先播 180ms `toastOut` 再移除；自动关闭与手动点关闭均走退出动画。
+- **验证**：主 UI **143/143**（新增快速开关关闭过渡检查）、由刃 UI **22/22**；typecheck/build 通过；行为探针确认 `uaQuickOut` / `modalOut` / `toastOut` 及关闭期间不可交互。由刃 HID 与自动切换逻辑未修改，沿用 v0.9.13 Rust 回归。详见 `docs/RELEASE_NOTES_v0.9.14.md`。
+
 ## 6. CSP 与原生宿主
 
 Tauri 2 会把配置中的 CSP 作为响应头附加到内嵌 HTML 资源。原配置的 `frame-ancestors 'none'` 会阻止同源父壳嵌入 `/oyrein/index.html`，表现为 WebView2 错误页。本适配将其改为：
@@ -150,6 +157,7 @@ frame-ancestors 'self'
 - v0.9.11：`cargo test --workspace --offline`：**197 passed / 0 failed / 3 ignored**（新增 view-switch token 保留与自动切换接管、隐藏窗口租约保留、iframe 实例 reset、服务层用户路径回归）；UI 21/21、bridge 18/18、V6S persistence guard 通过。
 - v0.9.12：`cargo test --workspace --offline`：**200 passed / 0 failed / 3 ignored**；UI 22/22、bridge 18/18、V6S persistence guard 通过；真机 SUPER 0.4.11 接收器切换/回读探测见 §5.3（日志 `oyrein-artifacts/logs/v0.9.9/oyrein-switch-debug-0912.log` 与 `oyrein-switch-debug-fixed-0912.log`）。
 - v0.9.13：`cargo test --workspace --offline`：**207 passed / 0 failed / 3 ignored**；主 UI 142/142、由刃 UI 22/22、bridge 18/18、V6S persistence guard、typecheck/build 通过；实现与边界见 §5.4 与 `docs/RELEASE_NOTES_v0.9.13.md`。
+- v0.9.14：主 UI **143/143**、由刃 UI **22/22**、typecheck/build 通过；Rust 逻辑未修改，沿用 v0.9.13 的 207 passed / 0 failed / 3 ignored；实现与边界见 §5.5 与 `docs/RELEASE_NOTES_v0.9.14.md`。
 - `cargo check --manifest-path src-tauri/Cargo.toml --offline`：通过。
 - `npm run typecheck`：通过。
 - `npm run build`：通过（仅有既有 chunk 大于 500 kB 的 Rollup 提示）。
@@ -177,10 +185,10 @@ frame-ancestors 'self'
 
 ## 8. 正式发布产物
 
-发布目录：仓库内 `release/`（gitignored；仅当前 v0.9.13 正式文件放在顶层，旧版 0.9.7–0.9.12 安装包、便携包与预览构建移入 `release/archive/` 保留）；GitHub Release：[v0.9.13](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.13)，历史版本见 [v0.9.12](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.12) 与 [v0.9.11](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.11)。
+发布目录：仓库内 `release/`（gitignored；仅当前 v0.9.14 正式文件放在顶层，旧版 0.9.7–0.9.13 安装包、便携包与预览构建移入 `release/archive/` 保留）；GitHub Release：[v0.9.14](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.14)，历史版本见 [v0.9.13](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.13) 与 [v0.9.12](https://github.com/ChuJianXx/Super-WLHUB/releases/tag/v0.9.12)。
 
-- `Super-WLHUB.exe`（独立单文件）：FileVersion/ProductVersion 0.9.13；大小与 SHA-256 见 `release/SHA256SUMS.txt` 与 GitHub Release 资产。
-- `Super-WLHUB_0.9.13_x64-setup.exe`（NSIS 安装器，本地与 GitHub 资产统一为连字符命名）：ProductVersion 0.9.13；大小与 SHA-256 见 `release/SHA256SUMS.txt`。
-- `Super-WLHUB_0.9.13_windows_x64_portable.zip`：便携包，含 `Super-WLHUB.exe`、`README.md`、`LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `docs/`（`USAGE.md`、`OYREIN_ADAPTATION.md`、`RELEASE_NOTES_v0.9.13.md`、`OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`）；ZIP 的大小与 SHA-256 见 `release/SHA256SUMS.txt` 和 GitHub Release 资产。
+- `Super-WLHUB.exe`（独立单文件）：FileVersion/ProductVersion 0.9.14；大小与 SHA-256 见 `release/SHA256SUMS.txt` 与 GitHub Release 资产。
+- `Super-WLHUB_0.9.14_x64-setup.exe`（NSIS 安装器，本地与 GitHub 资产统一为连字符命名）：ProductVersion 0.9.14；大小与 SHA-256 见 `release/SHA256SUMS.txt`。
+- `Super-WLHUB_0.9.14_windows_x64_portable.zip`：便携包，含 `Super-WLHUB.exe`、`README.md`、`LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `docs/`（`USAGE.md`、`OYREIN_ADAPTATION.md`、`RELEASE_NOTES_v0.9.14.md`、`OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`）；ZIP 的大小与 SHA-256 见 `release/SHA256SUMS.txt` 和 GitHub Release 资产。
 - `release/SHA256SUMS.txt`：正式发行文件 SHA-256 清单；同目录 `LICENSE`、`LICENSE-SuperOyrein-MIT.txt`、`NOTICE-SuperOyrein.md`、`THIRD-PARTY-NOTICES.md` 与 `release/Super-WLHUB-portable/` 同步。
 - 构建命令：`node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis`（使用项目 `beforeBuildCommand` 完成 `npm run typecheck` 与 `npm run build`；未修改版本号）。
