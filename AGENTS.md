@@ -1,8 +1,8 @@
 # Super WLHUB — 接手规则（GPT / 其他协作者先读）
 
-## 当前任务：v0.9.13 正式发布（每设备默认配置与由刃切换提速）与开放的接收器写入适配
+## 当前任务：v0.9.14 正式发布（自动切换页关闭过渡动画修复）与开放的接收器写入适配
 
-当前正式基线为 v0.9.13：在 v0.9.12 的乐观标签与过渡回读修复基础上，新增每设备独立默认配置（`deviceDefaults` / `DeviceInfo.defaultTarget`，自动切换页设备卡片下拉），命中场景仍按绑定配置，未命中或退出应用时使用默认配置，未设置时保持旧原选择逻辑；由刃自动/手动切换改为确认回显即返回，不再等待过渡 `0x85` 回读，成功后短窗返回已确认槽位并由后台探测校验，桥接页面仍保留 ack+完整回读与过渡帧屏蔽；由刃页面占用时转为 `pending` 暂挂并记录日志，释放后继续。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.13.md`、`docs/RELEASE_NOTES_v0.9.12.md`、`docs/OYREIN_ADAPTATION.md`、`public/oyrein/LOCAL_PATCHES.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
+当前正式基线为 v0.9.14：在 v0.9.13 的每设备默认配置、由刃确认即返回基础上，补齐自动切换页快速开关面板、应用场景弹窗、删除确认框与 Toast 的退出动画。`Modal` 默认 `exitAnimation=true`（160ms，遮罩 `fadeOut` + 卡片 `modalOut`）；快速开关使用 `quickVisible`/`quickClosing` 保留 180ms 并应用 `uaQuickOut`，关闭期间不拦截交互；Toast 使用逐项 `closing` 先播 `toastOut` 再从数组移除；全部支持 `prefers-reduced-motion`。自动切换、默认配置与由刃 HID 逻辑均未改变。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.14.md`、`docs/RELEASE_NOTES_v0.9.13.md`、`docs/OYREIN_ADAPTATION.md`、`public/oyrein/LOCAL_PATCHES.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。
 
 ## 接收器图片模块：v0.9.8 运行时只读，适配权限向所有贡献者开放
 
@@ -55,7 +55,7 @@ npm run test:ui
 ## 协作约定
 
 - 默认中文界面与中文交付说明。代码标识、命令、日志保持原样。
-- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.13：在 v0.9.9 PONG ZERO 适配、v0.9.10 隐藏启动门控与万灵有界 I/O、v0.9.11 桥接租约生命周期修复、v0.9.12 乐观标签与过渡回读修复基础上，新增每设备默认配置并让由刃切换确认即返回；规则弹窗移除多余说明小字，自动切换页设备卡片新增“默认配置”下拉；验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.13.md`、`docs/RELEASE_NOTES_v0.9.12.md`、`docs/OYREIN_ADAPTATION.md`、`public/oyrein/LOCAL_PATCHES.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
+- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.14：在 v0.9.13 每设备默认配置与由刃确认即返回基础上，修复快速开关面板、场景弹窗、删除确认框与 Toast 关闭时直接消失的问题，新增退出动画且保留 reduced-motion；验证范围与边界见 `docs/RELEASE_NOTES_v0.9.14.md`、`docs/RELEASE_NOTES_v0.9.13.md`、`docs/OYREIN_ADAPTATION.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
 - 发版版本约定：除项目所有者另有明确要求外，每次普通发版只递增补丁位（最后一位），例如 `0.27.0 → 0.27.1 → 0.27.2`，不要自行提升次版本或主版本。
 - 视觉改动优先落在 `src/pages`、`src/components`、`src/styles/user-*.css`。保留 `src/types.ts` 与 `src/lib/api.ts` 的数据契约；确需前端派生字段时只在页面层处理。
 - 不创建 Git commit、不推送、不发布，除非项目所有者明确要求。不要覆盖他人同时修改的文件。

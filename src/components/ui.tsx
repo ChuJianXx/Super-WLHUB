@@ -50,6 +50,7 @@ interface ToastItem {
   id: number;
   kind: ToastKind;
   message: string;
+  closing?: boolean;
 }
 interface ToastContextValue {
   notify: (message: string, kind?: ToastKind) => void;
@@ -63,12 +64,18 @@ export function useToast() {
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const sequence = useRef(1);
+  const dismiss = (id: number) => {
+    setItems((current) =>
+      current.map((item) => (item.id === id ? { ...item, closing: true } : item)),
+    );
+    window.setTimeout(() => {
+      setItems((current) => current.filter((item) => item.id !== id));
+    }, 190);
+  };
   const notify = (message: string, kind: ToastKind = "success") => {
     const id = sequence.current++;
     setItems((current) => [...current, { id, kind, message }].slice(-4));
-    window.setTimeout(() => {
-      setItems((current) => current.filter((item) => item.id !== id));
-    }, kind === "error" ? 5600 : 3800);
+    window.setTimeout(() => dismiss(id), kind === "error" ? 5600 : 3800);
   };
   return (
     <ToastContext.Provider value={{ notify }}>
@@ -77,7 +84,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {items.map((item) => {
           const Icon = item.kind === "success" ? Check : item.kind === "error" ? AlertTriangle : Info;
           return (
-            <div key={item.id} className={`toast toast-${item.kind}`} role="status">
+            <div key={item.id} className={`toast toast-${item.kind}${item.closing ? " is-closing" : ""}`} role="status">
               <span className="toast-icon">
                 <Icon size={17} strokeWidth={2.4} />
               </span>
@@ -86,7 +93,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 type="button"
                 className="toast-close"
                 aria-label="关闭提示"
-                onClick={() => setItems((current) => current.filter((entry) => entry.id !== item.id))}
+                disabled={item.closing}
+                onClick={() => dismiss(item.id)}
               >
                 <X size={14} />
               </button>
@@ -248,7 +256,7 @@ export function Modal({
   footer,
   size = "md",
   closeDisabled = false,
-  exitAnimation = false,
+  exitAnimation = true,
 }: {
   open: boolean;
   title: string;
@@ -269,7 +277,7 @@ export function Modal({
       setClosing(false);
       return;
     }
-    if (!exitAnimation) {
+    if (!exitAnimation || !visible) {
       setVisible(false);
       setClosing(false);
       return;
@@ -280,7 +288,7 @@ export function Modal({
       setClosing(false);
     }, 160);
     return () => window.clearTimeout(timer);
-  }, [open, exitAnimation]);
+  }, [open, exitAnimation, visible]);
   useEffect(() => {
     if (!visible || closing) return;
     const handler = (event: KeyboardEvent) => {

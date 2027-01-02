@@ -205,8 +205,11 @@ await step("auto-multi-device", async () => {
   await page.waitForTimeout(120);
   check("快速弹窗位置可切换到右上", (await page.locator("#ua-quick-switch-panel").getAttribute("class")).includes("dock-top-right"));
   await page.locator('button[aria-label="关闭快速开关"]').click();
-  await page.waitForTimeout(160);
+  await page.waitForTimeout(40);
+  const quickPanelClosing = await page.locator("#ua-quick-switch-panel.is-closing").evaluate((node) => getComputedStyle(node).animationName).catch(() => "");
+  await page.waitForTimeout(220);
   check("快速开关弹窗可关闭", (await page.locator("#ua-quick-switch-panel").count()) === 0);
+  check("快速开关关闭带过渡动画", quickPanelClosing === "uaQuickOut", quickPanelClosing);
   await page.locator('select[aria-label="切换防抖时长"]').selectOption("200");
   await page.waitForTimeout(700);
   check("切换防抖可在界面调整", (await page.locator('select[aria-label="切换防抖时长"]').inputValue()) === "200", await page.locator('select[aria-label="切换防抖时长"]').inputValue());
