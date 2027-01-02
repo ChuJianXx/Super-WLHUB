@@ -45,7 +45,9 @@ import type {
 import {
   clone,
   defaultProfile,
+  parseTargetValue,
   targetLabel,
+  targetValue,
   uid,
 } from "../types";
 
@@ -79,10 +81,12 @@ function statePresentation(state: string) {
       return { title: "自动切换已暂停", tone: "amber", Icon: PauseCircle };
     case "candidate":
       return { title: "准备切换配置", tone: "amber", Icon: Clock };
+    case "pending":
+      return { title: "切换等待中", tone: "amber", Icon: Clock };
     case "switched":
       return { title: "已切换目标配置", tone: "mint", Icon: CheckCircle2 };
     case "restored":
-      return { title: "原选择配置已生效", tone: "mint", Icon: RotateCcw };
+      return { title: "已恢复配置", tone: "mint", Icon: RotateCcw };
     case "manual_hold":
       return { title: "本设备手动保持中", tone: "amber", Icon: Hand };
     case "no_device":
@@ -163,6 +167,7 @@ export function AutoPage({
   const [newLocalName, setNewLocalName] = useState("");
   const [savingLocal, setSavingLocal] = useState(false);
   const [manualSlotBusy, setManualSlotBusy] = useState<number | null>(null);
+  const [defaultSavingId, setDefaultSavingId] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickDock, setQuickDock] = useState<QuickDock>(readQuickDock);
   const [quickTop, setQuickTop] = useState(142);
@@ -191,13 +196,33 @@ export function AutoPage({
     try {
       const next = await api.switchProfile(slot, selectedDevice.id);
       onLive(next);
-      notify(`已切换到配置 ${slot}，回读一致`, "success");
+      notify(`已切换到配置 ${slot}`, "success");
     } catch (error) {
       // The backend never retries a possibly delivered SET. Re-read snapshot
       // before asking the user whether to retry a failed confirmation.
       notify(errorMessage(error), "error");
     } finally {
       setManualSlotBusy(null);
+    }
+  };
+  const updateDefaultTarget = async (deviceId: string, value: string) => {
+    if (defaultSavingId !== null) return;
+    const target = parseTargetValue(value);
+    if (target.kind === "local") return;
+    setDefaultSavingId(deviceId);
+    try {
+      const next = await api.setDeviceDefault(deviceId, target);
+      onLive(next);
+      notify(
+        target.kind === "onboard"
+          ? `已将配置 ${target.slot} 设为默认配置`
+          : "已取消默认配置",
+        "success",
+      );
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    } finally {
+      setDefaultSavingId(null);
     }
   };
   const dockSide = quickDock.endsWith("left") ? "left" : "right";
@@ -502,7 +527,7 @@ export function AutoPage({
         <aside className="v2-auto-control">
           <div className="master-switch-card">
             <div>
-              <strong title="目标应用在前台时临时切换，退出恢复原选择。手动选择会成为新的原选择。">自动切换</strong>
+              <strong title="目标应用在前台时切换到绑定配置，退出后恢复默认配置；未设置时保持原选择。">自动切换</strong>
             </div>
             <Switch
               checked={live.settings.autoSwitchEnabled}
@@ -520,7 +545,7 @@ export function AutoPage({
               disabled={settingsBusy}
               onChange={(event) => void updateDebounce(event.target.value)}
             >
-              {[200, 350, 500, 600, 800, 1000, 1500, 2000].map((ms) => (
+              {[100, 150, 200, 350, 500, 600, 800, 1000, 1500, 2000].map((ms) => (
                 <option key={ms} value={ms}>{ms} ms</option>
               ))}
             </select>
@@ -584,6 +609,20 @@ export function AutoPage({
                       <b key={matchedSceneLabel(view?.matchedRuleId) ?? "none"} className="ua-value-swap" title={view?.matchedRuleId ?? undefined}>{matchedSceneLabel(view?.matchedRuleId) ?? "—"}</b>
                     </div>
                   </div>
+                  <label className="v2-runtime-default">
+                    <span>默认配置</span>
+                    <select
+                      aria-label={`${device.displayName} 默认配置`}
+                      value={targetValue(device.defaultTarget)}
+                      disabled={defaultSavingId !== null}
+                      onChange={(event) => void updateDefaultTarget(device.id, event.target.value)}
+                    >
+                      <option value="keep">保持当前</option>
+                      {Array.from({ length: device.profileCount }, (_, index) => index + 1).map((slot) => (
+                        <option key={slot} value={`onboard:${slot}`}>配置 {slot}</option>
+                      ))}
+                    </select>
+                  </label>
                   <footer>
                     <span><span className={`device-dot ${device.sleeping ? "is-sleeping" : device.connected ? "" : "is-offline"}`} /> {device.sleeping ? "休眠或离线" : device.connected ? "在线" : "离线"}</span>
                     <span key={footerDetail ?? "idle"} className={footerDetail ? "ua-value-swap" : undefined} aria-hidden={!footerDetail}>{footerDetail ?? ""}</span>
@@ -796,7 +835,7 @@ export function AutoPage({
         title="删除应用场景"
         message={
           deleteTarget
-            ? `确定删除「${deleteTarget.processName}」的场景吗？删除后，该应用不再触发自动切换；若设备正被该应用临时覆盖，将恢复原选择配置。`
+            ? `确定删除「${deleteTarget.processName}」的场景吗？删除后，该应用不再触发自动切换；若设备正被该应用临时覆盖，将恢复默认配置（未设置时保持原选择配置）。`
             : ""
         }
         confirmLabel="删除场景"

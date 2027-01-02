@@ -676,17 +676,20 @@ fn read_active_profile_after_switch<I: FeatureIo>(
     Err(OyreinError::Timeout("读取活动配置"))
 }
 
-/// Submit a switch exactly once, then require both an acknowledgement and a
-/// fresh active-profile read. A missing acknowledgment is never retried here.
-pub fn switch_active_profile<I: FeatureIo>(
+/// Submit a switch exactly once and return as soon as the device returns a
+/// correlated acknowledgement. The real SUPER receiver may keep answering a
+/// following `0x85` readback with transitional `0xA4` for roughly half a
+/// second; callers on the automatic path use this acknowledgement as the
+/// command result and verify the slot in the background.
+pub fn switch_active_profile_acked<I: FeatureIo>(
     io: &mut I,
     slot: u8,
     mut wait: impl FnMut(u64),
 ) -> Result<u8, OyreinError> {
-    switch_active_profile_for(io, OyreinEndpoint::Mouse, slot, &mut wait)
+    switch_active_profile_acked_for(io, OyreinEndpoint::Mouse, slot, &mut wait)
 }
 
-pub fn switch_active_profile_for<I: FeatureIo>(
+pub fn switch_active_profile_acked_for<I: FeatureIo>(
     io: &mut I,
     endpoint: OyreinEndpoint,
     slot: u8,
@@ -723,6 +726,26 @@ pub fn switch_active_profile_for<I: FeatureIo>(
     if !acknowledged {
         return Err(OyreinError::Unconfirmed("切换应答未到达"));
     }
+    Ok(slot)
+}
+
+/// Submit a switch exactly once, then require both an acknowledgement and a
+/// fresh active-profile read. A missing acknowledgment is never retried here.
+pub fn switch_active_profile<I: FeatureIo>(
+    io: &mut I,
+    slot: u8,
+    mut wait: impl FnMut(u64),
+) -> Result<u8, OyreinError> {
+    switch_active_profile_for(io, OyreinEndpoint::Mouse, slot, &mut wait)
+}
+
+pub fn switch_active_profile_for<I: FeatureIo>(
+    io: &mut I,
+    endpoint: OyreinEndpoint,
+    slot: u8,
+    mut wait: impl FnMut(u64),
+) -> Result<u8, OyreinError> {
+    switch_active_profile_acked_for(io, endpoint, slot, &mut wait)?;
     // A separate read; a failed read never causes another SET to be sent.
     let current = read_active_profile_after_switch(io, endpoint, &mut wait).map_err(|err| {
         OyreinError::Unconfirmed(match err {
@@ -1046,6 +1069,18 @@ mod tests {
         assert_eq!(io.sent.len(), 2);
         assert_eq!(io.sent[0][5], 0x05);
         assert_eq!(io.sent[1][5], 0x85);
+    }
+
+    #[test]
+    fn acknowledged_switch_returns_on_echo_without_waiting_for_readback() {
+        let mut io = fake([report(0xA0, 2, 0x05, &[]), report(0xA1, 2, 0x05, &[2])]);
+        assert_eq!(
+            switch_active_profile_acked_for(&mut io, OyreinEndpoint::Receiver, 2, |_| {}),
+            Ok(2)
+        );
+        assert_eq!(io.sent.len(), 1);
+        assert_eq!(io.sent[0][5], 0x05);
+        assert_eq!(io.sent[0][6], 2);
     }
 
     #[test]

@@ -984,7 +984,8 @@ pub struct DeviceRecord {
     pub display_name: String,
     #[serde(default)]
     pub demo: bool,
-    /// Per-device target used when no scene rule matches.
+    /// Legacy v1 per-device target kept for data compatibility. Automatic
+    /// switching uses the explicit persisted default configuration instead.
     #[serde(default)]
     pub fallback: TargetSpec,
     #[serde(default)]
@@ -1225,6 +1226,9 @@ pub struct DeviceInfo {
     pub active_profile: u8,
     pub profile_count: u8,
     pub fallback: TargetSpec,
+    /// User-selected default configuration used when no scene matches.
+    #[serde(default)]
+    pub default_target: TargetSpec,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
@@ -1334,7 +1338,7 @@ pub struct AppSettings {
     pub auto_switch_enabled: bool,
     /// Stabilization delay before a foreground change is committed (0..=3000 ms).
     pub debounce_ms: u64,
-    /// Fallback when no rule matches; None keeps the current onboard profile.
+    /// Legacy v1 fallback kept for migration compatibility.
     pub fallback_profile: Option<u8>,
     pub start_on_login: bool,
     pub start_minimized: bool,
@@ -1353,7 +1357,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             auto_switch_enabled: true,
-            debounce_ms: 600,
+            debounce_ms: 150,
             fallback_profile: None,
             start_on_login: false,
             start_minimized: false,

@@ -240,7 +240,7 @@ await step("auto-multi-device", async () => {
     const huan = await runtimeCard("幻 HUAN 8K").innerText();
     const ying = await runtimeCard("影 YING").innerText();
     const beast = await runtimeCard("花•兽 X").innerText();
-    return huan.includes("板载 1") && ying.includes("板载 1") && beast.includes("板载 1") && !beast.includes("本地 · 办公低延迟") && [huan, ying, beast].every((text) => text.includes("原选择配置已生效"));
+    return huan.includes("板载 1") && ying.includes("板载 1") && beast.includes("板载 1") && !beast.includes("本地 · 办公低延迟") && [huan, ying, beast].every((text) => text.includes("已恢复配置"));
   }, 20, 100);
   check("切到非目标应用后三台设备恢复各自原配置并退出本地覆盖", restoredByOther, [
     (await runtimeCard("幻 HUAN 8K").innerText()).replace(/\s+/g, " "),

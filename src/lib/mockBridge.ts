@@ -143,6 +143,7 @@ function v6sMockInfo(): DeviceInfo {
     activeProfile: overview.snapshot.activeProfileIndex + 1,
     profileCount: 4,
     fallback: { kind: "keep" },
+    defaultTarget: { kind: "keep" },
     error: null,
     activeLocalProfileId: null,
   };
@@ -276,6 +277,7 @@ interface MockDevice {
   modelNameEn: string;
   displayName: string;
   fallback: TargetSpec;
+  defaultTarget: TargetSpec;
   snapshot: DeviceSnapshot;
   software: { profileId: string; workspaceSlot: number; baseline: DeviceSnapshot } | null;
   autoOrigin: number | null;
@@ -383,6 +385,7 @@ function createInitialState(): MockState {
     modelNameEn: "HUAN",
     displayName: "幻 HUAN 8K",
     fallback: { kind: "keep" },
+    defaultTarget: { kind: "keep" },
     snapshot: makeSnapshot("HUAN 8K · 演示设备", 0xa863, 0xa864, 86, true),
     software: null,
     autoOrigin: null,
@@ -399,6 +402,7 @@ function createInitialState(): MockState {
     modelNameEn: "YING",
     displayName: "影 YING",
     fallback: { kind: "keep" },
+    defaultTarget: { kind: "keep" },
     snapshot: makeSnapshot("影 / YING · 演示设备", 0xa874, 0xa875, 92, true),
     software: null,
     autoOrigin: null,
@@ -415,6 +419,7 @@ function createInitialState(): MockState {
     modelNameEn: "BEAST X",
     displayName: "花•兽 X",
     fallback: { kind: "keep" },
+    defaultTarget: { kind: "keep" },
     snapshot: makeSnapshot("花•兽 X / BEAST X · 演示设备", 0xa883, 0xa884, 74, true),
     software: null,
     autoOrigin: null,
@@ -452,6 +457,7 @@ function createInitialState(): MockState {
       modelNameEn: "BEAST X V2",
       displayName: "BEAST X V2",
       fallback: { kind: "keep" },
+      defaultTarget: { kind: "keep" },
       snapshot,
       software: null,
       autoOrigin: null,
@@ -807,6 +813,7 @@ function infoFor(dev: MockDevice): DeviceInfo {
     activeProfile: dev.snapshot.activeProfile,
     profileCount: 3,
     fallback: dev.fallback,
+    defaultTarget: dev.defaultTarget,
     error: state.previewScenario === "disconnected" ? "设备离线" : null,
     activeLocalProfileId: dev.software?.profileId ?? null,
   };
@@ -1099,6 +1106,20 @@ function tick() {
     if (!app) {
       dev.candidateKey = null;
       dev.candidateSince = null;
+      const fallback = dev.defaultTarget;
+      if (fallback.kind === "onboard") {
+        if (dev.software || dev.snapshot.activeProfile !== fallback.slot) {
+          switchOnboard(dev, fallback.slot, "当前前台", null, "auto");
+        }
+        dev.autoOrigin = null;
+        dev.view.state = "restored";
+        dev.view.message = `已恢复到默认配置 ${fallback.slot}`;
+        dev.view.target = clone(fallback);
+        dev.view.targetLabel = `默认配置 ${fallback.slot}`;
+        dev.view.matchedRuleId = null;
+        dev.view.candidateSince = null;
+        continue;
+      }
       if (restoreAutoOverride(dev, null, "已离开目标应用")) continue;
       dev.view.state = "observing";
       dev.view.message = "演示模式：选择模拟前台应用以验证规则引擎";
@@ -1127,9 +1148,8 @@ function tick() {
         (!item.windowTitleContains.trim() ||
           app.windowTitle.toLowerCase().includes(item.windowTitleContains.trim().toLowerCase())),
     );
-    // Legacy fallback data is retained, but never applied outside a matched
-    // target app: the user's original manual selection is restored instead.
-    const target: TargetSpec = scene ? resolveTarget(scene, dev) : { kind: "keep" };
+    const target: TargetSpec = scene ? resolveTarget(scene, dev) : clone(dev.defaultTarget);
+    const usingDefault = !scene && target.kind !== "keep";
     const label = targetLabel(target, state.localProfiles, dev.id);
     dev.view.target = clone(target);
     dev.view.targetLabel = label;
@@ -1156,7 +1176,7 @@ function tick() {
       else {
         alreadyMessage = scene
           ? `${app.processName} 匹配 ${dev.displayName} → 配置 ${target.slot}，当前已生效`
-          : `${app.processName} 使用 ${dev.displayName} 默认目标：配置 ${target.slot}，当前已生效`;
+          : `${app.processName} 使用 ${dev.displayName} 默认配置：配置 ${target.slot}，当前已生效`;
       }
     } else {
       const found = state.localProfiles.find((p) => p.deviceId === dev.id && p.id === target.profileId);
@@ -1186,7 +1206,7 @@ function tick() {
     }
     if (!action) continue;
     const actionKey = action === "onboard" ? `onboard:${actingSlot}` : `local:${actingLocal!.id}`;
-    const key = `${processKey}|${actionKey}|${scene?.id ?? "fallback"}`;
+    const key = `${processKey}|${actionKey}|${scene?.id ?? (usingDefault ? "default" : "fallback")}`;
     if (dev.candidateKey !== key) {
       dev.candidateKey = key;
       dev.candidateSince = Date.now();
@@ -1205,6 +1225,7 @@ function tick() {
       } else {
         applyLocal(dev, actingLocal!, app.processName, scene?.id ?? null);
       }
+      if (dev.defaultTarget.kind !== "keep") dev.autoOrigin = null;
       dev.candidateKey = null;
       dev.candidateSince = null;
       dev.view.candidateSince = null;
@@ -1634,6 +1655,25 @@ async function handleCommand(cmd: string, args: Record<string, any>): Promise<un
       dev.fallback = target;
       dev.candidateKey = null;
       log("rule", `已更新 ${dev.displayName} 的默认目标`, `未命中场景时：${targetLabel(target, state.localProfiles, dev.id)}`);
+      return liveState();
+    }
+    case "cmd_set_device_default": {
+      const dev = deviceById(args.deviceId);
+      const target = clone(args.target) as TargetSpec;
+      if (target.kind === "local") throw new Error("默认配置仅支持板载配置");
+      if (target.kind === "onboard" && !(target.slot >= 1 && target.slot <= dev.snapshot.profileCount)) {
+        throw new Error(`该设备仅支持板载配置 1..=${dev.snapshot.profileCount}`);
+      }
+      dev.defaultTarget = target;
+      dev.autoOrigin = null;
+      dev.candidateKey = null;
+      dev.candidateSince = null;
+      log(
+        "rule",
+        `已更新 ${dev.displayName} 默认配置`,
+        target.kind === "onboard" ? `未命中应用时切换到板载配置 ${target.slot}` : "保持当前",
+        target.kind === "onboard" ? target.slot : null,
+      );
       return liveState();
     }
     case "cmd_upsert_local_profile": {

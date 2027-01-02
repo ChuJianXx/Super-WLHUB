@@ -68,6 +68,7 @@ pub fn v6s_device_info(overview: &V6sReadOnlyOverview) -> crate::models::DeviceI
         active_profile: overview.snapshot.active_profile_index + 1,
         profile_count: 4,
         fallback: crate::models::TargetSpec::Keep,
+        default_target: crate::models::TargetSpec::Keep,
         error: None,
         active_local_profile_id: None,
     }
@@ -96,7 +97,7 @@ pub fn v6s_device_info_from_runtime(
             .and_then(|overview| overview.mouse_card.charging)
             .unwrap_or(false),
         active_profile: view.active_profile.clamp(1, 4), profile_count: 4,
-        fallback: crate::models::TargetSpec::Keep, error: view.error.clone(), active_local_profile_id: None,
+        fallback: crate::models::TargetSpec::Keep, default_target: crate::models::TargetSpec::Keep, error: view.error.clone(), active_local_profile_id: None,
     }
 }
 pub const V6S_WIRED_PID: u16 = 0x000b;

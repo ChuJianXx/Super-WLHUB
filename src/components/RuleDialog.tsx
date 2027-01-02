@@ -104,8 +104,6 @@ export function RuleDialog({
       .slice(0, 8);
   }, [apps, search]);
 
-  const defaultSpec = parseTargetValue(defaultTarget);
-  const defaultLabel = defaultSpec.kind === "onboard" ? `配置 ${defaultSpec.slot}` : "保持原选择";
   const toggleDevice = (id: string, checked: boolean) => {
     setSelectedDevices((current) =>
       checked ? [...new Set([...current, id])] : current.filter((item) => item !== id),
@@ -168,7 +166,6 @@ export function RuleDialog({
       onClose={onClose}
       closeDisabled={saving}
       title={scene ? "编辑应用场景" : "新增应用场景"}
-      subtitle="仅在目标应用位于前台时临时切换配置；离开后自动恢复原选择。可为每台设备分别选择板载配置或本地软件配置。"
       size="xl"
       footer={
         <>
@@ -272,7 +269,6 @@ export function RuleDialog({
         <div className="scene-scope-block">
           <div className="scene-section-title">
             <span>生效范围</span>
-            <small>规则顺序即优先级；本场景为每台设备独立解析目标</small>
           </div>
           <div className="scene-scope-options">
             <button
@@ -281,7 +277,6 @@ export function RuleDialog({
               onClick={() => setScope("all")}
             >
               <strong>全部设备</strong>
-              <small>对当前与以后接入的设备生效；新设备使用下方规则默认目标</small>
             </button>
             <button
               type="button"
@@ -294,7 +289,6 @@ export function RuleDialog({
               }}
             >
               <strong>仅指定设备</strong>
-              <small>只切换勾选的设备，其他设备保持原状或走它们自己的规则</small>
             </button>
           </div>
           {scope === "devices" && (
@@ -320,7 +314,6 @@ export function RuleDialog({
         <div className="scene-target-block">
           <div className="scene-section-title">
             <span>每设备目标配置</span>
-            <small>例如：幻切板载 2、影切板载 3、花•兽 X 应用本地“办公低延迟”</small>
           </div>
           <div className="scene-target-table">
             {devices.map((device) => {
@@ -350,7 +343,7 @@ export function RuleDialog({
                         setDeviceTargets((current) => ({ ...current, [device.id]: event.target.value }))
                       }
                     >
-                      <option value="">跟随规则默认（{defaultLabel}）</option>
+                      <option value="">默认配置</option>
                       <option value="keep">保持原选择配置（不覆盖）</option>
                       {DEFAULT_SLOTS.slice(0, device.profileCount).map((slot) => (
                         <option key={slot} value={`onboard:${slot}`}>
@@ -372,7 +365,7 @@ export function RuleDialog({
             })}
           </div>
           <label className="field rule-default-target">
-            <span>规则默认目标（设备未单独指定时）</span>
+            <span>默认配置</span>
             <select value={defaultTarget} onChange={(event) => setDefaultTarget(event.target.value)}>
               <option value="keep">不切换（保持原选择配置）</option>
               {DEFAULT_SLOTS.slice(0, 3).map((slot) => (

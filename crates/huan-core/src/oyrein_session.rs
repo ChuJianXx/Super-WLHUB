@@ -7,8 +7,9 @@
 
 use crate::oyrein::{
     list_interfaces, open_interface, read_active_profile_for, read_product_version_for,
-    read_profile_count_for, read_profile_reply, switch_active_profile_for, wait_ms, OyreinEndpoint,
-    OyreinError, OyreinInterface, OyreinReport, OyreinTransport, ProfileReply, OYREIN_REPORT_LEN,
+    read_profile_count_for, read_profile_reply, switch_active_profile_acked_for, wait_ms,
+    OyreinEndpoint, OyreinError, OyreinInterface, OyreinReport, OyreinTransport, ProfileReply,
+    OYREIN_REPORT_LEN,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -80,6 +81,10 @@ struct ManagerMeta {
     /// When set, the last firmware read was unavailable / invalid for this
     /// interface; do not hammer the device on every 900 ms presence poll.
     firmware_unavailable_for: Option<String>,
+    /// A typed or page switch was acknowledged but the receiver may still
+    /// answer `0x85` readbacks with transitional `0xA4` for a short window.
+    /// Background reads return the acknowledged slot until this expires.
+    recent_switch_until: Option<Instant>,
 }
 
 impl Default for ManagerMeta {
@@ -97,6 +102,7 @@ impl Default for ManagerMeta {
             manual_slot: None,
             consecutive_failures: 0,
             firmware_unavailable_for: None,
+            recent_switch_until: None,
         }
     }
 }
@@ -435,11 +441,13 @@ impl OyreinManager {
         meta.note_presence(OyreinAvailability::Unreachable, known);
         meta.error = Some(error);
         meta.active_profile = None;
+        meta.recent_switch_until = None;
     }
 
     fn mark_absent(&self) {
         let mut meta = self.meta.lock().unwrap_or_else(|err| err.into_inner());
         meta.active_profile = None;
+        meta.recent_switch_until = None;
         meta.profile_count = None;
         meta.firmware = None;
         meta.firmware_unavailable_for = None;
@@ -465,6 +473,15 @@ impl OyreinManager {
             Ok(gate) => gate,
             Err(_) => return self.snapshot(),
         };
+        if self
+            .meta
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .recent_switch_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return self.snapshot();
+        }
         let interface = match self.ensure_transport(&mut gate, None) {
             Ok(Some(interface)) => interface,
             Ok(None) => {
@@ -569,6 +586,15 @@ impl OyreinManager {
     /// be retried without consuming either side's HID transaction.
     pub fn read_active(&self) -> Result<OyreinSnapshot, OyreinError> {
         let mut gate = self.lock_for_auto()?;
+        if self
+            .meta
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .recent_switch_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return Ok(self.snapshot());
+        }
         let interface = self
             .ensure_transport(&mut gate, None)?
             .ok_or_else(|| OyreinError::Transport("未检测到由刃配置接口".into()))?;
@@ -591,8 +617,10 @@ impl OyreinManager {
         }
     }
 
-    /// Typed switch for the hub's auto/manual controls. Submit one SET, demand
-    /// a correlated acknowledgement and a fresh independent readback.
+    /// Typed switch for the hub's auto/manual controls. Submit one SET and
+    /// return on the correlated acknowledgement. Subsequent background
+    /// probes verify the slot after the receiver's short settling window;
+    /// this endpoint never blocks the automatic loop on a transitional 0xA4.
     pub fn switch_active(&self, slot: u8, manual: bool) -> Result<OyreinSnapshot, OyreinError> {
         let mut gate = if manual {
             self.lock_for_manual()?
@@ -605,11 +633,20 @@ impl OyreinManager {
         let endpoint = interface.endpoint;
         let result = {
             let handle = gate.as_mut().ok_or(OyreinError::Busy)?;
-            switch_active_profile_for(&mut TransportIo(handle.as_mut()), endpoint, slot, wait_ms)
+            switch_active_profile_acked_for(
+                &mut TransportIo(handle.as_mut()),
+                endpoint,
+                slot,
+                wait_ms,
+            )
         };
         match result {
             Ok(active) => {
                 self.mark_online(&interface, active, None, false, None);
+                {
+                    let mut meta = self.meta.lock().unwrap_or_else(|err| err.into_inner());
+                    meta.recent_switch_until = Some(Instant::now() + BRIDGE_SWITCH_SETTLE);
+                }
                 if manual {
                     let mut meta = self.meta.lock().unwrap_or_else(|err| err.into_inner());
                     meta.manual_epoch = meta.manual_epoch.wrapping_add(1);
@@ -953,6 +990,7 @@ impl OyreinManager {
         if manual {
             meta.manual_epoch = meta.manual_epoch.wrapping_add(1);
             meta.manual_slot = Some(slot);
+            meta.recent_switch_until = Some(Instant::now() + BRIDGE_SWITCH_SETTLE);
             changed = true;
         }
         if changed {
@@ -1038,6 +1076,7 @@ pub fn oyrein_device_info(snapshot: &OyreinSnapshot) -> crate::models::DeviceInf
             .profile_count
             .unwrap_or(crate::oyrein::OYREIN_PROFILE_COUNT),
         fallback: crate::models::TargetSpec::Keep,
+        default_target: crate::models::TargetSpec::Keep,
         error: snapshot.error.clone(),
         active_local_profile_id: None,
     }
@@ -1554,7 +1593,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_manual_switch_writes_once_then_increments_epoch_and_reports_active() {
+    fn typed_manual_switch_returns_on_ack_then_increments_epoch_and_reports_active() {
         let (manager, writes, _) = fixture(OYREIN_MOUSE_PID);
         assert!(manager.probe(false).availability == OyreinAvailability::Online);
         writes.lock().unwrap().clear();
@@ -1563,9 +1602,8 @@ mod tests {
         assert_eq!(result.manual_epoch, 1);
         assert_eq!(result.manual_slot, Some(3));
         let sent = writes.lock().unwrap();
-        assert_eq!(sent.len(), 2);
+        assert_eq!(sent.len(), 1);
         assert_eq!(sent[0][5], 0x05);
-        assert_eq!(sent[1][5], 0x85);
         assert_eq!(
             manager.switch_active(4, false).unwrap_err(),
             OyreinError::InvalidValue("由刃仅支持板载配置 1..3".into())

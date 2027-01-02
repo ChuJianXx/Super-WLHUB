@@ -1,8 +1,8 @@
 # Super WLHUB — 接手规则（GPT / 其他协作者先读）
 
-## 当前任务：v0.9.12 正式发布（由刃配置切换即时标签与回读误报修复）与开放的接收器写入适配
+## 当前任务：v0.9.13 正式发布（每设备默认配置与由刃切换提速）与开放的接收器写入适配
 
-当前正式基线为 v0.9.12：在 v0.9.11 的桥接租约生命周期修复基础上，超级由刃原站 `switchProfile` 本地补丁为“点击即乐观显示目标标签 + 原有 busy 门控下完整 `native.setProfile()`/`load()`”，失败/未替换时回滚标签；Rust 侧为 SUPER 0.4.11 接收器切换后短暂 `0xA4 (NotLinked)` 增加有界回读重试（`read_active_profile_after_switch`，从不重发 SET）与桥接层稳定窗口屏蔽（`BRIDGE_SWITCH_SETTLE`），修复 Hub 手动/自动切换误报“切换后回读结果无效”。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.12.md`、`docs/RELEASE_NOTES_v0.9.11.md`、`docs/RELEASE_NOTES_v0.9.10.md`、`docs/OYREIN_ADAPTATION.md`、`public/oyrein/LOCAL_PATCHES.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
+当前正式基线为 v0.9.13：在 v0.9.12 的乐观标签与过渡回读修复基础上，新增每设备独立默认配置（`deviceDefaults` / `DeviceInfo.defaultTarget`，自动切换页设备卡片下拉），命中场景仍按绑定配置，未命中或退出应用时使用默认配置，未设置时保持旧原选择逻辑；由刃自动/手动切换改为确认回显即返回，不再等待过渡 `0x85` 回读，成功后短窗返回已确认槽位并由后台探测校验，桥接页面仍保留 ack+完整回读与过渡帧屏蔽；由刃页面占用时转为 `pending` 暂挂并记录日志，释放后继续。验证范围、验收记录与上游链接见 `docs/RELEASE_NOTES_v0.9.13.md`、`docs/RELEASE_NOTES_v0.9.12.md`、`docs/OYREIN_ADAPTATION.md`、`public/oyrein/LOCAL_PATCHES.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`。V6S、协议与接收器只读边界仍见 `docs/RELEASE_NOTES_v0.9.8.md`、`docs/V6S_DPI_PAWNEXT1.md`、`docs/FIRMWARE_ADAPTATION_PLAN.md`、`docs/RECEIVER_IMAGE_WIRELESS_REPAIR.md`；界面与 Mock 约定仍见 `docs/UI_DESIGN_HANDOFF.md`。
 
 ## 接收器图片模块：v0.9.8 运行时只读，适配权限向所有贡献者开放
 
@@ -55,7 +55,7 @@ npm run test:ui
 ## 协作约定
 
 - 默认中文界面与中文交付说明。代码标识、命令、日志保持原样。
-- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.12：在 v0.9.9 PONG ZERO 适配、v0.9.10 隐藏启动门控与万灵有界 I/O、v0.9.11 桥接租约生命周期修复基础上，超级由刃配置切换点击后立即乐观显示目标标签（原站协议、完整 `load()`、事务 `needsProfileRead`/`profileRevision` 与 SUPER 写保护不变；加载完成前 `busy="切换中"` 仍阻止编辑，失败回滚标签），并修复 SUPER 0.4.11 切换后约 0.5s 内 `0x85` 回读返回 `0xA4` 导致 Hub 误报“切换后回读结果无效”（`read_active_profile_after_switch` 有界重试 NotLinked，重发读请求但从不重发 SET；桥接层 `BRIDGE_SWITCH_SETTLE` 屏蔽过渡帧）。验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.12.md`、`docs/OYREIN_ADAPTATION.md`、`public/oyrein/LOCAL_PATCHES.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
+- 先看 `screenshots/final-*.png`，再读对应页面与样式。当前正式基线为 v0.9.13：在 v0.9.9 PONG ZERO 适配、v0.9.10 隐藏启动门控与万灵有界 I/O、v0.9.11 桥接租约生命周期修复、v0.9.12 乐观标签与过渡回读修复基础上，新增每设备默认配置并让由刃切换确认即返回；规则弹窗移除多余说明小字，自动切换页设备卡片新增“默认配置”下拉；验证范围、已知边界与上游链接见 `docs/RELEASE_NOTES_v0.9.13.md`、`docs/RELEASE_NOTES_v0.9.12.md`、`docs/OYREIN_ADAPTATION.md`、`public/oyrein/LOCAL_PATCHES.md` 与 `docs/OYREIN_ACCEPTANCE_CHECKLIST_v0.9.9.md`；完整官方语义/桥实验没有合入正式版，不能从实验提交推断当前功能或接线。
 - 发版版本约定：除项目所有者另有明确要求外，每次普通发版只递增补丁位（最后一位），例如 `0.27.0 → 0.27.1 → 0.27.2`，不要自行提升次版本或主版本。
 - 视觉改动优先落在 `src/pages`、`src/components`、`src/styles/user-*.css`。保留 `src/types.ts` 与 `src/lib/api.ts` 的数据契约；确需前端派生字段时只在页面层处理。
 - 不创建 Git commit、不推送、不发布，除非项目所有者明确要求。不要覆盖他人同时修改的文件。
