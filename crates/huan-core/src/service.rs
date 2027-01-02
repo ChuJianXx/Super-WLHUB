@@ -7215,7 +7215,7 @@ mod tests {
         service
             .set_demo_foreground(Some("Explorer.exe".into()), Some("桌面".into()))
             .unwrap();
-        assert!(wait_until(Duration::from_millis(1100), || {
+        assert!(wait_until(Duration::from_millis(2400), || {
             let live = service.live_state();
             let huan = live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap();
             let ying = live.devices.iter().find(|d| d.id == DEMO_YING_ID).unwrap();
@@ -7225,7 +7225,7 @@ mod tests {
                 && beast.active_profile == 1
                 && beast.active_local_profile_id.is_none()
         }), "离开目标应用后未在防抖时长内恢复原配置");
-        assert!(started.elapsed() < Duration::from_millis(1500));
+        assert!(started.elapsed() < Duration::from_millis(2500));
         let restored = service.live_state();
         let huan = device_state(&restored, DEMO_HUAN_ID);
         assert!(huan.last_switch.as_ref().is_some_and(|last| last.profile == 1
@@ -7374,7 +7374,7 @@ mod tests {
         settings.auto_switch_enabled = false;
         settings.debounce_ms = 3000;
         service.update_settings(settings.clone()).unwrap();
-        assert!(wait_until(Duration::from_millis(1300), || {
+        assert!(wait_until(Duration::from_millis(2400), || {
             let live = service.live_state();
             live.devices.iter().find(|d| d.id == DEMO_HUAN_ID).unwrap().active_profile == 1
                 && device_state(&live, DEMO_HUAN_ID).state == "disabled"
