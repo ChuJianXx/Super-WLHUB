@@ -1,7 +1,7 @@
 {
   "name": "huan-hub-local",
   "private": true,
-  "version": "0.9.12",
+  "version": "0.9.13",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "Local Huan, Scyrox V6S and Oyrein PONG ZERO configuration hub with per-application auto switching",

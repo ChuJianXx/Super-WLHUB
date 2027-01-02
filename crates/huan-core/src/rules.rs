@@ -43,9 +43,21 @@ pub fn desired_target_for_device(
     app: &ForegroundApp,
     device: &DeviceRecord,
 ) -> (Option<String>, TargetSpec) {
+    desired_target_for_device_with_fallback(scenes, app, device, &device.fallback)
+}
+
+/// Same as `desired_target_for_device`, with an explicit fallback target.
+/// HubService uses the user-facing device default here; the legacy
+/// `DeviceRecord.fallback` field stays read-only for compatibility.
+pub fn desired_target_for_device_with_fallback(
+    scenes: &[SceneRule],
+    app: &ForegroundApp,
+    device: &DeviceRecord,
+    fallback: &TargetSpec,
+) -> (Option<String>, TargetSpec) {
     match match_scene(scenes, app, device) {
         Some(scene) => (Some(scene.id.clone()), scene.resolve_target(device)),
-        None => (None, device.fallback.clone()),
+        None => (None, fallback.clone()),
     }
 }
 

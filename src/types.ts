@@ -174,6 +174,7 @@ export interface DeviceInfo {
   activeProfile: number;
   profileCount: number;
   fallback: TargetSpec;
+  defaultTarget: TargetSpec;
   error: string | null;
   activeLocalProfileId: string | null;
 }

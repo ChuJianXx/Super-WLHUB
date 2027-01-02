@@ -81,6 +81,8 @@ export const api = {
   reorderScenes: (ids: string[]) => call<SceneRule[]>("cmd_reorder_scenes", { ids }),
   setDeviceFallback: (deviceId: string, target: TargetSpec) =>
     call<LiveState>("cmd_set_device_fallback", { deviceId, target }),
+  setDeviceDefault: (deviceId: string, target: TargetSpec) =>
+    call<LiveState>("cmd_set_device_default", { deviceId, target }),
   upsertLocalProfile: (profile: LocalProfile) =>
     call<LocalProfile>("cmd_upsert_local_profile", { profile }),
   deleteLocalProfile: (deviceId: string, id: string) =>

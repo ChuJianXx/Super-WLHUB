@@ -64,6 +64,11 @@ struct PersistedState {
     /// cannot strand the device on the temporary configuration.
     #[serde(default)]
     auto_origins: BTreeMap<String, u8>,
+    /// User-selected per-device default configuration used when no scene
+    /// matches. Keyed by stable device id so external providers (Oyrein, V6S)
+    /// can use the same persistence path as HUAN records.
+    #[serde(default)]
+    device_defaults: BTreeMap<String, TargetSpec>,
     #[serde(default)]
     activity: Vec<ActivityEvent>,
     #[serde(default)]
@@ -82,6 +87,7 @@ impl Default for PersistedState {
             local_profiles: Vec::new(),
             software_sessions: BTreeMap::new(),
             auto_origins: BTreeMap::new(),
+            device_defaults: BTreeMap::new(),
             activity: Vec::new(),
             migrated_from_v1: false,
         };
@@ -312,6 +318,67 @@ impl Store {
             device.fallback = target;
             Ok(device.clone())
         })
+    }
+
+    pub fn device_default_targets(&self) -> BTreeMap<String, TargetSpec> {
+        self.inner.lock().unwrap().device_defaults.clone()
+    }
+
+    pub fn device_default_target(&self, device_id: &str) -> TargetSpec {
+        self.inner
+            .lock()
+            .unwrap()
+            .device_defaults
+            .get(device_id)
+            .cloned()
+            .unwrap_or(TargetSpec::Keep)
+    }
+
+    /// Persist the user-facing default configuration for one device. Keep
+    /// clears the explicit default; only board profiles are valid here.
+    pub fn set_device_default_target(
+        &self,
+        device_id: &str,
+        target: TargetSpec,
+    ) -> Result<TargetSpec, String> {
+        if matches!(target, TargetSpec::Local { .. }) {
+            return Err("默认配置仅支持板载配置".into());
+        }
+        target.validate()?;
+        self.mutate(|state| {
+            let profile_slots = if let Some(provider) = crate::providers::provider_for_device_id(device_id) {
+                if provider.kind() == crate::providers::ProviderKind::Huan {
+                    let device = state
+                        .devices
+                        .iter()
+                        .find(|device| device.id == device_id)
+                        .ok_or_else(|| "找不到指定设备".to_string())?;
+                    let model = crate::catalog::find_by_key(&device.model_key)
+                        .ok_or_else(|| "设备型号不在官方目录中".to_string())?;
+                    model.capabilities.profile_count
+                } else {
+                    provider.profile_slots()
+                }
+            } else {
+                return Err("找不到指定设备".into());
+            };
+            match &target {
+                TargetSpec::Onboard { slot } => {
+                    if !(1..=profile_slots).contains(slot) {
+                        return Err(format!(
+                            "该设备仅支持板载配置 1..={profile_slots}"
+                        ));
+                    }
+                    state.device_defaults.insert(device_id.to_string(), target.clone());
+                }
+                TargetSpec::Keep => {
+                    state.device_defaults.remove(device_id);
+                }
+                TargetSpec::Local { .. } => unreachable!("rejected above"),
+            }
+            Ok(())
+        })?;
+        Ok(target)
     }
 
     pub fn ensure_mode_seed(&self, demo_mode: bool) -> Result<(), String> {
@@ -1036,6 +1103,7 @@ impl Store {
             local_profiles: config.local_profiles.clone(),
             software_sessions: BTreeMap::new(),
             auto_origins: BTreeMap::new(),
+            device_defaults: BTreeMap::new(),
             activity: Vec::new(),
             migrated_from_v1: false,
         };
@@ -1093,6 +1161,7 @@ fn migrate_v1(old: PersistedStateV1) -> PersistedState {
         local_profiles: Vec::new(),
         software_sessions: BTreeMap::new(),
         auto_origins: BTreeMap::new(),
+        device_defaults: BTreeMap::new(),
         activity: old.activity,
         migrated_from_v1: true,
     };

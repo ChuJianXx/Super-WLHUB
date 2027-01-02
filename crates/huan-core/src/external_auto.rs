@@ -59,7 +59,7 @@ pub fn evaluation_due(app_key: &str, last_key: &str, state: &ExternalLoopState) 
         return true;
     }
     match state.view.state.as_str() {
-        "candidate" => state
+        "candidate" | "pending" => state
             .last_failure
             .as_ref()
             .is_none_or(|(_, at)| at.elapsed() >= RETRY_AFTER),
@@ -129,6 +129,34 @@ mod tests {
         state: &mut ExternalLoopState,
         origin: &mut Option<u8>,
     ) -> bool {
+        let no_default = TargetSpec::Keep;
+        drive_with_default(
+            h,
+            settings,
+            scenes,
+            app,
+            is_self,
+            profile_count,
+            active,
+            &no_default,
+            state,
+            origin,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drive_with_default(
+        h: &Rc<RefCell<Harness>>,
+        settings: &AppSettings,
+        scenes: &[SceneRule],
+        app: Option<&ForegroundApp>,
+        is_self: bool,
+        profile_count: u8,
+        active: ReadProfile,
+        default_target: &TargetSpec,
+        state: &mut ExternalLoopState,
+        origin: &mut Option<u8>,
+    ) -> bool {
         let mut read = || {
             h.borrow_mut().reads += 1;
             let slot = match active {
@@ -164,6 +192,7 @@ mod tests {
             scenes,
             app,
             is_self,
+            default_target,
         };
         evaluate(
             &ctx,
@@ -182,6 +211,134 @@ mod tests {
             confirm_by_default: true,
             ..Harness::default()
         }))
+    }
+
+    #[test]
+    fn device_default_replaces_legacy_origin_for_unmatched_app() {
+        let settings = AppSettings {
+            debounce_ms: 0,
+            ..AppSettings::default()
+        };
+        let h = default_h();
+        let mut state = ExternalLoopState::default();
+        let mut origin = Some(2);
+        let default_target = onboard(1);
+        assert!(drive_with_default(
+            &h,
+            &settings,
+            &[],
+            Some(&app("notes.exe")),
+            false,
+            3,
+            ReadProfile::Active(2),
+            &default_target,
+            &mut state,
+            &mut origin,
+        ));
+        assert_eq!(h.borrow().writes, vec![1]);
+        assert_eq!(origin, None, "user default must not be replaced by an old origin");
+        assert_eq!(state.view.message, "已切换到默认配置 1");
+        assert!(h.borrow().logs[0].1.contains("默认配置 1"));
+    }
+
+    #[test]
+    fn matched_scene_wins_over_device_default_and_exit_returns_to_default() {
+        let settings = AppSettings {
+            debounce_ms: 0,
+            ..AppSettings::default()
+        };
+        let scenes = [scene("game", "game.exe", "model:oyrein-pong-zero", onboard(2))];
+        let h = default_h();
+        let mut state = ExternalLoopState::default();
+        let mut origin = None;
+        let default_target = onboard(1);
+        assert!(drive_with_default(
+            &h,
+            &settings,
+            &scenes,
+            Some(&app("game.exe")),
+            false,
+            3,
+            ReadProfile::Active(3),
+            &default_target,
+            &mut state,
+            &mut origin,
+        ));
+        assert_eq!(h.borrow().writes, vec![2]);
+        assert_eq!(origin, None);
+        assert!(drive_with_default(
+            &h,
+            &settings,
+            &scenes,
+            Some(&app("notes.exe")),
+            false,
+            3,
+            ReadProfile::Active(2),
+            &default_target,
+            &mut state,
+            &mut origin,
+        ));
+        assert_eq!(h.borrow().writes, vec![2, 1]);
+        assert_eq!(state.view.message, "已切换到默认配置 1");
+        assert_eq!(origin, None);
+    }
+
+    #[test]
+    fn device_default_applies_when_no_foreground_app_is_reported() {
+        let settings = AppSettings {
+            debounce_ms: 0,
+            ..AppSettings::default()
+        };
+        let h = default_h();
+        let mut state = ExternalLoopState::default();
+        let mut origin = None;
+        let default_target = onboard(1);
+        assert!(drive_with_default(
+            &h,
+            &settings,
+            &[],
+            None,
+            false,
+            3,
+            ReadProfile::Active(3),
+            &default_target,
+            &mut state,
+            &mut origin,
+        ));
+        assert_eq!(h.borrow().writes, vec![1]);
+        assert_eq!(state.view.message, "已切换到默认配置 1");
+    }
+
+    #[test]
+    fn explicit_keep_rule_stays_current_even_with_device_default() {
+        let settings = AppSettings {
+            debounce_ms: 0,
+            ..AppSettings::default()
+        };
+        let scenes = [scene(
+            "game",
+            "game.exe",
+            "model:oyrein-pong-zero",
+            TargetSpec::Keep,
+        )];
+        let h = default_h();
+        let mut state = ExternalLoopState::default();
+        let mut origin = None;
+        let default_target = onboard(1);
+        assert!(drive_with_default(
+            &h,
+            &settings,
+            &scenes,
+            Some(&app("game.exe")),
+            false,
+            3,
+            ReadProfile::Active(2),
+            &default_target,
+            &mut state,
+            &mut origin,
+        ));
+        assert!(h.borrow().writes.is_empty());
+        assert_eq!(h.borrow().reads, 0);
     }
 
     #[test]
@@ -798,6 +955,8 @@ pub struct EngineContext<'a> {
     pub scenes: &'a [SceneRule],
     pub app: Option<&'a ForegroundApp>,
     pub is_self: bool,
+    /// User-selected per-device default configuration for unmatched apps.
+    pub default_target: &'a TargetSpec,
 }
 
 pub struct EngineIo<FRead, FSwitch, FLog> {
@@ -822,20 +981,28 @@ where
     FSwitch: FnMut(u8) -> Result<u8, String>,
     FLog: FnMut(&str, &str, &str, Option<u8>, Option<String>),
 {
+    let has_device_default = !ctx.default_target.is_keep();
+    // A user-selected default is authoritative for unmatched contexts. The
+    // old temporary-origin restore is only retained when no default is set.
+    if has_device_default {
+        *origin = None;
+    }
     if origin.is_none() {
         let wanted = if ctx.settings.demo_mode || !ctx.settings.auto_switch_enabled || ctx.is_self {
             false
-        } else if let Some(app) = ctx.app {
-            let (_, desired) = rules::desired_target_for_identity(
-                ctx.scenes,
-                app,
-                ctx.device_id,
-                ctx.model_key,
-                &TargetSpec::Keep,
-            );
-            !matches!(desired, TargetSpec::Keep)
         } else {
-            false
+            let desired = match ctx.app {
+                Some(app) => rules::desired_target_for_identity(
+                    ctx.scenes,
+                    app,
+                    ctx.device_id,
+                    ctx.model_key,
+                    ctx.default_target,
+                )
+                .1,
+                None => ctx.default_target.clone(),
+            };
+            !matches!(desired, TargetSpec::Keep)
         };
         // In demo mode there is no real write path; do not turn the virtual
         // provider's snapshot into an invented external-device card.
@@ -938,19 +1105,21 @@ where
     let active = current - 1;
     let target = if ctx.settings.demo_mode || !ctx.settings.auto_switch_enabled || ctx.is_self {
         (None, TargetSpec::Keep)
-    } else if let Some(app) = ctx.app {
-        rules::desired_target_for_identity(
-            ctx.scenes,
-            app,
-            ctx.device_id,
-            ctx.model_key,
-            &TargetSpec::Keep,
-        )
     } else {
-        (None, TargetSpec::Keep)
+        match ctx.app {
+            Some(app) => rules::desired_target_for_identity(
+                ctx.scenes,
+                app,
+                ctx.device_id,
+                ctx.model_key,
+                ctx.default_target,
+            ),
+            None => (None, ctx.default_target.clone()),
+        }
     };
     let (rule_id, target) = target;
     let process = ctx.app.map(|app| app.process_name.clone());
+    let uses_default = rule_id.is_none() && has_device_default;
     let TargetSpec::Onboard { slot } = target else {
         state.reset_candidate();
         if let Some(original) = *origin {
@@ -1068,7 +1237,11 @@ where
     if active == target_index {
         state.reset_candidate();
         state.view.state = "switched".into();
-        state.view.message = format!("当前配置 {slot} 已匹配目标应用");
+        state.view.message = if uses_default {
+            format!("当前已是默认配置 {slot}")
+        } else {
+            format!("当前配置 {slot} 已匹配目标应用")
+        };
         state.view.candidate_since = None;
         if *origin == Some(target_index) {
             *origin = None;
@@ -1081,7 +1254,9 @@ where
         .unwrap_or_default();
     let key = format!(
         "{process_key}|{slot}|{}",
-        rule_id.as_deref().unwrap_or("fallback")
+        rule_id
+            .as_deref()
+            .unwrap_or(if uses_default { "default" } else { "fallback" })
     );
     if state.candidate_key.as_deref() != Some(key.as_str()) {
         state.candidate_key = Some(key.clone());
@@ -1090,7 +1265,11 @@ where
         state.last_failure = None;
     }
     state.view.state = "candidate".into();
-    state.view.message = format!("观察到目标应用，等待切换至配置 {slot}");
+    state.view.message = if uses_default {
+        format!("等待切换至默认配置 {slot}")
+    } else {
+        format!("观察到目标应用，等待切换至配置 {slot}")
+    };
     state.view.candidate_since = state.candidate_iso.clone();
     let elapsed = state
         .candidate_since
@@ -1109,13 +1288,17 @@ where
     let switched = (io.switch)(slot);
     match switched {
         Ok(confirmed) if confirmed == slot => {
-            if origin.is_none() {
+            if !has_device_default && origin.is_none() {
                 *origin = Some(current - 1);
             }
             state.reset_candidate();
             state.last_failure = None;
             state.view.state = "switched".into();
-            state.view.message = format!("已自动切换到配置 {slot}");
+            state.view.message = if uses_default {
+                format!("已切换到默认配置 {slot}")
+            } else {
+                format!("已自动切换到配置 {slot}")
+            };
             state.view.active_profile = confirmed;
             state.view.candidate_since = None;
             state.last_switch = Some(LastSwitch {
@@ -1128,17 +1311,41 @@ where
                 message: state.view.message.clone(),
             });
             state.view.last_switch = state.last_switch.clone();
+            let process_name = process.clone().unwrap_or_default();
+            let (title, detail) = if uses_default {
+                let title = if process_name.is_empty() {
+                    format!("已切换 {} 到默认配置 {slot}", ctx.product_label)
+                } else {
+                    format!(
+                        "已为 {process_name} 将 {} 切换到默认配置 {slot}",
+                        ctx.product_label
+                    )
+                };
+                (
+                    title,
+                    format!("{} · 默认配置 {}", ctx.product_label, slot),
+                )
+            } else {
+                let title = if process_name.is_empty() {
+                    format!("已切换 {} 到配置 {slot}", ctx.product_label)
+                } else {
+                    format!(
+                        "已为 {process_name} 将 {} 切换到配置 {slot}",
+                        ctx.product_label
+                    )
+                };
+                (
+                    title,
+                    format!(
+                        "{} · 配置 {} · 由共用自动切换规则应用",
+                        ctx.product_label, slot
+                    ),
+                )
+            };
             (io.log)(
                 "auto",
-                &format!(
-                    "已为 {} 将 {} 切换到配置 {slot}",
-                    process.clone().unwrap_or_default(),
-                    ctx.product_label
-                ),
-                &format!(
-                    "{} · 配置 {} · 由共用自动切换规则应用",
-                    ctx.product_label, slot
-                ),
+                &title,
+                &detail,
                 Some(slot),
                 process,
             );

@@ -168,16 +168,17 @@ mod v6s_auto_hardware_tests {
         };
         let mut state = DeviceLoopState::default();
         let mut origin = None;
+        let no_default = TargetSpec::Keep;
         // First observation only arms the shared debounce candidate.
-        drive_v6s_auto_switch(&service, &settings, &scenes, Some(&app), false, &mut state, &mut origin);
+        drive_v6s_auto_switch(&service, &settings, &scenes, Some(&app), false, &no_default, &no_default, &mut state, &mut origin);
         assert_eq!(scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap().snapshot.active_profile_index, original);
         std::thread::sleep(Duration::from_millis(70));
         // Second observation after the configured delay performs the real switch.
-        drive_v6s_auto_switch(&service, &settings, &scenes, Some(&app), false, &mut state, &mut origin);
+        drive_v6s_auto_switch(&service, &settings, &scenes, Some(&app), false, &no_default, &no_default, &mut state, &mut origin);
         let after_target = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap();
         let switched = after_target.snapshot.active_profile_index == target_index && origin == Some(original);
         // No matching app restores the original manual slot.
-        drive_v6s_auto_switch(&service, &settings, &scenes, None, false, &mut state, &mut origin);
+        drive_v6s_auto_switch(&service, &settings, &scenes, None, false, &no_default, &no_default, &mut state, &mut origin);
         let final_snapshot = scyrox::read_v6s_overview(Some(scyrox::V6S_WIRED_PID)).unwrap().unwrap();
         // Defensive cleanup before assertions so a failed assertion cannot leave test slot active.
         if final_snapshot.snapshot.active_profile_index != original {
@@ -470,6 +471,7 @@ struct DeviceInput {
     suppressed: Option<String>,
     software_profile: Option<(String, u8)>,
     auto_origin_profile: Option<u8>,
+    default_target: TargetSpec,
 }
 
 #[derive(Clone)]
@@ -1041,6 +1043,7 @@ impl HubService {
                 .map(|s| s.profile_count)
                 .unwrap_or(model.capabilities.profile_count),
             fallback: record.fallback.clone(),
+            default_target: TargetSpec::Keep,
             error: error.clone(),
             active_local_profile_id: software_profile.map(|(id, _)| id.clone()),
         })
@@ -1111,6 +1114,13 @@ impl HubService {
             let info = oyrein_device_info(&oyrein_snapshot);
             devices.retain(|device| device.id != info.id);
             devices.push(info);
+        }
+        let default_targets = self.store.device_default_targets();
+        for info in &mut devices {
+            info.default_target = default_targets
+                .get(&info.id)
+                .cloned()
+                .unwrap_or(TargetSpec::Keep);
         }
         let oyrein_selection = selected_pref
             .clone()
@@ -1283,7 +1293,7 @@ impl HubService {
                     &self.store,
                     "manual",
                     format!("已手动将由刃 PONG ZERO 切换到配置 {slot}"),
-                    "写入一次特征报告，收到匹配确认并独立回读一致",
+                    "写入一次特征报告，收到设备确认；后台继续校验配置",
                     Some(slot),
                     None,
                     "manual",
@@ -2138,12 +2148,16 @@ impl HubService {
             }
             backend.last_scan = Some(Instant::now());
         }
+        let has_device_default = !self
+            .store
+            .device_default_target(device_id)
+            .is_keep();
         let persisted_origin = {
             let mut backend = self.backend.lock().unwrap();
             let device = backend
                 .find_mut(device_id)
                 .ok_or_else(|| "找不到指定设备".to_string())?;
-            if source == "auto" {
+            if source == "auto" && !has_device_default {
                 let origin = device.auto_origin_profile.or(Some(before_profile));
                 // Returning to the original onboard slot needs no future restore.
                 device.auto_origin_profile = if device.software_session.is_none()
@@ -2154,7 +2168,8 @@ impl HubService {
                     origin
                 };
             } else {
-                // A manual selection becomes the new original; an explicit
+                // A user default replaces the temporary-origin flow. A manual
+                // selection also becomes the new baseline, and an explicit
                 // restore has just consumed the previous temporary origin.
                 device.auto_origin_profile = None;
             }
@@ -2169,13 +2184,20 @@ impl HubService {
                 format!("{} 命中场景 {rule}（{}）", app.process_name, app.window_title)
             }
             (Some(app), None, "auto") => {
-                format!("{} 未命中场景，使用设备默认目标", app.process_name)
+                format!("{} 未命中场景，使用设备默认配置", app.process_name)
             }
             (Some(app), _, "manual") => {
-                format!(
-                    "当前前台：{}（手动选择，成为本设备新的原选择配置，离开应用后仍保持）",
-                    app.process_name
-                )
+                if has_device_default {
+                    format!(
+                        "当前前台：{}（手动选择，本次前台期间保持；切换应用后按默认配置恢复）",
+                        app.process_name
+                    )
+                } else {
+                    format!(
+                        "当前前台：{}（手动选择，成为本设备新的原选择配置，离开应用后仍保持）",
+                        app.process_name
+                    )
+                }
             }
             (Some(app), _, "restore") => {
                 format!("{} 已不是自动切换目标，立即恢复原选择配置 {profile}", app.process_name)
@@ -2189,7 +2211,11 @@ impl HubService {
             if source == "restore" {
                 format!("退出目标应用 · {} → 恢复原配置 {profile}", record.display_name)
             } else if source == "auto" {
-                format!("自动切换 · {} → 配置 {profile}", record.display_name)
+                if rule_id.is_none() && has_device_default {
+                    format!("自动切换 · {} → 默认配置 {profile}", record.display_name)
+                } else {
+                    format!("自动切换 · {} → 配置 {profile}", record.display_name)
+                }
             } else {
                 format!("手动切换 · {} → 配置 {profile}", record.display_name)
             },
@@ -3181,6 +3207,58 @@ impl HubService {
             format!("已更新 {} 的默认目标", record.display_name),
             format!("未命中场景时：{}", target_label_plain(&target)),
             None,
+            None,
+            "manual",
+        );
+        Ok(self.live_state())
+    }
+
+    /// Set or clear the user-facing per-device default configuration used
+    /// outside matched scene rules. This is separate from the legacy
+    /// `fallback` record field and from the runtime auto-origin baseline.
+    pub fn set_device_default(
+        &self,
+        device_id: &str,
+        target: TargetSpec,
+    ) -> Result<LiveState, String> {
+        let saved = self.store.set_device_default_target(device_id, target)?;
+        // A user-selected default replaces the temporary-origin flow. Clear
+        // any stale origin so disabling/re-enabling auto cannot snap back to
+        // an older pre-default configuration.
+        if device_id == OYREIN_DEVICE_ID {
+            self.oyrein_auto.lock().unwrap().origin = None;
+        } else if device_id.starts_with("scyrox-v6s-") {
+            self.v6s_auto.lock().unwrap().origin = None;
+        } else if let Some(device) = self.backend.lock().unwrap().find_mut(device_id) {
+            device.auto_origin_profile = None;
+        }
+        let _ = self.store.set_auto_origin(device_id, None);
+        let display_name = if device_id == OYREIN_DEVICE_ID {
+            "由刃 PONG ZERO".to_string()
+        } else if device_id.starts_with("scyrox-v6s-") {
+            "赛洛斯 V6S".to_string()
+        } else {
+            self.backend
+                .lock()
+                .unwrap()
+                .find(device_id)
+                .map(|device| device.record.display_name.clone())
+                .unwrap_or_else(|| device_id.to_string())
+        };
+        let detail = match &saved {
+            TargetSpec::Keep => "保持当前".to_string(),
+            TargetSpec::Onboard { slot } => format!("未命中应用时切换到板载配置 {slot}"),
+            TargetSpec::Local { .. } => target_label_plain(&saved),
+        };
+        log_event(
+            &self.store,
+            "rule",
+            format!("已更新 {display_name} 默认配置"),
+            detail,
+            match &saved {
+                TargetSpec::Onboard { slot } => Some(*slot),
+                _ => None,
+            },
             None,
             "manual",
         );
@@ -4742,6 +4820,8 @@ fn drive_v6s_auto_switch(
     scenes: &[SceneRule],
     app: Option<&ForegroundApp>,
     is_self: bool,
+    wired_default: &TargetSpec,
+    receiver_default: &TargetSpec,
     state: &mut DeviceLoopState,
     origin: &mut Option<u8>,
 ) {
@@ -4750,7 +4830,18 @@ fn drive_v6s_auto_switch(
     if origin.is_none() && !settings.demo_mode && settings.auto_switch_enabled && !is_self {
         if let Some(app_ref) = app {
             let wanted = ["scyrox-v6s-wired", "scyrox-v6s-receiver"].iter().any(|id| {
-                let (_, desired) = rules::desired_target_for_identity(scenes, app_ref, id, scyrox::V6S_MODEL_KEY, &TargetSpec::Keep);
+                let fallback = if *id == "scyrox-v6s-wired" {
+                    wired_default
+                } else {
+                    receiver_default
+                };
+                let (_, desired) = rules::desired_target_for_identity(
+                    scenes,
+                    app_ref,
+                    id,
+                    scyrox::V6S_MODEL_KEY,
+                    fallback,
+                );
                 !matches!(desired, TargetSpec::Keep)
             });
             if !wanted {
@@ -4758,11 +4849,17 @@ fn drive_v6s_auto_switch(
                 return;
             }
         } else {
-            v6s_reset_candidate(state);
-            return;
+            if wired_default.is_keep() && receiver_default.is_keep() {
+                v6s_reset_candidate(state);
+                return;
+            }
         }
     }
-    if app.is_none() && origin.is_none() {
+    if app.is_none()
+        && origin.is_none()
+        && wired_default.is_keep()
+        && receiver_default.is_keep()
+    {
         v6s_reset_candidate(state);
         return;
     }
@@ -4800,6 +4897,15 @@ fn drive_v6s_auto_switch(
     let active = overview.snapshot.active_profile_index;
     let device_id = if pid == scyrox::V6S_WIRED_PID { "scyrox-v6s-wired" } else { "scyrox-v6s-receiver" };
     let product_label = "赛洛斯 V6S";
+    let default_target = if pid == scyrox::V6S_WIRED_PID {
+        wired_default
+    } else {
+        receiver_default
+    };
+    let has_device_default = !default_target.is_keep();
+    if has_device_default {
+        *origin = None;
+    }
     state.view.device_id = device_id.into();
     state.view.display_name = product_label.into();
     state.view.model_key = scyrox::V6S_MODEL_KEY.into();
@@ -4808,12 +4914,20 @@ fn drive_v6s_auto_switch(
     state.view.error = None;
     let target = if settings.demo_mode || !settings.auto_switch_enabled || is_self {
         (None, TargetSpec::Keep)
-    } else if let Some(app_ref) = app {
-        rules::desired_target_for_identity(scenes, app_ref, device_id, scyrox::V6S_MODEL_KEY, &TargetSpec::Keep)
     } else {
-        (None, TargetSpec::Keep)
+        match app {
+            Some(app_ref) => rules::desired_target_for_identity(
+                scenes,
+                app_ref,
+                device_id,
+                scyrox::V6S_MODEL_KEY,
+                default_target,
+            ),
+            None => (None, default_target.clone()),
+        }
     };
     let (rule_id, target) = target;
+    let uses_default = rule_id.is_none() && has_device_default;
     let TargetSpec::Onboard { slot } = target else {
         v6s_reset_candidate(state);
         // Keep/none: restore the slot that was active before automatic
@@ -4890,7 +5004,11 @@ fn drive_v6s_auto_switch(
     if active == target_index {
         v6s_reset_candidate(state);
         state.view.state = "switched".into();
-        state.view.message = format!("当前配置 {slot} 已匹配目标应用");
+        state.view.message = if uses_default {
+            format!("当前已是默认配置 {slot}")
+        } else {
+            format!("当前配置 {slot} 已匹配目标应用")
+        };
         state.view.target = Some(TargetSpec::Onboard { slot });
         state.view.matched_rule_id = rule_id.clone();
         if *origin == Some(target_index) {
@@ -4899,7 +5017,12 @@ fn drive_v6s_auto_switch(
         return;
     }
     let process_key = app.map(|a| a.process_name.to_lowercase()).unwrap_or_default();
-    let key = format!("{process_key}|{slot}|{}", rule_id.as_deref().unwrap_or("fallback"));
+    let key = format!(
+        "{process_key}|{slot}|{}",
+        rule_id
+            .as_deref()
+            .unwrap_or(if uses_default { "default" } else { "fallback" })
+    );
     if state.candidate_key.as_deref() != Some(key.as_str()) {
         state.candidate_key = Some(key.clone());
         state.candidate_since = Some(Instant::now());
@@ -4907,7 +5030,11 @@ fn drive_v6s_auto_switch(
         state.last_failure = None;
     }
     state.view.state = "candidate".into();
-    state.view.message = format!("观察到目标应用，等待切换至配置 {slot}");
+    state.view.message = if uses_default {
+        format!("等待切换至默认配置 {slot}")
+    } else {
+        format!("观察到目标应用，等待切换至配置 {slot}")
+    };
     state.view.target = Some(TargetSpec::Onboard { slot });
     state.view.matched_rule_id = rule_id.clone();
     state.view.candidate_since = state.candidate_iso.clone();
@@ -4929,17 +5056,45 @@ fn drive_v6s_auto_switch(
     match switch_result {
         Ok(outcome) if outcome.success => {
             service.record_scyrox_write_outcome(&outcome);
-            if origin.is_none() {
+            if !has_device_default && origin.is_none() {
                 *origin = Some(active);
             }
             v6s_reset_candidate(state);
             state.last_failure = None;
             state.view.state = "switched".into();
-            state.view.message = format!("已自动切换到配置 {slot}");
+            state.view.message = if uses_default {
+                format!("已切换到默认配置 {slot}")
+            } else {
+                format!("已自动切换到配置 {slot}")
+            };
             state.view.active_profile = target_index + 1;
             state.view.candidate_since = None;
             let process = app.map(|a| a.process_name.clone());
-            log_event(&service.store, "auto", format!("已为 {} 将 {product_label} 切换到配置 {slot}", process.clone().unwrap_or_default()), format!("{product_label} · 配置 {} · 由共用自动切换规则应用", slot), Some(slot), process, "auto");
+            let process_name = process.clone().unwrap_or_default();
+            let (title, detail) = if uses_default {
+                (
+                    if process_name.is_empty() {
+                        format!("已切换 {product_label} 到默认配置 {slot}")
+                    } else {
+                        format!("已为 {process_name} 将 {product_label} 切换到默认配置 {slot}")
+                    },
+                    format!("{product_label} · 默认配置 {slot}"),
+                )
+            } else {
+                (
+                    format!("已为 {process_name} 将 {product_label} 切换到配置 {slot}"),
+                    format!("{product_label} · 配置 {slot} · 由共用自动切换规则应用"),
+                )
+            };
+            log_event(
+                &service.store,
+                "auto",
+                title,
+                detail,
+                Some(slot),
+                process,
+                "auto",
+            );
         }
         Ok(outcome) => {
             service.record_scyrox_write_outcome(&outcome);
@@ -5177,9 +5332,14 @@ fn drive_oyrein_auto_switch(
     scenes: &[SceneRule],
     app: Option<&ForegroundApp>,
     is_self: bool,
+    default_target: &TargetSpec,
     state: &mut DeviceLoopState,
     origin: &mut Option<u8>,
-) -> (bool, Vec<(String, String, String, Option<u8>, Option<String>)>) {
+) -> (
+    bool,
+    bool,
+    Vec<(String, String, String, Option<u8>, Option<String>)>,
+) {
     let ctx = EngineContext {
         device_id: OYREIN_DEVICE_ID,
         model_key: OYREIN_MODEL_KEY,
@@ -5189,16 +5349,21 @@ fn drive_oyrein_auto_switch(
         scenes,
         app,
         is_self,
+        default_target,
     };
     let manager = oyrein;
     let mut logs: Vec<(String, String, String, Option<u8>, Option<String>)> = Vec::new();
+    let mut busy = false;
     let mut io = EngineIo {
         read: || match manager.read_active() {
             Ok(snapshot) => Ok(snapshot
                 .active_profile
                 .map(ReadProfile::Active)
                 .unwrap_or(ReadProfile::Absent)),
-            Err(oyrein::OyreinError::Busy) => Ok(ReadProfile::Busy),
+            Err(oyrein::OyreinError::Busy) => {
+                busy = true;
+                Ok(ReadProfile::Busy)
+            }
             Err(error) => Err(error.to_string()),
         },
         switch: |slot| {
@@ -5212,7 +5377,42 @@ fn drive_oyrein_auto_switch(
         },
     };
     let evaluated = external_auto::evaluate(&ctx, state, origin, &mut io);
-    (evaluated, logs)
+    if !evaluated && busy {
+        let pending = if settings.auto_switch_enabled && !settings.demo_mode && !is_self {
+            match app {
+                Some(app) => rules::desired_target_for_identity(
+                    scenes,
+                    app,
+                    OYREIN_DEVICE_ID,
+                    OYREIN_MODEL_KEY,
+                    default_target,
+                )
+                .1,
+                None => default_target.clone(),
+            }
+        } else {
+            TargetSpec::Keep
+        };
+        state.view.device_id = OYREIN_DEVICE_ID.into();
+        state.view.display_name = "由刃 PONG ZERO".into();
+        state.view.model_key = OYREIN_MODEL_KEY.into();
+        state.view.connected = true;
+        state.view.error = None;
+        state.view.matched_rule_id = None;
+        state.view.candidate_since = None;
+        state.view.state = "pending".into();
+        state.view.message = "由刃配置页占用中，离开页面后继续自动切换".into();
+        state.view.target = if pending.is_keep() {
+            None
+        } else {
+            Some(pending.clone())
+        };
+        state.view.target_label = match pending {
+            TargetSpec::Onboard { slot } => format!("配置 {slot}"),
+            _ => "保持当前".into(),
+        };
+    }
+    (evaluated, busy, logs)
 }
 
 #[derive(Default)]
@@ -5224,6 +5424,7 @@ struct OyreinLoop {
     /// A failed/unconfirmed manual attempt may have reached the mouse. Its
     /// last-known slot is held for this app until a fresh read succeeds.
     manual_uncertain: bool,
+    last_busy_key: String,
 }
 
 impl OyreinLoop {
@@ -5240,18 +5441,21 @@ fn oyrein_auto_tick(
     is_self: bool,
     tick: &mut OyreinLoop,
 ) {
+    let default_target = service.store.device_default_target(OYREIN_DEVICE_ID);
     let app_key = format!(
-        "{}|{}|{}|{}",
+        "{}|{}|{}|{}|{:?}",
         app.map(|a| a.process_name.to_lowercase()).unwrap_or_default(),
         app.map(|a| a.window_title.as_str()).unwrap_or(""),
         settings.auto_switch_enabled,
         is_self,
+        default_target,
     );
     if settings.demo_mode {
         tick.state = ExternalLoopState::default();
         tick.last_key = "__init__".into();
         tick.seen_presence_revision = 0;
         tick.manual_uncertain = false;
+        tick.last_busy_key.clear();
         let mut shared = service.oyrein_auto.lock().unwrap();
         shared.origin = None;
         shared.manual_view = None;
@@ -5379,12 +5583,13 @@ fn oyrein_auto_tick(
         && external_auto::evaluation_due(&app_key, &tick.last_key, &tick.state)
     {
         // The typed manager exposes one confirmed SET+readback per call.
-        let (evaluated, logs) = drive_oyrein_auto_switch(
+        let (evaluated, busy, logs) = drive_oyrein_auto_switch(
             &service.oyrein,
             settings,
             scenes,
             app,
             is_self,
+            &default_target,
             &mut tick.state,
             &mut origin,
         );
@@ -5393,6 +5598,18 @@ fn oyrein_auto_tick(
         }
         if evaluated {
             tick.manual_uncertain = false;
+            tick.last_busy_key.clear();
+        } else if busy && tick.last_busy_key != app_key {
+            log_event(
+                &service.store,
+                "auto",
+                "由刃配置页占用中，自动切换暂挂",
+                "离开由刃配置页或隐藏窗口后继续评估",
+                None,
+                app.map(|item| item.process_name.clone()),
+                "auto",
+            );
+            tick.last_busy_key = app_key.clone();
         }
         let mut shared = service.oyrein_auto.lock().unwrap();
         let latest_epoch = service.oyrein.snapshot().manual_epoch.max(shared.manual_epoch);
@@ -5523,6 +5740,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
             return;
         }
         let settings = service.store.settings();
+        let default_targets = service.store.device_default_targets();
         let (inputs, foreground_override) = {
             let backend = service.backend.lock().unwrap();
             let override_app = if settings.demo_mode {
@@ -5544,6 +5762,10 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                         .as_ref()
                         .map(|session| (session.profile_id.clone(), session.workspace_slot)),
                     auto_origin_profile: device.auto_origin_profile,
+                    default_target: default_targets
+                        .get(&device.record.id)
+                        .cloned()
+                        .unwrap_or(TargetSpec::Keep),
                 })
                 .collect::<Vec<_>>();
             (inputs, override_app)
@@ -5681,12 +5903,13 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 continue;
             }
 
-            let (rule_id, mut target) = rules::desired_target_for_device(&scenes, app_ref, &input.record);
-            // Device fallback is retained only for data compatibility. Outside
-            // a matched target app the original manual selection wins.
-            if rule_id.is_none() {
-                target = TargetSpec::Keep;
-            }
+            let (rule_id, target) = rules::desired_target_for_device_with_fallback(
+                &scenes,
+                app_ref,
+                &input.record,
+                &input.default_target,
+            );
+            let using_default = rule_id.is_none() && !input.default_target.is_keep();
             let label = target_label(&target, &local_profiles, &id);
             state.view.target = Some(target.clone());
             state.view.target_label = label.clone();
@@ -5762,7 +5985,7 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                             )
                         } else {
                             format!(
-                                "{} 使用 {} 默认目标：配置 {slot}，当前已生效",
+                                "{} 使用 {} 默认配置：配置 {slot}，当前已生效",
                                 app_ref.process_name, input.record.display_name
                             )
                         });
@@ -5878,10 +6101,17 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                     "auto",
                 ) {
                     Ok(()) => {
-                        let message = format!(
-                            "已为 {} 将 {} 切换到配置 {slot}",
-                            app_ref.process_name, input.record.display_name
-                        );
+                        let message = if using_default {
+                            format!(
+                                "已为 {} 将 {} 切换到默认配置 {slot}",
+                                app_ref.process_name, input.record.display_name
+                            )
+                        } else {
+                            format!(
+                                "已为 {} 将 {} 切换到配置 {slot}",
+                                app_ref.process_name, input.record.display_name
+                            )
+                        };
                         Ok(LastSwitch {
                             timestamp: now_iso(),
                             process_name: app_ref.process_name.clone(),
@@ -6033,12 +6263,22 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                 }
                 (v6s_auto.origin, v6s_seen_epoch)
             };
+            let wired_default = default_targets
+                .get("scyrox-v6s-wired")
+                .cloned()
+                .unwrap_or(TargetSpec::Keep);
+            let receiver_default = default_targets
+                .get("scyrox-v6s-receiver")
+                .cloned()
+                .unwrap_or(TargetSpec::Keep);
             let app_key = format!(
-                "{}|{}|{}|{}",
+                "{}|{}|{}|{}|{:?}|{:?}",
                 process_key,
                 app.as_ref().map(|a| a.window_title.as_str()).unwrap_or(""),
                 settings.auto_switch_enabled,
                 is_self,
+                wired_default,
+                receiver_default,
             );
             if presence.availability == ScyroxAvailability::Online
                 && v6s_auto_evaluation_due(&app_key, &v6s_last_key, &v6s_state)
@@ -6049,6 +6289,8 @@ fn auto_switch_loop(weak: Weak<HubService>) {
                     &scenes,
                     app.as_ref(),
                     is_self,
+                    &wired_default,
+                    &receiver_default,
                     &mut v6s_state,
                     &mut v6s_origin,
                 );
@@ -6294,7 +6536,12 @@ mod tests {
                 let action = self.actions.lock().unwrap().pop_front().unwrap_or(FakeAction::Success);
                 match action {
                     FakeAction::Success => self.active = frame[6],
-                    FakeAction::UnconfirmedReadback => self.active = if frame[6] == 1 { 3 } else { 1 },
+                    FakeAction::UnconfirmedReadback => {
+                        // The device consumed the SET but its acknowledgement
+                        // never arrives; the typed path times out unconfirmed.
+                        self.active = if frame[6] == 1 { 3 } else { 1 };
+                        return Ok(());
+                    }
                     FakeAction::TransportFailure => {
                         return Err(crate::oyrein::OyreinError::Transport("cable removed".into()))
                     }
@@ -6488,6 +6735,12 @@ mod tests {
         let token = service.oyrein_bridge_open(&interface.id).unwrap();
         oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
         assert_eq!(switch_writes(), 0, "auto must yield to a visible original page");
+        assert_eq!(tick.state.view.state, "pending");
+        assert!(service
+            .store
+            .activity()
+            .iter()
+            .any(|event| event.title.contains("由刃配置页占用中")));
         // Switch to the Auto switch view: same iframe, same token; lane yields.
         service.oyrein_set_page_active(false);
         assert!(!service.oyrein_page_active_for_test());
@@ -6548,7 +6801,11 @@ mod tests {
         assert_eq!(runtime.active_profile, 3);
         let writes = fake.writes.lock().unwrap().clone();
         assert_eq!(writes.iter().filter(|f| f[5] == 0x05).count(), 1);
-        assert_eq!(writes.iter().filter(|f| f[5] == 0x85).count(), 1);
+        assert_eq!(
+            writes.iter().filter(|f| f[5] == 0x85).count(),
+            0,
+            "ack-first typed switch must not wait for the settling readback"
+        );
 
         // Confirmed acknowledgement but mismatching readback: error, no retry.
         fake.actions.lock().unwrap().push_back(FakeAction::UnconfirmedReadback);
@@ -6582,7 +6839,7 @@ mod tests {
         // First evaluation only starts the debounce at current time.
         assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), after_unrelated, "first target evaluation must only arm the debounce");
         assert_eq!(tick.state.view.state, "candidate");
-        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(50));
+        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(100));
         oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
         assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 1);
         assert_eq!(service.oyrein_auto.lock().unwrap().origin, Some(0));
@@ -6605,7 +6862,7 @@ mod tests {
 
         // Again target game.exe; tick starts a fresh candidate and switches.
         oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
-        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(50));
+        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(100));
         oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
         assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
         let before_page = fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count();
@@ -6629,7 +6886,7 @@ mod tests {
         assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), before_page + 1);
         // A new foreground application resumes normal rule behavior.
         oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
-        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(50));
+        tick.state.candidate_since = Some(Instant::now() - Duration::from_millis(100));
         oyrein_auto_tick(&service, &settings, &scenes, Some(&game), false, &mut tick);
         assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
         assert_eq!(service.oyrein_auto.lock().unwrap().origin, Some(2));
@@ -6713,6 +6970,65 @@ mod tests {
         assert_eq!(fake.writes.lock().unwrap().iter().filter(|f| f[5] == 0x05).count(), 2);
         assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
         assert_eq!(service.oyrein_auto.lock().unwrap().origin, Some(0));
+    }
+
+    #[test]
+    fn oyrein_device_default_persists_and_restores_on_other_app() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = fake_oyrein(0x0086);
+        let service = real_service(temp.path(), &fake);
+        service.refresh_oyrein_presence();
+        assert!(service.select_device(OYREIN_DEVICE_ID).is_ok());
+        let live = service
+            .set_device_default(OYREIN_DEVICE_ID, TargetSpec::Onboard { slot: 3 })
+            .unwrap();
+        assert_eq!(
+            live.devices
+                .iter()
+                .find(|device| device.id == OYREIN_DEVICE_ID)
+                .unwrap()
+                .default_target,
+            TargetSpec::Onboard { slot: 3 }
+        );
+        assert_eq!(
+            service.store.device_default_target(OYREIN_DEVICE_ID),
+            TargetSpec::Onboard { slot: 3 }
+        );
+        assert!(service
+            .set_device_default(
+                OYREIN_DEVICE_ID,
+                TargetSpec::Local {
+                    profile_id: "not-allowed".into()
+                }
+            )
+            .is_err());
+        assert!(service
+            .set_device_default(OYREIN_DEVICE_ID, TargetSpec::Onboard { slot: 4 })
+            .is_err());
+        service
+            .upsert_scene(scene_for("game.exe", TargetSpec::Onboard { slot: 2 }))
+            .unwrap();
+        let settings = service.store.settings();
+        let scenes = service.store.scenes();
+        let mut tick = OyreinLoop::new();
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&fake_app("game.exe")), false, &mut tick);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(2));
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, None);
+        oyrein_auto_tick(&service, &settings, &scenes, Some(&fake_app("notes.exe")), false, &mut tick);
+        assert_eq!(service.oyrein_snapshot().active_profile, Some(3));
+        assert_eq!(service.oyrein_auto.lock().unwrap().origin, None);
+        assert_eq!(tick.state.view.message, "已切换到默认配置 3");
+        assert!(service
+            .store
+            .activity()
+            .iter()
+            .any(|event| event.title.contains("默认配置 3")));
+        drop(service);
+        let reopened = crate::store::Store::open(temp.path()).unwrap();
+        assert_eq!(
+            reopened.device_default_target(OYREIN_DEVICE_ID),
+            TargetSpec::Onboard { slot: 3 }
+        );
     }
 
     #[test]
@@ -6927,6 +7243,60 @@ mod tests {
         // Stable after the restore: no fallback profile is applied later.
         sleep(Duration::from_millis(550));
         assert!(service.live_state().devices.iter().all(|device| device.active_profile == 1));
+        service.shutdown();
+    }
+
+    #[test]
+    fn huan_device_default_restores_after_target_app_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = demo_service(dir.path());
+        service.start_background();
+        service
+            .set_device_default(DEMO_HUAN_ID, TargetSpec::Onboard { slot: 3 })
+            .unwrap();
+        service
+            .set_demo_foreground(Some("HuanDemo-Work.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(4), || {
+            service
+                .live_state()
+                .devices
+                .iter()
+                .find(|device| device.id == DEMO_HUAN_ID)
+                .unwrap()
+                .active_profile
+                == 2
+        }));
+        service
+            .set_demo_foreground(Some("Explorer.exe".into()), None)
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(3), || {
+            let live = service.live_state();
+            live.devices
+                .iter()
+                .find(|device| device.id == DEMO_HUAN_ID)
+                .unwrap()
+                .active_profile
+                == 3
+                && device_state(&live, DEMO_HUAN_ID).matched_rule_id.is_none()
+        }));
+        let live = service.live_state();
+        let huan = device_state(&live, DEMO_HUAN_ID);
+        assert_eq!(huan.target, Some(TargetSpec::Onboard { slot: 3 }));
+        assert!(huan
+            .last_switch
+            .as_ref()
+            .is_some_and(|last| last.message.contains("默认配置 3")));
+        assert_eq!(
+            service
+                .backend
+                .lock()
+                .unwrap()
+                .find(DEMO_HUAN_ID)
+                .unwrap()
+                .auto_origin_profile,
+            None
+        );
         service.shutdown();
     }
 

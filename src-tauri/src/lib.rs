@@ -537,6 +537,15 @@ fn cmd_set_device_fallback(
 }
 
 #[tauri::command]
+fn cmd_set_device_default(
+    state: HubState<'_>,
+    device_id: String,
+    target: TargetSpec,
+) -> Result<LiveState, String> {
+    state.set_device_default(&device_id, target)
+}
+
+#[tauri::command]
 fn cmd_upsert_local_profile(
     state: HubState<'_>,
     profile: LocalProfile,
@@ -878,6 +887,7 @@ pub fn run() {
             cmd_delete_scene,
             cmd_reorder_scenes,
             cmd_set_device_fallback,
+            cmd_set_device_default,
             cmd_upsert_local_profile,
             cmd_delete_local_profile,
             cmd_update_settings,
